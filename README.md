@@ -4,7 +4,7 @@ MVP para catálogo de arquivos que você possui ou tem permissão para hospedar.
 
 ## Arquitetura
 
-`Web estática + API FastAPI` roda no Cloud Run. Metadados ficam no Firestore; os binários permanecem no Cloud Storage. O endpoint emite URL V4 de leitura válida por 15 minutos. O app SwiftUI consulta a API, reproduz por `AVPlayer` entre 1,0x e 4,0x, e usa `URLSession` de background para arquivos autorizados, mantendo uma cota local com remoção LRU. A ordem de playlists é gravada no campo Firestore `position` pelo endpoint `PUT /api/playlists/order`, então é recuperada em qualquer dispositivo na próxima atualização.
+`Web estática + API FastAPI` roda no Cloud Run. Metadados ficam no Firestore; os binários permanecem no Cloud Storage. O endpoint emite URL V4 de leitura válida por 15 minutos. O app SwiftUI consulta a API, reproduz por `AVPlayer` entre 1,0x e 4,0x, e usa `URLSession` de background para arquivos autorizados, mantendo uma cota local com remoção LRU. A ordem de playlists é gravada no campo Firestore `position` pelo endpoint `PUT /api/playlists/order`, então é recuperada em qualquer dispositivo na próxima atualização. A posição de reprodução é salva por usuário em `playback_progress` ao pausar, a cada 10 segundos e ao sair do app; a próxima reprodução a retoma por padrão.
 
 Esta primeira versão não tem autenticação: `owner_id` é apenas um identificador de demonstração. Não exponha a URL publicamente nem use dados privados antes de adicionar autenticação e autorização por item.
 

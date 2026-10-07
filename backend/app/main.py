@@ -1,8 +1,9 @@
 import os
+from hashlib import sha256
 from datetime import timedelta
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from google.cloud import firestore, storage
@@ -34,8 +35,17 @@ class PlaylistOrderInput(BaseModel):
     playlist_ids: list[str] = Field(max_length=500)
 
 
+class PlaybackProgressInput(BaseModel):
+    owner_id: str = Field(min_length=1, max_length=128)
+    seconds: float = Field(ge=0)
+
+
 def media_ref(media_id: str):
     return db.collection("media").document(media_id)
+
+
+def progress_ref(media_id: str, owner_id: str):
+    return db.collection("playback_progress").document(f"{media_id}-{sha256(owner_id.encode()).hexdigest()}")
 
 
 def ensure_bucket() -> str:
@@ -95,6 +105,20 @@ def signed_url(media_id: str):
     media = item.to_dict()
     blob = storage_client.bucket(ensure_bucket()).blob(media["object_name"])
     return {"url": blob.generate_signed_url(version="v4", expiration=timedelta(minutes=15), method="GET"), "expires_in_seconds": 900}
+
+
+@app.get("/api/media/{media_id}/progress")
+def get_progress(media_id: str, owner_id: str = Query(min_length=1, max_length=128)):
+    item = progress_ref(media_id, owner_id).get()
+    return {"seconds": float(item.to_dict().get("seconds", 0)) if item.exists else 0}
+
+
+@app.put("/api/media/{media_id}/progress")
+def save_progress(media_id: str, payload: PlaybackProgressInput):
+    if not media_ref(media_id).get().exists:
+        raise HTTPException(404, "media not found")
+    progress_ref(media_id, payload.owner_id).set({"seconds": payload.seconds, "updated_at": firestore.SERVER_TIMESTAMP}, merge=True)
+    return {"ok": True}
 
 
 app.mount("/", StaticFiles(directory="web", html=True), name="web")

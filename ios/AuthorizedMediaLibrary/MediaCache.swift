@@ -11,6 +11,8 @@ struct Playlist: Codable, Identifiable { let id: String; let name: String; let p
 private struct LibraryResponse: Codable { let media: [MediaItem]; let playlists: [Playlist] }
 private struct SignedURL: Codable { let url: URL }
 private struct PlaylistOrder: Encodable { let owner_id: String; let playlist_ids: [String] }
+private struct PlaybackProgress: Codable { let seconds: Double }
+private struct PlaybackProgressInput: Encodable { let owner_id: String; let seconds: Double }
 private struct CachedFile: Codable { let id: String; let path: String; var accessedAt: Date; let size: Int64 }
 
 @MainActor
@@ -62,6 +64,23 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         let url = try endpoint("/api/media/\(item.id)/signed-url")
         let (data, _) = try await URLSession.shared.data(from: url)
         return try JSONDecoder().decode(SignedURL.self, from: data).url
+    }
+
+    func resumePosition(for item: MediaItem) async throws -> Double {
+        var components = URLComponents(url: try endpoint("/api/media/\(item.id)/progress"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "owner_id", value: ownerID)]
+        let (data, _) = try await URLSession.shared.data(from: components.url!)
+        return try JSONDecoder().decode(PlaybackProgress.self, from: data).seconds
+    }
+
+    func savePlaybackPosition(for item: MediaItem, seconds: Double) async {
+        guard seconds.isFinite, seconds >= 0 else { return }
+        do {
+            var request = URLRequest(url: try endpoint("/api/media/\(item.id)/progress"))
+            request.httpMethod = "PUT"; request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONEncoder().encode(PlaybackProgressInput(owner_id: ownerID, seconds: seconds))
+            _ = try await URLSession.shared.data(for: request)
+        } catch { status = "Não foi possível salvar o ponto de reprodução" }
     }
 
     func movePlaylists(from source: IndexSet, to destination: Int) {
