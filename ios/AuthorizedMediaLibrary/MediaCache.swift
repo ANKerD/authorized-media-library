@@ -6,6 +6,7 @@ struct MediaItem: Codable, Identifiable {
     let title: String
     let content_type: String
     let folder_id: String?
+    let sort_key: String
 }
 
 struct Folder: Codable, Identifiable { let id: String; let name: String }
@@ -20,7 +21,7 @@ private struct LibraryResponse: Codable { let media: [MediaItem]; let folders: [
 private struct NodeResponse: Codable { let endpoint: String; let online: Bool }
 private struct PlaybackProgress: Codable { let seconds: Double }
 private struct PlaybackProgressInput: Encodable { let owner_id: String; let seconds: Double }
-private struct CachedFile: Codable { let id: String; let path: String; var accessedAt: Date; let size: Int64 }
+private struct CachedFile: Codable { let id: String; let path: String; var accessedAt: Date; var completedAt: Date?; let size: Int64 }
 
 @MainActor
 final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
@@ -37,6 +38,8 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     private let fm = FileManager.default
     private var files: [CachedFile] = []
     private let metadataKey = "authorized-media-cache"
+    private let manuallyRemovedKey = "authorized-media-manually-removed"
+    private var manuallyRemoved: Set<String> = []
 
     override init() {
         ownerID = UserDefaults.standard.string(forKey: "owner-id") ?? UUID().uuidString
@@ -49,6 +52,8 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         cellular.allowsCellularAccess = true
         cellularSession = URLSession(configuration: cellular, delegate: self, delegateQueue: nil)
         files = (try? JSONDecoder().decode([CachedFile].self, from: UserDefaults.standard.data(forKey: metadataKey) ?? Data())) ?? []
+        manuallyRemoved = Set(UserDefaults.standard.stringArray(forKey: manuallyRemovedKey) ?? [])
+        removeExpiredDownloads()
         for file in files where fm.fileExists(atPath: file.path) { downloads[file.id] = DownloadStatus(state: .downloaded, downloaded: file.size, expected: file.size) }
         restoreDownloadStatus(from: wifiSession); restoreDownloadStatus(from: cellularSession)
     }
@@ -61,15 +66,18 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             guard let url = URL(string: homeBase + "/api/library") else { throw URLError(.badURL) }
             let (data, _) = try await URLSession.shared.data(from: url)
             let library = try JSONDecoder().decode(LibraryResponse.self, from: data)
-            items = library.media; folders = library.folders
+            items = library.media.sorted { $0.sort_key.localizedStandardCompare($1.sort_key) == .orderedAscending }; folders = library.folders
+            removeExpiredDownloads()
             status = "\(items.count) itens disponíveis"
             if syncOnWiFi { await download(items, allowsCellular: false) }
         } catch { status = "Não foi possível carregar: \(error.localizedDescription)" }
     }
 
-    func download(_ item: MediaItem, allowsCellular: Bool) async {
+    func download(_ item: MediaItem, allowsCellular: Bool, overrideManualRemoval: Bool = false) async {
         guard localURL(for: item) == nil, downloads[item.id]?.state != .queued, downloads[item.id]?.state != .downloading else { return }
+        guard !manuallyRemoved.contains(item.id) || overrideManualRemoval else { return }
         do {
+            if overrideManualRemoval { manuallyRemoved.remove(item.id); saveManualRemovals() }
             downloads[item.id] = DownloadStatus(state: .queued)
             let task = (allowsCellular ? cellularSession : wifiSession).downloadTask(with: try await mediaURL(for: item))
             task.taskDescription = item.id
@@ -90,6 +98,25 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     func markPlayed(_ item: MediaItem) {
         guard let index = files.firstIndex(where: { $0.id == item.id }) else { return }
         files[index].accessedAt = .now; saveMetadata()
+    }
+
+    func markCompleted(_ item: MediaItem) {
+        guard let index = files.firstIndex(where: { $0.id == item.id }) else { return }
+        files[index].completedAt = .now; files[index].accessedAt = .now
+        if let previous = items.filter({ $0.folder_id == item.folder_id && $0.sort_key.localizedStandardCompare(item.sort_key) == .orderedAscending }).last {
+            removeCachedFile(previous.id)
+        }
+        saveMetadata()
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 86_400_000_000_000)
+            self?.removeExpiredDownloads()
+        }
+    }
+
+    func removeDownload(_ item: MediaItem) {
+        manuallyRemoved.insert(item.id); saveManualRemovals()
+        [wifiSession, cellularSession].forEach { session in session?.getAllTasks { tasks in tasks.filter { $0.taskDescription == item.id }.forEach { $0.cancel() } } }
+        removeCachedFile(item.id); saveMetadata()
     }
 
     func downloadStatus(for item: MediaItem) -> DownloadStatus {
@@ -122,6 +149,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         guard let id = downloadTask.taskDescription else { return }
         Task { @MainActor in
             do {
+                guard !manuallyRemoved.contains(id) else { try? fm.removeItem(at: temporaryURL); downloads[id] = DownloadStatus(state: .notDownloaded); return }
                 let size = try temporaryURL.resourceValues(forKeys: [.fileSizeKey]).fileSize.map(Int64.init) ?? 0
                 try makeRoom(for: size)
                 let destination = try cacheDirectory().appendingPathComponent(id)
@@ -129,7 +157,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
                 try fm.moveItem(at: temporaryURL, to: destination)
                 try destination.setResourceValues(URLResourceValues(isExcludedFromBackup: true))
                 files.removeAll { $0.id == id }
-                files.append(CachedFile(id: id, path: destination.path, accessedAt: .now, size: size))
+                files.append(CachedFile(id: id, path: destination.path, accessedAt: .now, completedAt: nil, size: size))
                 downloads[id] = DownloadStatus(state: .downloaded, downloaded: size, expected: size)
                 saveMetadata(); status = "Arquivo salvo offline"
             } catch { downloads[id] = DownloadStatus(state: .failed); status = "Sem espaço para salvar" }
@@ -180,5 +208,15 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         }
         if incoming > quotaBytes { throw CocoaError(.fileWriteOutOfSpace) }
     }
+    private func removeExpiredDownloads() {
+        let deadline = Date.now.addingTimeInterval(-86_400)
+        for file in files where file.completedAt.map({ $0 <= deadline }) ?? false { removeCachedFile(file.id) }
+        saveMetadata()
+    }
+    private func removeCachedFile(_ id: String) {
+        if let file = files.first(where: { $0.id == id }) { try? fm.removeItem(atPath: file.path) }
+        files.removeAll { $0.id == id }; downloads[id] = DownloadStatus(state: .notDownloaded)
+    }
     private func saveMetadata() { UserDefaults.standard.set(try? JSONEncoder().encode(files), forKey: metadataKey) }
+    private func saveManualRemovals() { UserDefaults.standard.set(Array(manuallyRemoved), forKey: manuallyRemovedKey) }
 }

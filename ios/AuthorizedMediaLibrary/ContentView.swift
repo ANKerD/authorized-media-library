@@ -11,7 +11,9 @@ struct ContentView: View {
     @State private var playingItem: MediaItem?
     @State private var timeObserver: Any?
     @State private var stateObserver: NSKeyValueObservation?
+    @State private var endObserver: NSObjectProtocol?
     @State private var speed = 1.0
+    @State private var removalItem: MediaItem?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -19,6 +21,9 @@ struct ContentView: View {
             library.tabItem { Label("Biblioteca", systemImage: "folder") }
             settings.tabItem { Label("Configurações", systemImage: "gearshape") }
         }
+        .confirmationDialog("Remover download?", item: $removalItem, titleVisibility: .visible) { item in
+            Button("Remover", role: .destructive) { cache.removeDownload(item) }
+        } message: { item in Text("\(item.title) não será sincronizado automaticamente novamente.") }
     }
 
     private var library: some View {
@@ -83,10 +88,11 @@ struct ContentView: View {
             Spacer()
             if cache.localURL(for: item) != nil {
                 Button("Reproduzir") { Task { await play(item) } }
+                Button("Remover", role: .destructive) { removalItem = item }
             } else if download.state == .downloading || download.state == .queued {
                 Text(download.expected > 0 ? "\(Int(Double(download.downloaded) / Double(download.expected) * 100))%" : "…").font(.caption.monospacedDigit())
             } else {
-                Button(download.state == .failed ? "Tentar" : "Baixar") { Task { await cache.download(item, allowsCellular: syncMode == "manual") } }
+                Button(download.state == .failed ? "Tentar" : "Baixar") { Task { await cache.download(item, allowsCellular: syncMode == "manual", overrideManualRemoval: true) } }
             }
         }
     }
@@ -105,7 +111,8 @@ struct ContentView: View {
         guard let url = cache.localURL(for: item) else { return }
         savePosition()
         if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
-        timeObserver = nil; stateObserver = nil
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        timeObserver = nil; stateObserver = nil; endObserver = nil
         let player = AVPlayer(url: url)
         let position = (try? await cache.resumePosition(for: item)) ?? 0
         cache.markPlayed(item)
@@ -115,6 +122,9 @@ struct ContentView: View {
         stateObserver = player.observe(\.timeControlStatus, options: [.new]) { [cache, weak player] _, change in
             guard change.newValue == .paused, let seconds = player?.currentTime().seconds else { return }
             Task { await cache.savePlaybackPosition(for: item, seconds: seconds) }
+        }
+        endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: player.currentItem, queue: .main) { [cache] _ in
+            Task { @MainActor in cache.markCompleted(item) }
         }
     }
 

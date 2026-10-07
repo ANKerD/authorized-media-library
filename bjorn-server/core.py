@@ -34,7 +34,7 @@ def create_app(settings: Settings) -> FastAPI:
             relative, folder = path.relative_to(settings.root), path.relative_to(settings.root).parent
             folder_id = None if folder == Path(".") else sha256(str(folder).encode()).hexdigest()
             if folder_id: folders[folder_id] = {"id": folder_id, "name": str(folder)}
-            media.append({"id": sha256(str(relative).encode()).hexdigest(), "title": path.stem, "content_type": mimetypes.guess_type(path.name)[0] or "application/octet-stream", "folder_id": folder_id, "path": path})
+            media.append({"id": sha256(str(relative).encode()).hexdigest(), "title": path.stem, "content_type": mimetypes.guess_type(path.name)[0] or "application/octet-stream", "folder_id": folder_id, "sort_key": str(relative), "path": path})
         return media, sorted(folders.values(), key=lambda item: item["name"].lower())
 
     async def register():
