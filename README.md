@@ -1,64 +1,46 @@
-# Biblioteca pessoal de mídia autorizada
+# Biblioteca pessoal de mídia
 
-MVP para catálogo de arquivos que você possui ou tem permissão para hospedar. Não integra YouTube, não faz download/extrai conteúdo de plataformas de terceiros e não contorna restrições.
+Os arquivos ficam exclusivamente no computador que executa o servidor doméstico. O Google Cloud é apenas um plano de controle: ele anuncia o endpoint do computador quando este envia heartbeat e guarda o ponto de reprodução. Não há Cloud Storage, URL assinada ou tráfego de mídia pelo Cloud Run.
 
 ## Arquitetura
 
-`Web estática + API FastAPI` roda no Cloud Run. Metadados ficam no Firestore; os binários permanecem no Cloud Storage. O endpoint emite URL V4 de leitura válida por 15 minutos. O app SwiftUI só reproduz arquivos totalmente baixados, mostra fila/progresso/falha de download e usa `URLSession` de background para mídia autorizada, mantendo uma cota local com remoção LRU. No modo Wi‑Fi, todos os itens são enfileirados em uma sessão que não usa dados móveis; no modo manual, downloads individuais podem usar dados móveis e o lote depende da opção explícita em Configurações. Pastas são documentos `folders`, referenciados por `folder_id` nos itens; cada uma tem o botão de download em lote sempre visível. A ordem de playlists é gravada no campo Firestore `position` pelo endpoint `PUT /api/playlists/order`, então é recuperada em qualquer dispositivo na próxima atualização. A posição de reprodução é salva por usuário em `playback_progress` ao pausar, a cada 10 segundos e ao sair do app; a próxima reprodução a retoma por padrão.
-
-Esta primeira versão não tem autenticação: `owner_id` é apenas um identificador de demonstração. Não exponha a URL publicamente nem use dados privados antes de adicionar autenticação e autorização por item.
-
-## Provisionamento e deploy (GCP)
-
-Pré-requisito: `gcloud` instalado, uma conta/projeto GCP e faturamento habilitado. Nenhuma credencial é presumida.
-
-```bash
-cd authorized-media-library
-export PROJECT_ID="seu-projeto"
-export REGION="us-central1"
-export BUCKET="${PROJECT_ID}-authorized-media"
-gcloud auth login
-gcloud config set project "$PROJECT_ID"
-gcloud services enable run.googleapis.com cloudbuild.googleapis.com firestore.googleapis.com storage.googleapis.com iamcredentials.googleapis.com
-gcloud firestore databases create --location="$REGION"
-gcloud storage buckets create "gs://$BUCKET" --location="$REGION" --uniform-bucket-level-access
-gcloud run deploy authorized-media-library --source . --region="$REGION" --allow-unauthenticated --set-env-vars="MEDIA_BUCKET=$BUCKET,CORS_ORIGINS=*"
+```text
+iPhone ── download direto ──> servidor doméstico / pasta de mídia
+   │                                  │ heartbeat
+   └──── Cloud Run + Firestore <──────┘
+             presença do nó + progresso
 ```
 
-Para URLs assinadas no Cloud Run, conceda ao service account de execução a capacidade de assinar blobs (o comando abaixo usa o service account padrão de Compute; prefira uma conta dedicada em produção):
+O app só baixa quando encontra um nó com heartbeat recente e o endpoint local responde. Se o computador estiver desligado, fora da rede alcançável ou sem internet, a sincronização fica indisponível e os arquivos já baixados continuam disponíveis no iPhone.
+
+## Servidor doméstico
+
+Crie uma pasta fora deste repositório com suas mídias autorizadas. Subpastas viram pastas na biblioteca automaticamente; arquivos na raiz ficam em **Sem pasta**.
 
 ```bash
-export PROJECT_NUMBER="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
-gcloud projects add-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:${PROJECT_NUMBER}-compute@developer.gserviceaccount.com" --role="roles/iam.serviceAccountTokenCreator"
-gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" --member="serviceAccount:${PROJECT_NUMBER}-compute@developer.gserviceaccount.com" --role="roles/storage.objectViewer"
-```
-
-Abra a URL retornada pelo deploy. Antes de registrar um item, envie o arquivo autorizado para o bucket, por exemplo:
-
-```bash
-gcloud storage cp ./meu-video.mp4 "gs://$BUCKET/media/meu-video.mp4"
-```
-
-## Variáveis
-
-| Variável | Obrigatória | Uso |
-| --- | --- | --- |
-| `MEDIA_BUCKET` | sim | bucket Cloud Storage com os arquivos |
-| `CORS_ORIGINS` | não | origens separadas por vírgula; padrão `*` para este MVP |
-| `PORT` | não | fornecida pelo Cloud Run; padrão `8080` |
-
-## Desenvolvimento e checks
-
-```bash
-cd backend
-python3 -m venv .venv && source .venv/bin/activate
+cd home-server
+python3 -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
-gcloud auth application-default login
-export MEDIA_BUCKET=meu-bucket
-uvicorn app.main:app --reload
-curl http://127.0.0.1:8000/api/health
+export MEDIA_ROOT="/caminho/para/suas-midias"
+export OWNER_ID="seu-id-da-biblioteca"
+export CONTROL_PLANE_URL="https://SEU-CLOUD-RUN.run.app"
+export NODE_URL="http://IP-LOCAL-DESTE-MAC:8081"
+uvicorn main:app --host 0.0.0.0 --port 8081
 ```
 
-Para build local do container, execute na raiz: `docker build -f backend/Dockerfile .`.
+`NODE_URL` precisa ser alcançável pelo iPhone. Esta primeira versão é segura para LAN confiável: não exponha a porta do Mac diretamente à internet. Para uso fora de casa, configure antes uma VPN privada; encaminhamento de porta público não faz parte desta implementação.
 
-O diretório [`ios/`](ios/README.md) contém a app SwiftUI. O iOS decide quando tarefas de background recebem tempo de execução; por isso a sincronização não é garantida imediatamente nem pode contornar regras de energia/rede do sistema.
+## Cloud Run (plano de controle)
+
+```bash
+gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com firestore.googleapis.com
+gcloud builds submit . --region=southamerica-east1 --config=cloudbuild.yaml --substitutions='_IMAGE=southamerica-east1-docker.pkg.dev/SEU_PROJETO/cloud-run-source-deploy/authorized-media-library:latest'
+gcloud run deploy authorized-media-library --image=southamerica-east1-docker.pkg.dev/SEU_PROJETO/cloud-run-source-deploy/authorized-media-library:latest --region=southamerica-east1 --allow-unauthenticated
+```
+
+O backend exige apenas Firestore. O bucket criado pela versão anterior não é usado nem recebe novos arquivos; ele foi preservado para não apagar dados sem solicitação explícita.
+
+## iOS
+
+Informe a URL do Cloud Run em **Configurações**. O aplicativo resolve o servidor doméstico pelo plano de controle e baixa seus arquivos diretamente. Para HTTP na rede local, o alvo iOS precisa declarar uso de rede local e uma exceção ATS apropriada; prefira HTTPS atrás de uma VPN quando possível. O diretório [`ios/`](ios/README.md) descreve as limitações de tarefas em background.

@@ -25,13 +25,11 @@ struct ContentView: View {
         NavigationStack {
             List {
                 if let player { Section("Reprodução") { VideoPlayer(player: player).frame(height: 220); Stepper("Velocidade: \(speed, specifier: "%.1f")x", value: $speed, in: 1...4, step: 0.1).onChange(of: speed) { rate in player.playImmediately(atRate: Float(rate)) } } }
-                if !cache.playlists.isEmpty { Section("Playlists") { ForEach(cache.playlists) { playlist in Text(playlist.name) }.onMove(perform: cache.movePlaylists) } }
                 ForEach(cache.folders) { folderSection(folder) }
                 let uncategorized = cache.items.filter { $0.folder_id == nil }
                 if !uncategorized.isEmpty { Section("Sem pasta") { ForEach(uncategorized) { mediaRow($0) } } }
             }
             .navigationTitle("Minha mídia")
-            .toolbar { EditButton() }
             .task { await cache.load(base: apiBase, quotaMB: quotaMB, syncOnWiFi: syncMode == "wifi") }
             .onChange(of: scenePhase) { phase in if phase != .active { savePosition() } }
             .onChange(of: syncMode) { mode in if mode == "wifi" { Task { await cache.download(cache.items, allowsCellular: false) } } }

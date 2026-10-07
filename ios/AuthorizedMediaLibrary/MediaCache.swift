@@ -8,7 +8,6 @@ struct MediaItem: Codable, Identifiable {
     let folder_id: String?
 }
 
-struct Playlist: Codable, Identifiable { let id: String; let name: String; let position: Int? }
 struct Folder: Codable, Identifiable { let id: String; let name: String }
 struct DownloadStatus {
     enum State: Equatable { case notDownloaded, queued, downloading, downloaded, failed }
@@ -17,9 +16,8 @@ struct DownloadStatus {
     var expected: Int64 = 0
 }
 
-private struct LibraryResponse: Codable { let media: [MediaItem]; let playlists: [Playlist]; let folders: [Folder] }
-private struct SignedURL: Codable { let url: URL }
-private struct PlaylistOrder: Encodable { let owner_id: String; let playlist_ids: [String] }
+private struct LibraryResponse: Codable { let media: [MediaItem]; let folders: [Folder] }
+private struct NodeResponse: Codable { let endpoint: String; let online: Bool }
 private struct PlaybackProgress: Codable { let seconds: Double }
 private struct PlaybackProgressInput: Encodable { let owner_id: String; let seconds: Double }
 private struct CachedFile: Codable { let id: String; let path: String; var accessedAt: Date; let size: Int64 }
@@ -27,11 +25,11 @@ private struct CachedFile: Codable { let id: String; let path: String; var acces
 @MainActor
 final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     @Published var items: [MediaItem] = []
-    @Published var playlists: [Playlist] = []
     @Published var folders: [Folder] = []
     @Published var downloads: [String: DownloadStatus] = [:]
     @Published var status = ""
     private var apiBase = ""
+    private var homeBase = ""
     private var quotaBytes: Int64 = 1_024 * 1_024 * 1_024
     private let ownerID: String
     private var wifiSession: URLSession!
@@ -59,10 +57,11 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         apiBase = base.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         quotaBytes = Int64(quotaMB) * 1_024 * 1_024
         do {
-            let url = try endpoint("/api/library/\(ownerID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ownerID)")
+            homeBase = try await homeEndpoint()
+            guard let url = URL(string: homeBase + "/api/library") else { throw URLError(.badURL) }
             let (data, _) = try await URLSession.shared.data(from: url)
             let library = try JSONDecoder().decode(LibraryResponse.self, from: data)
-            items = library.media; playlists = library.playlists; folders = library.folders
+            items = library.media; folders = library.folders
             status = "\(items.count) itens disponíveis"
             if syncOnWiFi { await download(items, allowsCellular: false) }
         } catch { status = "Não foi possível carregar: \(error.localizedDescription)" }
@@ -72,7 +71,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         guard localURL(for: item) == nil, downloads[item.id]?.state != .queued, downloads[item.id]?.state != .downloading else { return }
         do {
             downloads[item.id] = DownloadStatus(state: .queued)
-            let task = (allowsCellular ? cellularSession : wifiSession).downloadTask(with: try await signedURL(for: item))
+            let task = (allowsCellular ? cellularSession : wifiSession).downloadTask(with: try await mediaURL(for: item))
             task.taskDescription = item.id
             downloads[item.id] = DownloadStatus(state: .downloading)
             task.resume()
@@ -114,22 +113,6 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         } catch { status = "Não foi possível salvar o ponto de reprodução" }
     }
 
-    func movePlaylists(from source: IndexSet, to destination: Int) {
-        playlists.move(fromOffsets: source, toOffset: destination)
-        Task { await savePlaylistOrder() }
-    }
-
-    private func savePlaylistOrder() async {
-        do {
-            let url = try endpoint("/api/playlists/order")
-            let body = try JSONEncoder().encode(PlaylistOrder(owner_id: ownerID, playlist_ids: playlists.map(\.id)))
-            var request = URLRequest(url: url)
-            request.httpMethod = "PUT"; request.setValue("application/json", forHTTPHeaderField: "Content-Type"); request.httpBody = body
-            _ = try await URLSession.shared.data(for: request)
-            status = "Ordem das playlists salva"
-        } catch { status = "Não foi possível salvar a ordem: \(error.localizedDescription)" }
-    }
-
     func urlSession(_: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         guard let id = downloadTask.taskDescription else { return }
         Task { @MainActor in downloads[id] = DownloadStatus(state: .downloading, downloaded: totalBytesWritten, expected: totalBytesExpectedToWrite) }
@@ -157,10 +140,17 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         Task { @MainActor in downloads[id] = DownloadStatus(state: .failed); status = "Download falhou: \(error.localizedDescription)" }
     }
 
-    private func signedURL(for item: MediaItem) async throws -> URL {
-        let url = try endpoint("/api/media/\(item.id)/signed-url")
+    private func mediaURL(for item: MediaItem) throws -> URL {
+        guard let url = URL(string: homeBase + "/api/media/\(item.id)") else { throw URLError(.badURL) }
+        return url
+    }
+
+    private func homeEndpoint() async throws -> String {
+        let url = try endpoint("/api/nodes/\(ownerID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ownerID)")
         let (data, _) = try await URLSession.shared.data(from: url)
-        return try JSONDecoder().decode(SignedURL.self, from: data).url
+        let node = try JSONDecoder().decode(NodeResponse.self, from: data)
+        guard node.online else { throw URLError(.notConnectedToInternet) }
+        return node.endpoint
     }
 
     private func restoreDownloadStatus(from session: URLSession) {
