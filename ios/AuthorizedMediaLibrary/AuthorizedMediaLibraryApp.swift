@@ -1,6 +1,6 @@
 import SwiftUI
 
 @main
-struct AuthorizedMediaLibraryApp: App {
+struct BjornClientApp: App {
     var body: some Scene { WindowGroup { ContentView() } }
 }

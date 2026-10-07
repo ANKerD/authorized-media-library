@@ -8,7 +8,7 @@ from google.cloud import firestore
 from pydantic import BaseModel, Field
 
 db = firestore.Client()
-app = FastAPI(title="Authorized Media Library Control Plane")
+app = FastAPI(title="Bjorn Control Plane")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 

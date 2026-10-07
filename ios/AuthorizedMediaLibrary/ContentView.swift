@@ -29,7 +29,7 @@ struct ContentView: View {
                 let uncategorized = cache.items.filter { $0.folder_id == nil }
                 if !uncategorized.isEmpty { Section("Sem pasta") { ForEach(uncategorized) { mediaRow($0) } } }
             }
-            .navigationTitle("Minha mídia")
+            .navigationTitle("Bjorn Client")
             .task { await cache.load(base: apiBase, quotaMB: quotaMB, syncOnWiFi: syncMode == "wifi") }
             .onChange(of: scenePhase) { phase in if phase != .active { savePosition() } }
             .onChange(of: syncMode) { mode in if mode == "wifi" { Task { await cache.download(cache.items, allowsCellular: false) } } }
