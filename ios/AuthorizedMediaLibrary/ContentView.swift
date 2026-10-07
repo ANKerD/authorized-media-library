@@ -5,36 +5,112 @@ struct ContentView: View {
     @StateObject private var cache = MediaCache()
     @AppStorage("api-base") private var apiBase = ""
     @AppStorage("quota-mb") private var quotaMB = 1024
+    @AppStorage("sync-mode") private var syncMode = "wifi"
+    @AppStorage("allow-mobile-bulk") private var allowMobileBulk = false
     @State private var player: AVPlayer?
-    @State private var speed = 1.0
     @State private var playingItem: MediaItem?
     @State private var timeObserver: Any?
     @State private var stateObserver: NSKeyValueObservation?
+    @State private var speed = 1.0
     @Environment(\.scenePhase) private var scenePhase
+
     var body: some View {
+        TabView {
+            library.tabItem { Label("Biblioteca", systemImage: "folder") }
+            settings.tabItem { Label("Configurações", systemImage: "gearshape") }
+        }
+    }
+
+    private var library: some View {
         NavigationStack {
             List {
                 if let player { Section("Reprodução") { VideoPlayer(player: player).frame(height: 220); Stepper("Velocidade: \(speed, specifier: "%.1f")x", value: $speed, in: 1...4, step: 0.1).onChange(of: speed) { rate in player.playImmediately(atRate: Float(rate)) } } }
-                Section("Playlists") { ForEach(cache.playlists) { playlist in Text(playlist.name) }.onMove(perform: cache.movePlaylists) }
-                Section("Biblioteca") { ForEach(cache.items) { item in
-                    HStack { VStack(alignment: .leading) { Text(item.title); Text(item.content_type).font(.caption).foregroundStyle(.secondary) }; Spacer(); Button("Ouvir") { Task { await play(item) } }; Button("Offline") { Task { await cache.sync(item) } } }
-                } }
+                if !cache.playlists.isEmpty { Section("Playlists") { ForEach(cache.playlists) { playlist in Text(playlist.name) }.onMove(perform: cache.movePlaylists) } }
+                ForEach(cache.folders) { folderSection(folder) }
+                let uncategorized = cache.items.filter { $0.folder_id == nil }
+                if !uncategorized.isEmpty { Section("Sem pasta") { ForEach(uncategorized) { mediaRow($0) } } }
             }
             .navigationTitle("Minha mídia")
             .toolbar { EditButton() }
-            .safeAreaInset(edge: .bottom) { VStack(spacing: 8) { TextField("URL do Cloud Run", text: $apiBase).textInputAutocapitalization(.never).keyboardType(.URL).textFieldStyle(.roundedBorder); Stepper("Cota local: \(quotaMB) MB", value: $quotaMB, in: 100...20_480, step: 100); Button("Atualizar") { Task { await cache.load(base: apiBase, quotaMB: quotaMB) } }; Text(cache.status).font(.footnote).foregroundStyle(.secondary) }.padding().background(.bar) }
-            .task { await cache.load(base: apiBase, quotaMB: quotaMB) }
+            .task { await cache.load(base: apiBase, quotaMB: quotaMB, syncOnWiFi: syncMode == "wifi") }
             .onChange(of: scenePhase) { phase in if phase != .active { savePosition() } }
+            .onChange(of: syncMode) { mode in if mode == "wifi" { Task { await cache.download(cache.items, allowsCellular: false) } } }
+        }
+    }
+
+    private var settings: some View {
+        NavigationStack {
+            Form {
+                Section("Sincronização") {
+                    Picker("Modo", selection: $syncMode) { Text("Sempre no Wi‑Fi").tag("wifi"); Text("Manual nos dados móveis").tag("manual") }
+                    Toggle("Permitir download em lote nos dados móveis", isOn: $allowMobileBulk)
+                    Button("Baixar toda a biblioteca") { Task { await cache.download(cache.items, allowsCellular: syncMode == "manual") } }
+                        .disabled(syncMode == "manual" && !allowMobileBulk)
+                }
+                Section("Armazenamento") {
+                    Stepper("Cota local: \(quotaMB) MB", value: $quotaMB, in: 100...20_480, step: 100)
+                    TextField("URL do Cloud Run", text: $apiBase).textInputAutocapitalization(.never).keyboardType(.URL)
+                    Button("Atualizar biblioteca") { Task { await cache.load(base: apiBase, quotaMB: quotaMB, syncOnWiFi: syncMode == "wifi") } }
+                }
+                if !cache.status.isEmpty { Section { Text(cache.status).foregroundStyle(.secondary) } }
+            }
+            .navigationTitle("Configurações")
+        }
+    }
+
+    @ViewBuilder
+    private func folderSection(_ folder: Folder) -> some View {
+        let contents = cache.items.filter { $0.folder_id == folder.id }
+        Section {
+            if contents.isEmpty { Text("Pasta vazia").foregroundStyle(.secondary) }
+            ForEach(contents) { mediaRow($0) }
+        } header: {
+            HStack {
+                Text(folder.name).lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: 8)
+                Button("Baixar") { Task { await cache.download(contents, allowsCellular: syncMode == "manual") } }
+                    .disabled(syncMode == "manual" && !allowMobileBulk)
+            }
+        }
+    }
+
+    private func mediaRow(_ item: MediaItem) -> some View {
+        let download = cache.downloadStatus(for: item)
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.title).lineLimit(1)
+                Text(downloadLabel(download)).font(.caption).foregroundStyle(.secondary)
+                if download.state == .downloading { ProgressView(value: download.expected > 0 ? Double(download.downloaded) / Double(download.expected) : nil) }
+            }
+            Spacer()
+            if cache.localURL(for: item) != nil {
+                Button("Reproduzir") { Task { await play(item) } }
+            } else if download.state == .downloading || download.state == .queued {
+                Text(download.expected > 0 ? "\(Int(Double(download.downloaded) / Double(download.expected) * 100))%" : "…").font(.caption.monospacedDigit())
+            } else {
+                Button(download.state == .failed ? "Tentar" : "Baixar") { Task { await cache.download(item, allowsCellular: syncMode == "manual") } }
+            }
+        }
+    }
+
+    private func downloadLabel(_ status: DownloadStatus) -> String {
+        switch status.state {
+        case .notDownloaded: return "Não baixado"
+        case .queued: return "Na fila"
+        case .downloading: return "Baixando"
+        case .downloaded: return "Baixado"
+        case .failed: return "Falhou"
         }
     }
 
     private func play(_ item: MediaItem) async {
-        guard let url = try? await cache.signedURL(for: item) else { return }
+        guard let url = cache.localURL(for: item) else { return }
         savePosition()
         if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
         timeObserver = nil; stateObserver = nil
         let player = AVPlayer(url: url)
         let position = (try? await cache.resumePosition(for: item)) ?? 0
+        cache.markPlayed(item)
         self.player = player; playingItem = item
         player.seek(to: CMTime(seconds: position, preferredTimescale: 600)) { _ in player.playImmediately(atRate: Float(speed)) }
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 10, preferredTimescale: 600), queue: .main) { [cache] time in Task { await cache.savePlaybackPosition(for: item, seconds: time.seconds) } }

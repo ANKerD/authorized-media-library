@@ -4,12 +4,14 @@
 <body><h1>Biblioteca de mídia autorizada</h1><p><small>Registre apenas arquivos que você possui ou tem permissão para hospedar.</small></p>
 <form id="owner"><label>ID local do usuário<input name="owner_id" required value="demo-user"></label><button>Carregar biblioteca</button></form>
 <form id="playlist"><h2>Nova playlist</h2><input name="name" placeholder="Nome" required><button>Criar playlist</button></form>
-<form id="media"><h2>Registrar arquivo</h2><input name="title" placeholder="Título" required><input name="object_name" placeholder="Caminho no bucket, ex. media/meu-video.mp4" required><input name="content_type" value="video/mp4"><button>Registrar</button></form>
+<form id="folder"><h2>Nova pasta</h2><input name="name" placeholder="Nome" required><button>Criar pasta</button></form>
+<form id="media"><h2>Registrar arquivo</h2><input name="title" placeholder="Título" required><input name="object_name" placeholder="Caminho no bucket, ex. media-library/meu-video.mp4" required><input name="folder_id" placeholder="ID da pasta (opcional)"><input name="content_type" value="video/mp4"><button>Registrar</button></form>
 <section><h2>Itens</h2><div id="items">Carregue a biblioteca.</div></section><script>
 const owner=()=>new FormData(document.querySelector('#owner')).get('owner_id');
 async function request(path, options={}) { const r=await fetch('/api/'+path,options); if(!r.ok) throw new Error(await r.text()); return r.json() }
 async function load(){try{const data=await request('library/'+encodeURIComponent(owner()));document.querySelector('#items').innerHTML=data.media.length?data.media.map(m=>`<p><b>${m.title}</b><br><small class="mono">${m.object_name}</small></p>`).join(''):'Nenhum item.'}catch(e){alert(e.message)}}
 document.querySelector('#owner').onsubmit=e=>{e.preventDefault();load()};
 document.querySelector('#playlist').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);await request('playlists',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({owner_id:owner(),name:f.get('name')})});e.target.reset();load()};
-document.querySelector('#media').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);await request('media',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({owner_id:owner(),title:f.get('title'),object_name:f.get('object_name'),content_type:f.get('content_type')})});e.target.reset();load()};
+document.querySelector('#folder').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);await request('folders',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({owner_id:owner(),name:f.get('name')})}).then(x=>alert('ID da pasta: '+x.id));e.target.reset();load()};
+document.querySelector('#media').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);await request('media',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({owner_id:owner(),title:f.get('title'),object_name:f.get('object_name'),folder_id:f.get('folder_id')||null,content_type:f.get('content_type')})});e.target.reset();load()};
 </script></body></html>

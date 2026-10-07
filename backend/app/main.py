@@ -23,6 +23,7 @@ class MediaInput(BaseModel):
     object_name: str = Field(min_length=1, max_length=900)
     content_type: str = Field(default="application/octet-stream", max_length=100)
     playlist_id: str | None = None
+    folder_id: str | None = None
 
 
 class PlaylistInput(BaseModel):
@@ -33,6 +34,11 @@ class PlaylistInput(BaseModel):
 class PlaylistOrderInput(BaseModel):
     owner_id: str = Field(min_length=1, max_length=128)
     playlist_ids: list[str] = Field(max_length=500)
+
+
+class FolderInput(BaseModel):
+    owner_id: str = Field(min_length=1, max_length=128)
+    name: str = Field(min_length=1, max_length=200)
 
 
 class PlaybackProgressInput(BaseModel):
@@ -78,11 +84,19 @@ def create_media(payload: MediaInput):
     return {"id": media_id}
 
 
+@app.post("/api/folders")
+def create_folder(payload: FolderInput):
+    folder_id = uuid4().hex
+    db.collection("folders").document(folder_id).set({**payload.model_dump(), "id": folder_id, "created_at": firestore.SERVER_TIMESTAMP})
+    return {"id": folder_id}
+
+
 @app.get("/api/library/{owner_id}")
 def library(owner_id: str):
     media = [dict(row.to_dict()) for row in db.collection("media").where("owner_id", "==", owner_id).stream()]
     playlists = sorted((dict(row.to_dict()) for row in db.collection("playlists").where("owner_id", "==", owner_id).stream()), key=lambda item: item.get("position", 0))
-    return {"media": media, "playlists": playlists}
+    folders = sorted((dict(row.to_dict()) for row in db.collection("folders").where("owner_id", "==", owner_id).stream()), key=lambda item: item["name"].lower())
+    return {"media": media, "playlists": playlists, "folders": folders}
 
 
 @app.put("/api/playlists/order")
