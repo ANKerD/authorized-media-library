@@ -127,6 +127,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
                 let destination = try cacheDirectory().appendingPathComponent(id)
                 try? fm.removeItem(at: destination)
                 try fm.moveItem(at: temporaryURL, to: destination)
+                try destination.setResourceValues(URLResourceValues(isExcludedFromBackup: true))
                 files.removeAll { $0.id == id }
                 files.append(CachedFile(id: id, path: destination.path, accessedAt: .now, size: size))
                 downloads[id] = DownloadStatus(state: .downloaded, downloaded: size, expected: size)
@@ -168,6 +169,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     private func cacheDirectory() throws -> URL {
         let url = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("AuthorizedMedia", isDirectory: true)
         try fm.createDirectory(at: url, withIntermediateDirectories: true)
+        try url.setResourceValues(URLResourceValues(isExcludedFromBackup: true))
         return url
     }
     private func makeRoom(for incoming: Int64) throws {
