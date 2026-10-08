@@ -1,5 +1,6 @@
 import SwiftUI
 import AVKit
+import AVFoundation
 
 struct ContentView: View {
     @StateObject private var cache = MediaCache()
@@ -29,7 +30,7 @@ struct ContentView: View {
     private var library: some View {
         NavigationStack {
             List {
-                if let player { Section("Reprodução") { VideoPlayer(player: player).frame(height: 220); Stepper("Velocidade: \(speed, specifier: "%.1f")x", value: $speed, in: 1...4, step: 0.1).onChange(of: speed) { rate in player.playImmediately(atRate: Float(rate)) } } }
+                if let player { Section("Reprodução") { if playingItem?.content_type.hasPrefix("audio/") == true { Label(playingItem?.title ?? "Áudio", systemImage: "waveform").frame(maxWidth: .infinity, minHeight: 100) } else { VideoPlayer(player: player).frame(height: 220) }; Stepper("Velocidade: \(speed, specifier: "%.1f")x", value: $speed, in: 1...4, step: 0.1).onChange(of: speed) { rate in player.playImmediately(atRate: Float(rate)) } } }
                 ForEach(cache.folders) { folder in folderSection(folder) }
                 let uncategorized = cache.items.filter { $0.folder_id == nil }
                 if !uncategorized.isEmpty { Section("Sem pasta") { ForEach(uncategorized) { mediaRow($0) } } }
@@ -109,6 +110,7 @@ struct ContentView: View {
 
     private func play(_ item: MediaItem) async {
         guard let url = cache.localURL(for: item) else { return }
+        if item.content_type.hasPrefix("audio/") { try? AVAudioSession.sharedInstance().setCategory(.playback); try? AVAudioSession.sharedInstance().setActive(true) }
         savePosition()
         if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
