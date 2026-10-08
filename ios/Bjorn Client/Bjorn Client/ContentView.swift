@@ -329,7 +329,8 @@ struct ContentView: View {
                     .accessibilityLabel("Baixar \(folder.name) e subpastas")
                     .disabled(contents.isEmpty || (syncMode == "manual" && !allowMobileBulk))
             }
-            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+            Button { folderPath.append(folder) } label: { Image(systemName: "chevron.right").foregroundStyle(.tertiary).frame(width: 40, height: 40) }
+                .accessibilityLabel("Abrir \(folder.name)")
         }
         .buttonStyle(.borderless)
     }
