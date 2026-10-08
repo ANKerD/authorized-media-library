@@ -47,6 +47,7 @@ struct ContentView: View {
     @State private var endObserver: NSObjectProtocol?
     @State private var speed = 1.0
     @State private var showsSpeedPicker = false
+    @State private var showsPlaylist = false
     @State private var playbackPosition = 0.0
     @State private var playbackDuration = 0.0
     @State private var isScrubbing = false
@@ -78,6 +79,7 @@ struct ContentView: View {
             Button("Remover", role: .destructive) { folderContents(in: folder).forEach(cache.removeDownload) }
         } message: { folder in Text("Os downloads em \(folder.name) e suas subpastas serão removidos deste dispositivo.") }
         .sheet(isPresented: $showsSpeedPicker) { if let player { speedPicker(player) } }
+        .sheet(isPresented: $showsPlaylist) { playlistPicker }
     }
 
     private var library: some View {
@@ -163,7 +165,7 @@ struct ContentView: View {
         ZStack {
             VideoPlayer(player: player).ignoresSafeArea()
             VStack {
-                HStack { Spacer(); speedButton().padding() }
+                HStack(spacing: 12) { Spacer(); playlistButton(); speedButton() }.padding()
                 Spacer()
                 if playbackDuration > 0 { playbackTimeline(player).padding() }
             }
@@ -173,6 +175,21 @@ struct ContentView: View {
     private func speedButton() -> some View {
         Button { showsSpeedPicker = true } label: {
             BjornActionLabel(title: "\(String(format: "%.1f", speed))x", icon: "gauge.with.dots.needle.50percent")
+        }
+    }
+
+    private func playlistButton() -> some View {
+        Button { showsPlaylist = true } label: {
+            BjornActionLabel(title: "Lista", icon: "list.bullet")
+        }
+        .accessibilityLabel("Abrir playlist")
+    }
+
+    private var playlistPicker: some View {
+        NavigationStack {
+            List { ForEach(cache.items) { mediaRow($0) } }
+                .navigationTitle("Playlist")
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("OK") { showsPlaylist = false } } }
         }
     }
 
