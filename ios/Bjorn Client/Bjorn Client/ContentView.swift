@@ -30,7 +30,7 @@ struct ContentView: View {
         NavigationStack {
             List {
                 if let player { Section("Reprodução") { VideoPlayer(player: player).frame(height: 220); Stepper("Velocidade: \(speed, specifier: "%.1f")x", value: $speed, in: 1...4, step: 0.1).onChange(of: speed) { rate in player.playImmediately(atRate: Float(rate)) } } }
-                ForEach(cache.folders) { folderSection(folder) }
+                ForEach(cache.folders) { folder in folderSection(folder) }
                 let uncategorized = cache.items.filter { $0.folder_id == nil }
                 if !uncategorized.isEmpty { Section("Sem pasta") { ForEach(uncategorized) { mediaRow($0) } } }
             }

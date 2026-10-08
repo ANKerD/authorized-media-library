@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import Combine
 
 struct MediaItem: Codable, Identifiable {
     let id: String
@@ -152,10 +153,12 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
                 guard !manuallyRemoved.contains(id) else { try? fm.removeItem(at: temporaryURL); downloads[id] = DownloadStatus(state: .notDownloaded); return }
                 let size = try temporaryURL.resourceValues(forKeys: [.fileSizeKey]).fileSize.map(Int64.init) ?? 0
                 try makeRoom(for: size)
-                let destination = try cacheDirectory().appendingPathComponent(id)
+                var destination = try cacheDirectory().appendingPathComponent(id)
                 try? fm.removeItem(at: destination)
                 try fm.moveItem(at: temporaryURL, to: destination)
-                try destination.setResourceValues(URLResourceValues(isExcludedFromBackup: true))
+                var resourceValues = URLResourceValues()
+                resourceValues.isExcludedFromBackup = true
+                try destination.setResourceValues(resourceValues)
                 files.removeAll { $0.id == id }
                 files.append(CachedFile(id: id, path: destination.path, accessedAt: .now, completedAt: nil, size: size))
                 downloads[id] = DownloadStatus(state: .downloaded, downloaded: size, expected: size)
@@ -195,9 +198,11 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         return url
     }
     private func cacheDirectory() throws -> URL {
-        let url = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("AuthorizedMedia", isDirectory: true)
+        var url = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("AuthorizedMedia", isDirectory: true)
         try fm.createDirectory(at: url, withIntermediateDirectories: true)
-        try url.setResourceValues(URLResourceValues(isExcludedFromBackup: true))
+        var resourceValues = URLResourceValues()
+        resourceValues.isExcludedFromBackup = true
+        try url.setResourceValues(resourceValues)
         return url
     }
     private func makeRoom(for incoming: Int64) throws {
