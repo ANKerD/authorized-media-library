@@ -288,17 +288,20 @@ struct ContentView: View {
 
     private func folderRow(_ folder: Folder) -> some View {
         let contents = folderContents(in: folder)
+        let downloadedCount = contents.count { cache.localURL(for: $0) != nil }
         return HStack(spacing: 12) {
             Button { folderPath.append(folder) } label: { Label(folder.name, systemImage: "folder.fill").foregroundStyle(.primary) }
                 .buttonStyle(.plain)
             Spacer()
-            if contents.contains(where: { cache.localURL(for: $0) != nil }) {
+            if downloadedCount > 0 {
                 Button(role: .destructive) { removalFolder = folder } label: { Image(systemName: "trash") }
                     .accessibilityLabel("Remover downloads de \(folder.name) e subpastas")
             }
-            Button { Task { await cache.download(contents, allowsCellular: syncMode == "manual") } } label: { Image(systemName: "arrow.down.to.line").frame(width: 40, height: 40) }
-                .accessibilityLabel("Baixar \(folder.name) e subpastas")
-                .disabled(contents.isEmpty || (syncMode == "manual" && !allowMobileBulk))
+            if downloadedCount < contents.count {
+                Button { Task { await cache.download(contents, allowsCellular: syncMode == "manual") } } label: { Image(systemName: "arrow.down.to.line").frame(width: 40, height: 40) }
+                    .accessibilityLabel("Baixar \(folder.name) e subpastas")
+                    .disabled(contents.isEmpty || (syncMode == "manual" && !allowMobileBulk))
+            }
             Image(systemName: "chevron.right").foregroundStyle(.tertiary)
         }
         .buttonStyle(.borderless)
