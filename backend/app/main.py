@@ -1,11 +1,14 @@
+import asyncio
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
+from urllib.parse import parse_qs, urlparse
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from google.cloud import firestore
 from pydantic import BaseModel, Field
+from yt_dlp import YoutubeDL
 
 db = firestore.Client()
 app = FastAPI(title="Bjorn Control Plane")
@@ -60,6 +63,19 @@ def get_progress(media_id: str, owner_id: str = Query(min_length=1, max_length=1
 def save_progress(media_id: str, payload: PlaybackProgressInput):
     db.collection("playback_progress").document(key(media_id, payload.owner_id)).set({"seconds": payload.seconds, "updated_at": firestore.SERVER_TIMESTAMP}, merge=True)
     return {"ok": True}
+
+
+@app.get("/api/youtube/playlist")
+async def youtube_playlist(url: str):
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or parsed.hostname not in {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"} or not parse_qs(parsed.query).get("list"):
+        raise HTTPException(422, "use an HTTPS YouTube playlist URL")
+    try:
+        info = await asyncio.to_thread(lambda: YoutubeDL({"extract_flat": True, "quiet": True, "no_warnings": True}).extract_info(url, download=False))
+    except Exception as error:
+        raise HTTPException(502, "could not read YouTube playlist") from error
+    videos = [{"title": entry.get("title", "Untitled"), "url": f"https://www.youtube.com/watch?v={entry['id']}"} for entry in info.get("entries") or [] if entry and len(entry.get("id", "")) == 11]
+    return {"title": info.get("title"), "videos": videos}
 
 
 app.mount("/", StaticFiles(directory="web", html=True), name="web")
