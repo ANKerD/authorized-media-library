@@ -471,7 +471,7 @@ struct ContentView: View {
         let downloadedCount = contents.count { cache.localURL(for: $0) != nil }
         return HStack(spacing: 12) {
             Button { folderPath.append(folder) } label: {
-                HStack { Label(folder.name, systemImage: "folder.fill").font(.body.weight(.medium)).foregroundStyle(.primary); Spacer() }
+                HStack { Label(folder.name, systemImage: "folder.fill").font(.body.weight(.medium)).foregroundStyle(.primary).lineLimit(nil).fixedSize(horizontal: false, vertical: true); Spacer() }
             }
                 .buttonStyle(.plain)
                 .contentShape(Rectangle())
@@ -479,17 +479,22 @@ struct ContentView: View {
             if downloadedCount > 0 {
                 Button(role: .destructive) { removalFolder = folder } label: { Image(systemName: "trash") }
                     .accessibilityLabel("Remover downloads de \(folder.name) e subpastas")
+                    .font(.title3.weight(.light))
+                    .frame(width: 44, height: 44)
             }
             if downloadedCount < contents.count {
-                Button { Task { await cache.download(contents, allowsCellular: true) } } label: { Image(systemName: "arrow.down.to.line").frame(width: 40, height: 40) }
+                Button { Task { await cache.download(contents, allowsCellular: true) } } label: { Image(systemName: "arrow.down.to.line").frame(width: 44, height: 44) }
                     .accessibilityLabel("Baixar \(folder.name) e subpastas")
                     .disabled(contents.isEmpty)
+                    .font(.title3.weight(.light))
             }
-            Button { folderPath.append(folder) } label: { Image(systemName: "chevron.right").foregroundStyle(.tertiary).frame(width: 40, height: 40) }
+            Button { folderPath.append(folder) } label: { Image(systemName: "chevron.right").foregroundStyle(.tertiary).frame(width: 44, height: 44) }
                 .accessibilityLabel("Abrir \(folder.name)")
+                .font(.title3.weight(.light))
         }
         .buttonStyle(.borderless)
         .padding(.horizontal, 8)
+        .frame(minHeight: 72)
         .listRowInsets(EdgeInsets())
         .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
         .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
@@ -511,7 +516,8 @@ struct ContentView: View {
         return HStack(spacing: 12) {
             Image(systemName: "ellipsis.vertical")
                 .foregroundStyle(.tertiary)
-                .frame(width: 24, height: 54)
+                .font(.title3.weight(.light))
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
                 .draggable(item.id)
                 .accessibilityLabel("Arraste para reordenar \(item.title)")
@@ -527,6 +533,7 @@ struct ContentView: View {
         }
         .buttonStyle(.borderless)
         .padding(.horizontal, 8)
+        .frame(minHeight: 72)
         .listRowInsets(EdgeInsets())
         .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
         .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
@@ -556,7 +563,10 @@ struct ContentView: View {
             else if let preview = cache.previewURL(for: item) { VideoPreview(url: preview).frame(width: 96, height: 54).clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
         }
         VStack(alignment: .leading, spacing: 3) {
-            Text(item.title).font(.body.weight(.medium)).lineLimit(1)
+            Text(item.title)
+                .font(.body.weight(.medium))
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
             if download.state == .downloading || download.state == .queued {
                 ProgressView(value: Double(download.downloaded), total: Double(max(download.expected, 1)))
                     .progressViewStyle(.linear)
