@@ -41,8 +41,8 @@ struct ContentView: View {
     @AppStorage("cloud-node-id") private var cloudNodeID = ""
     @AppStorage("cloud-token") private var cloudToken = ""
     @AppStorage("quota-mb") private var quotaMB = 0
-    @AppStorage("sync-mode") private var syncMode = "wifi"
-    @AppStorage("allow-mobile-bulk") private var allowMobileBulk = false
+    @AppStorage("sync-on-wifi") private var syncOnWiFi = true
+    @AppStorage("sync-on-cellular") private var syncOnCellular = false
     @State private var player: AVPlayer?
     @State private var playingItem: MediaItem?
     @State private var preloadedItem: AVPlayerItem?
@@ -64,6 +64,7 @@ struct ContentView: View {
     @State private var connectionNotice: ConnectionNotice?
     @State private var lastConnection: LibraryConnection = .unknown
     @State private var noticeID = UUID()
+    @State private var confirmsCellularSync = false
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -103,6 +104,10 @@ struct ContentView: View {
         .confirmationDialog("Remover downloads da pasta?", item: $removalFolder, titleVisibility: .visible) { folder in
             Button("Remover", role: .destructive) { folderContents(in: folder).forEach(cache.removeDownload) }
         } message: { folder in Text("Os downloads em \(folder.name) e suas subpastas serão removidos deste dispositivo.") }
+        .confirmationDialog("Baixar automaticamente nos dados móveis?", isPresented: $confirmsCellularSync, titleVisibility: .visible) {
+            Button("Ativar") { syncOnCellular = true }
+            Button("Cancelar", role: .cancel) { }
+        } message: { Text("Isso pode consumir uma quantidade significativa do seu plano de dados.") }
         .sheet(isPresented: $showsSpeedPicker) { if let player { speedPicker(player) } }
         .sheet(isPresented: $showsPlaylist) { playlistPicker }
     }
@@ -122,12 +127,13 @@ struct ContentView: View {
             .listStyle(.plain)
             .task(id: "\(apiBase)|\(cloudBase)|\(cloudNodeID)|\(cloudToken)") {
                 while !Task.isCancelled {
-                    if await cache.load(base: apiBase, cloudBase: cloudBase, cloudNodeID: cloudNodeID, cloudToken: cloudToken, quotaMB: quotaMB, syncOnWiFi: syncMode == "wifi") { return }
+                    if await cache.load(base: apiBase, cloudBase: cloudBase, cloudNodeID: cloudNodeID, cloudToken: cloudToken, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular) { return }
                     try? await Task.sleep(nanoseconds: 5_000_000_000)
                 }
             }
             .onChange(of: scenePhase) { phase in if phase != .active { savePosition() } }
-            .onChange(of: syncMode) { mode in if mode == "wifi" { cache.syncDesiredDownloads(allowsCellular: false) } }
+            .onChange(of: syncOnWiFi) { enabled in if enabled { cache.syncDesiredDownloads(allowsCellular: syncOnCellular) } }
+            .onChange(of: syncOnCellular) { enabled in if enabled { cache.syncDesiredDownloads(allowsCellular: true) } }
         }
     }
 
@@ -135,10 +141,9 @@ struct ContentView: View {
         NavigationStack {
             Form {
                 Section("Sincronização") {
-                    Picker("Modo", selection: $syncMode) { Text("Sempre no Wi‑Fi").tag("wifi"); Text("Manual nos dados móveis").tag("manual") }
-                    Toggle("Permitir download em lote nos dados móveis", isOn: $allowMobileBulk)
-                    Button("Baixar toda a biblioteca") { Task { await cache.download(cache.items, allowsCellular: syncMode == "manual") } }
-                        .disabled(syncMode == "manual" && !allowMobileBulk)
+                    Toggle("Sincronizar automaticamente no Wi‑Fi", isOn: $syncOnWiFi)
+                    Toggle("Baixar automaticamente nos dados móveis", isOn: Binding(get: { syncOnCellular }, set: { enabled in enabled ? (confirmsCellularSync = true) : (syncOnCellular = false) }))
+                    Button("Baixar toda a biblioteca") { Task { await cache.download(cache.items, allowsCellular: true) } }
                 }
                 Section("Armazenamento") {
                     Picker("Cota local", selection: quotaGB) {
@@ -153,7 +158,7 @@ struct ContentView: View {
                     TextField("URL do Cloud Run", text: $cloudBase).textInputAutocapitalization(.never).keyboardType(.URL)
                     TextField("ID da biblioteca", text: $cloudNodeID).textInputAutocapitalization(.never)
                     SecureField("Chave do túnel", text: $cloudToken).textInputAutocapitalization(.never)
-                    Button("Atualizar biblioteca") { Task { await cache.load(base: apiBase, cloudBase: cloudBase, cloudNodeID: cloudNodeID, cloudToken: cloudToken, quotaMB: quotaMB, syncOnWiFi: syncMode == "wifi") } }
+                    Button("Atualizar biblioteca") { Task { await cache.load(base: apiBase, cloudBase: cloudBase, cloudNodeID: cloudNodeID, cloudToken: cloudToken, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular) } }
                 }
                 if !cache.status.isEmpty { Section { Text(cache.status).foregroundStyle(.secondary) } }
             }
@@ -367,9 +372,9 @@ struct ContentView: View {
                     .accessibilityLabel("Remover downloads de \(folder.name) e subpastas")
             }
             if downloadedCount < contents.count {
-                Button { Task { await cache.download(contents, allowsCellular: syncMode == "manual") } } label: { Image(systemName: "arrow.down.to.line").frame(width: 40, height: 40) }
+                Button { Task { await cache.download(contents, allowsCellular: true) } } label: { Image(systemName: "arrow.down.to.line").frame(width: 40, height: 40) }
                     .accessibilityLabel("Baixar \(folder.name) e subpastas")
-                    .disabled(contents.isEmpty || (syncMode == "manual" && !allowMobileBulk))
+                    .disabled(contents.isEmpty)
             }
             Button { folderPath.append(folder) } label: { Image(systemName: "chevron.right").foregroundStyle(.tertiary).frame(width: 40, height: 40) }
                 .accessibilityLabel("Abrir \(folder.name)")
@@ -403,7 +408,7 @@ struct ContentView: View {
                 .accessibilityLabel("Arraste para reordenar \(item.title)")
             Button {
                 if isPlaying { togglePlayback() }
-                else { Task { isDownloaded ? await play(item) : item.content_type.hasPrefix("video/") ? await stream(item) : await cache.download(item, allowsCellular: syncMode == "manual", overrideManualRemoval: true) } }
+                else { Task { isDownloaded ? await play(item) : item.content_type.hasPrefix("video/") ? await stream(item) : await cache.download(item, allowsCellular: true, overrideManualRemoval: true) } }
             } label: { mediaDetails(item, download) }
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -465,7 +470,7 @@ struct ContentView: View {
             case .notDownloaded:
                 downloadButton(item)
             case .failed:
-                Button { Task { await cache.download(item, allowsCellular: syncMode == "manual", overrideManualRemoval: true) } } label: {
+                Button { Task { await cache.download(item, allowsCellular: true, overrideManualRemoval: true) } } label: {
                     Image(systemName: "arrow.down.to.line").overlay { Image(systemName: "slash.forward").font(.caption.bold()).foregroundStyle(Color(uiColor: .systemBackground)) }
                 }
                 .accessibilityLabel("Tentar baixar \(item.title) novamente")
@@ -477,17 +482,17 @@ struct ContentView: View {
     }
 
     private func downloadButton(_ item: MediaItem) -> some View {
-        Button { Task { await cache.download(item, allowsCellular: syncMode == "manual", overrideManualRemoval: true) } } label: { Image(systemName: "arrow.down.to.line") }
+        Button { Task { await cache.download(item, allowsCellular: true, overrideManualRemoval: true) } } label: { Image(systemName: "arrow.down.to.line") }
             .accessibilityLabel("Baixar \(item.title)")
     }
 
     private func stream(_ item: MediaItem) async {
         guard let url = try? cache.streamingURL(for: item) else {
-            await cache.download(item, allowsCellular: syncMode == "manual", overrideManualRemoval: true)
+            await cache.download(item, allowsCellular: true, overrideManualRemoval: true)
             return
         }
         await play(item, url: url)
-        await cache.download(item, allowsCellular: syncMode == "manual", overrideManualRemoval: true)
+        await cache.download(item, allowsCellular: true, overrideManualRemoval: true)
     }
 
     private func togglePlayback() {

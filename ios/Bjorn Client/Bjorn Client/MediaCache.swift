@@ -107,7 +107,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         restoreDownloadStatus(from: wifiSession); restoreDownloadStatus(from: cellularSession)
     }
 
-    func load(base: String, cloudBase: String, cloudNodeID: String, cloudToken: String, quotaMB: Int, syncOnWiFi: Bool) async -> Bool {
+    func load(base: String, cloudBase: String, cloudNodeID: String, cloudToken: String, quotaMB: Int, syncOnWiFi: Bool, syncOnCellular: Bool) async -> Bool {
         apiBase = base.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         self.cloudBase = cloudBase.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         self.cloudNodeID = cloudNodeID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -127,7 +127,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
                 else { desiredDownloads.formUnion(files.map(\.id)); await saveDesiredDownloadsToServer() }
                 saveDesiredDownloads()
             }
-            if syncOnWiFi { syncDesiredDownloads(allowsCellular: false) }
+            if syncOnWiFi || syncOnCellular { syncDesiredDownloads(allowsCellular: syncOnCellular) }
             return true
         } catch { connection = .offline; status = "Não foi possível carregar: \(error.localizedDescription)"; return false }
     }
