@@ -281,8 +281,13 @@ struct ContentView: View {
     private func playerSection(_ player: AVPlayer, _ item: MediaItem) -> some View {
         Section {
             if item.content_type.hasPrefix("audio/") {
-                if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill() } placeholder: { Color.secondary.opacity(0.1) }.frame(maxWidth: .infinity, minHeight: 180).clipShape(RoundedRectangle(cornerRadius: BjornDesign.cardCornerRadius)) }
-                else { Label(item.title, systemImage: "waveform").frame(maxWidth: .infinity, minHeight: 180) }
+                Button { togglePlayback() } label: {
+                    if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill() } placeholder: { Color.secondary.opacity(0.1) }.frame(maxWidth: .infinity, minHeight: 180).clipShape(RoundedRectangle(cornerRadius: BjornDesign.cardCornerRadius)) }
+                    else { Label(item.title, systemImage: "waveform").frame(maxWidth: .infinity, minHeight: 180) }
+                }
+                .buttonStyle(.plain)
+                .contentShape(Rectangle())
+                .accessibilityLabel(player.timeControlStatus == .playing ? "Pausar" : "Reproduzir")
                 if playbackDuration > 0 { playbackTimeline(player) }
             } else {
                 ZStack(alignment: .bottom) {
