@@ -56,7 +56,7 @@ struct ContentView: View {
         GeometryReader { geometry in
             Group {
                 if geometry.size.width > geometry.size.height, let player, playingItem?.content_type.hasPrefix("video/") == true {
-                    VideoPlayer(player: player).ignoresSafeArea()
+                    landscapePlayer(player)
                 } else {
                     TabView {
                         library.tabItem { Label("Biblioteca", systemImage: "folder") }
@@ -70,6 +70,7 @@ struct ContentView: View {
         .confirmationDialog("Remover download?", item: $removalItem, titleVisibility: .visible) { item in
             Button("Remover", role: .destructive) { cache.removeDownload(item) }
         } message: { item in Text("\(item.title) não será sincronizado automaticamente novamente.") }
+        .sheet(isPresented: $showsSpeedPicker) { if let player { speedPicker(player) } }
     }
 
     private var library: some View {
@@ -124,18 +125,22 @@ struct ContentView: View {
             if item.content_type.hasPrefix("audio/") {
                 if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill() } placeholder: { ProgressView() }.frame(maxWidth: .infinity, minHeight: 180).clipShape(RoundedRectangle(cornerRadius: BjornDesign.cardCornerRadius)) }
                 else { Label(item.title, systemImage: "waveform").frame(maxWidth: .infinity, minHeight: 180) }
+                if playbackDuration > 0 { playbackTimeline(player) }
             } else {
-                VideoPlayer(player: player).aspectRatio(16 / 9, contentMode: .fit).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
+                ZStack(alignment: .bottom) {
+                    VideoPlayer(player: player)
+                    if playbackDuration > 0 { playbackTimeline(player).padding(.horizontal).padding(.bottom, 4) }
+                }
+                .aspectRatio(16 / 9, contentMode: .fit)
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.title).font(.title3.weight(.semibold)).lineLimit(2)
                 Text(item.content_type.hasPrefix("video/") ? "Vídeo offline" : "Áudio offline").font(.subheadline).foregroundStyle(.secondary)
             }
-            if playbackDuration > 0 { playbackTimeline(player) }
             HStack(spacing: 24) {
-                Button { showsSpeedPicker = true } label: {
-                    BjornActionLabel(title: "\(String(format: "%.1f", speed))x", icon: "gauge.with.dots.needle.50percent")
-                }
+                speedButton()
                 Button { player.seek(to: .zero); player.playImmediately(atRate: Float(speed)) } label: {
                     BjornActionLabel(title: "Reiniciar", icon: "backward.end.fill")
                 }
@@ -143,7 +148,23 @@ struct ContentView: View {
             .accessibilityElement(children: .contain)
             .buttonStyle(.borderless)
         }
-        .sheet(isPresented: $showsSpeedPicker) { speedPicker(player) }
+    }
+
+    private func landscapePlayer(_ player: AVPlayer) -> some View {
+        ZStack {
+            VideoPlayer(player: player).ignoresSafeArea()
+            VStack {
+                HStack { Spacer(); speedButton().padding() }
+                Spacer()
+                if playbackDuration > 0 { playbackTimeline(player).padding() }
+            }
+        }
+    }
+
+    private func speedButton() -> some View {
+        Button { showsSpeedPicker = true } label: {
+            BjornActionLabel(title: "\(String(format: "%.1f", speed))x", icon: "gauge.with.dots.needle.50percent")
+        }
     }
 
     private func speedPicker(_ player: AVPlayer) -> some View {
@@ -177,32 +198,24 @@ struct ContentView: View {
     }
 
     private func playbackTimeline(_ player: AVPlayer) -> some View {
-        VStack(spacing: 2) {
-            GeometryReader { geometry in
-                Slider(value: $playbackPosition, in: 0...playbackDuration, onEditingChanged: { editing in
-                    isScrubbing = editing
-                    if !editing { player.seek(to: CMTime(seconds: playbackPosition, preferredTimescale: 600)) }
+        GeometryReader { geometry in
+            Slider(value: $playbackPosition, in: 0...playbackDuration, onEditingChanged: { editing in
+                isScrubbing = editing
+                if !editing { player.seek(to: CMTime(seconds: playbackPosition, preferredTimescale: 600)) }
+            })
+            .accessibilityLabel("Posição da reprodução")
+            .accessibilityValue("\(timeLabel(playbackPosition)) de \(timeLabel(playbackDuration))")
+            .simultaneousGesture(DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    isScrubbing = true
+                    playbackPosition = min(max(0, Double(value.location.x / geometry.size.width) * playbackDuration), playbackDuration)
+                }
+                .onEnded { _ in
+                    isScrubbing = false
+                    player.seek(to: CMTime(seconds: playbackPosition, preferredTimescale: 600))
                 })
-                .accessibilityLabel("Posição da reprodução")
-                .simultaneousGesture(DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        isScrubbing = true
-                        playbackPosition = min(max(0, Double(value.location.x / geometry.size.width) * playbackDuration), playbackDuration)
-                    }
-                    .onEnded { _ in
-                        isScrubbing = false
-                        player.seek(to: CMTime(seconds: playbackPosition, preferredTimescale: 600))
-                    })
-            }
-            .frame(height: 24)
-            HStack {
-                Text(timeLabel(playbackPosition))
-                Spacer()
-                Text("−\(timeLabel(playbackDuration - playbackPosition))")
-            }
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.secondary)
         }
+        .frame(height: 24)
     }
 
     private func timeLabel(_ seconds: Double) -> String {
