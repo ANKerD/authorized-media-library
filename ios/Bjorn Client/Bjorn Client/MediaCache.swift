@@ -24,7 +24,7 @@ private struct LibraryResponse: Codable { let media: [MediaItem]; let folders: [
 private struct OrderRequest: Encodable { let folder_id: String?; let media_ids: [String] }
 private struct PlaybackProgress: Codable { let seconds: Double }
 private struct PlaybackProgressInput: Encodable { let owner_id: String; let seconds: Double }
-private struct DeviceDownloads: Codable { let media_ids: [String] }
+private struct DeviceDownloads: Codable { let media_ids: [String]; let configured: Bool }
 private struct DeviceDownloadsInput: Encodable { let owner_id: String; let media_ids: [String] }
 private struct DownloadRequest { let item: MediaItem; let allowsCellular: Bool }
 private struct CachedFile: Codable { let id: String; let path: String; var accessedAt: Date; var completedAt: Date?; let size: Int64 }
@@ -123,7 +123,9 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             connection = usingCloudTunnel ? .web : .local
             status = "\(items.count) itens disponíveis"
             if let serverDownloads = await fetchDesiredDownloads() {
-                desiredDownloads = serverDownloads; saveDesiredDownloads()
+                if serverDownloads.configured { desiredDownloads = Set(serverDownloads.media_ids) }
+                else { desiredDownloads.formUnion(files.map(\.id)); await saveDesiredDownloadsToServer() }
+                saveDesiredDownloads()
             }
             if syncOnWiFi { syncDesiredDownloads(allowsCellular: false) }
             return true
@@ -154,10 +156,10 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     func download(_ items: [MediaItem], allowsCellular: Bool) async {
-        let eligible = items.filter { !manuallyRemoved.contains($0.id) }
-        desiredDownloads.formUnion(eligible.map(\.id)); saveDesiredDownloads()
+        manuallyRemoved.subtract(items.map(\.id)); saveManualRemovals()
+        desiredDownloads.formUnion(items.map(\.id)); saveDesiredDownloads()
         await saveDesiredDownloadsToServer()
-        enqueue(eligible, allowsCellular: allowsCellular)
+        enqueue(items, allowsCellular: allowsCellular)
     }
 
     func syncDesiredDownloads(allowsCellular: Bool) {
@@ -263,7 +265,10 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     func urlSession(_: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let id = task.taskDescription else { return }
         Task { @MainActor in
-            if let error { downloads[id] = DownloadStatus(state: .failed); status = "Download falhou: \(error.localizedDescription)" }
+            if let error {
+                downloads[id] = DownloadStatus(state: desiredDownloads.contains(id) ? .failed : .notDownloaded)
+                if desiredDownloads.contains(id) { status = "Download falhou: \(error.localizedDescription)" }
+            }
             if activeDownloadID == id { activeDownloadID = nil; startNextDownload() }
         }
     }
@@ -318,14 +323,14 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         return URL(string: cloudBase + "/api/media/\(item.id)/progress")
     }
 
-    private func fetchDesiredDownloads() async -> Set<String>? {
+    private func fetchDesiredDownloads() async -> DeviceDownloads? {
         guard let url = desiredDownloadsURL() else { return nil }
         do {
             var components = URLComponents(url: url, resolvingAgainstBaseURL: false)!
             components.queryItems = [URLQueryItem(name: "owner_id", value: cloudNodeID)]
             let (data, response) = try await URLSession.shared.data(from: components.url!)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-            return Set(try JSONDecoder().decode(DeviceDownloads.self, from: data).media_ids)
+            return try JSONDecoder().decode(DeviceDownloads.self, from: data)
         } catch { return nil }
     }
 

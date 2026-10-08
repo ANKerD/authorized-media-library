@@ -171,7 +171,7 @@ def save_progress(media_id: str, payload: PlaybackProgressInput):
 @app.get("/api/devices/{device_id}/downloads")
 def get_device_downloads(device_id: str, owner_id: str = Query(min_length=1, max_length=128)):
     item = db.collection("device_downloads").document(key(owner_id, device_id)).get()
-    return {"media_ids": item.to_dict().get("media_ids", []) if item.exists else []}
+    return {"media_ids": item.to_dict().get("media_ids", []) if item.exists else [], "configured": item.exists}
 
 
 @app.put("/api/devices/{device_id}/downloads")
