@@ -15,7 +15,7 @@ O app só baixa quando encontra um nó com heartbeat recente e o endpoint local 
 
 ## Bjorn Server
 
-Crie uma pasta fora deste repositório com suas mídias autorizadas. Subpastas viram pastas na biblioteca automaticamente; arquivos na raiz ficam em **Sem pasta**.
+Crie uma pasta fora deste repositório com suas mídias autorizadas. Subpastas viram pastas na biblioteca automaticamente; arquivos na raiz ficam em **Sem pasta**. Uma imagem chamada `__thumb__` (por exemplo, `__thumb__.jpg`) numa pasta é a capa dos áudios dela e não aparece como item da biblioteca.
 
 ```bash
 cd bjorn-server

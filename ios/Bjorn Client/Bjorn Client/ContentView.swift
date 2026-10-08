@@ -30,7 +30,7 @@ struct ContentView: View {
     private var library: some View {
         NavigationStack {
             List {
-                if let player { Section("Reprodução") { if playingItem?.content_type.hasPrefix("audio/") == true { Label(playingItem?.title ?? "Áudio", systemImage: "waveform").frame(maxWidth: .infinity, minHeight: 100) } else { VideoPlayer(player: player).frame(height: 220) }; Stepper("Velocidade: \(speed, specifier: "%.1f")x", value: $speed, in: 1...4, step: 0.1).onChange(of: speed) { rate in player.playImmediately(atRate: Float(rate)) } } }
+                if let player { Section("Reprodução") { if let item = playingItem, item.content_type.hasPrefix("audio/") { if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill() } placeholder: { ProgressView() }.frame(maxWidth: .infinity, minHeight: 100).clipShape(RoundedRectangle(cornerRadius: 12)) } else { Label(item.title, systemImage: "waveform").frame(maxWidth: .infinity, minHeight: 100) } } else { VideoPlayer(player: player).frame(height: 220) }; Stepper("Velocidade: \(speed, specifier: "%.1f")x", value: $speed, in: 1...4, step: 0.1).onChange(of: speed) { rate in player.playImmediately(atRate: Float(rate)) } } }
                 ForEach(cache.folders) { folder in folderSection(folder) }
                 let uncategorized = cache.items.filter { $0.folder_id == nil }
                 if !uncategorized.isEmpty { Section("Sem pasta") { ForEach(uncategorized) { mediaRow($0) } } }

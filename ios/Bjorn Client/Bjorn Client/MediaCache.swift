@@ -8,6 +8,7 @@ struct MediaItem: Codable, Identifiable {
     let content_type: String
     let folder_id: String?
     let sort_key: String
+    let thumbnail_id: String?
 }
 
 struct Folder: Codable, Identifiable { let id: String; let name: String }
@@ -95,6 +96,8 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         guard let file = files.first(where: { $0.id == item.id }), fm.fileExists(atPath: file.path) else { return nil }
         return URL(fileURLWithPath: file.path)
     }
+
+    func thumbnailURL(for item: MediaItem) -> URL? { item.thumbnail_id.flatMap { URL(string: homeBase + "/api/media/\($0)") } }
 
     func markPlayed(_ item: MediaItem) {
         guard let index = files.firstIndex(where: { $0.id == item.id }) else { return }

@@ -34,7 +34,11 @@ def create_app(settings: Settings) -> FastAPI:
             relative, folder = path.relative_to(settings.root), path.relative_to(settings.root).parent
             folder_id = None if folder == Path(".") else sha256(str(folder).encode()).hexdigest()
             if folder_id: folders[folder_id] = {"id": folder_id, "name": str(folder)}
-            media.append({"id": sha256(str(relative).encode()).hexdigest(), "title": path.stem, "content_type": mimetypes.guess_type(path.name)[0] or "application/octet-stream", "folder_id": folder_id, "sort_key": str(relative), "path": path})
+            content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+            media.append({"id": sha256(str(relative).encode()).hexdigest(), "title": path.stem, "content_type": content_type, "folder_id": folder_id, "folder": str(folder), "sort_key": str(relative), "path": path, "hidden": path.stem == "__thumb__" and content_type.startswith("image/")})
+        thumbnails = {item["folder"]: item["id"] for item in media if item["hidden"]}
+        for item in media:
+            if item["content_type"].startswith("audio/"): item["thumbnail_id"] = thumbnails.get(item["folder"])
         return media, sorted(folders.values(), key=lambda item: item["name"].lower())
 
     async def register():
@@ -62,7 +66,7 @@ def create_app(settings: Settings) -> FastAPI:
     @app.get("/api/library")
     def library():
         media, folders = catalog()
-        return {"media": [{key: value for key, value in item.items() if key != "path"} for item in media], "folders": folders}
+        return {"media": [{key: value for key, value in item.items() if key not in {"path", "folder", "hidden"}} for item in media if not item["hidden"]], "folders": folders}
 
     @app.get("/api/media/{media_id}")
     def media(media_id: str):
