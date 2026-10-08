@@ -82,6 +82,15 @@ struct ContentView: View {
                 if !uncategorized.isEmpty { Section("Sem pasta") { ForEach(uncategorized) { mediaRow($0) } } }
             }
             .listStyle(.plain)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { Task { await cache.download(cache.items, allowsCellular: syncMode == "manual") } } label: {
+                        Image(systemName: "arrow.down.to.line")
+                    }
+                    .accessibilityLabel("Baixar todos")
+                    .disabled(syncMode == "manual" && !allowMobileBulk)
+                }
+            }
             .task(id: "\(apiBase)|\(cloudBase)|\(cloudNodeID)|\(cloudToken)") {
                 while !Task.isCancelled {
                     if await cache.load(base: apiBase, cloudBase: cloudBase, cloudNodeID: cloudNodeID, cloudToken: cloudToken, quotaMB: quotaMB, syncOnWiFi: syncMode == "wifi") { return }
@@ -229,12 +238,7 @@ struct ContentView: View {
             if contents.isEmpty { Text("Pasta vazia").foregroundStyle(.secondary) }
             ForEach(contents) { mediaRow($0) }
         } header: {
-            HStack {
-                Text(folder.name).textCase(nil).lineLimit(1).truncationMode(.tail)
-                Spacer(minLength: 8)
-                Button("Baixar") { Task { await cache.download(contents, allowsCellular: syncMode == "manual") } }
-                    .disabled(syncMode == "manual" && !allowMobileBulk)
-            }
+            Text(folder.name).textCase(nil).lineLimit(1).truncationMode(.tail)
         }
     }
 
