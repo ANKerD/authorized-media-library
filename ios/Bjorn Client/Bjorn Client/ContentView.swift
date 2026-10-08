@@ -211,7 +211,7 @@ struct ContentView: View {
     private func playerSection(_ player: AVPlayer, _ item: MediaItem) -> some View {
         Section {
             if item.content_type.hasPrefix("audio/") {
-                if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill() } placeholder: { ProgressView() }.frame(maxWidth: .infinity, minHeight: 180).clipShape(RoundedRectangle(cornerRadius: BjornDesign.cardCornerRadius)) }
+                if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill() } placeholder: { Color.secondary.opacity(0.1) }.frame(maxWidth: .infinity, minHeight: 180).clipShape(RoundedRectangle(cornerRadius: BjornDesign.cardCornerRadius)) }
                 else { Label(item.title, systemImage: "waveform").frame(maxWidth: .infinity, minHeight: 180) }
                 if playbackDuration > 0 { playbackTimeline(player) }
             } else {
@@ -477,12 +477,12 @@ struct ContentView: View {
     @ViewBuilder
     private func mediaDetails(_ item: MediaItem, _ download: DownloadStatus) -> some View {
         if item.content_type.hasPrefix("video/") {
-            if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill() } placeholder: { ProgressView() }.frame(width: 96, height: 54).clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
+            if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill() } placeholder: { Color.secondary.opacity(0.1) }.frame(width: 96, height: 54).clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
             else if let preview = cache.previewURL(for: item) { VideoPreview(url: preview).frame(width: 96, height: 54).clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
         }
         VStack(alignment: .leading, spacing: 3) {
             Text(item.title).font(.body.weight(.medium)).lineLimit(1)
-            if download.state == .downloading {
+            if download.state == .downloading || download.state == .queued {
                 ProgressView(value: Double(download.downloaded), total: Double(max(download.expected, 1)))
                     .progressViewStyle(.linear)
                     .tint(BjornDesign.accent)
@@ -500,7 +500,7 @@ struct ContentView: View {
                 Button(role: .destructive) { removalItem = item } label: { Image(systemName: "trash") }
                     .accessibilityLabel("Remover \(item.title)")
             case .downloading, .queued:
-                ProgressView().accessibilityLabel("Baixando")
+                EmptyView()
             case .notDownloaded:
                 downloadButton(item)
             case .failed:
