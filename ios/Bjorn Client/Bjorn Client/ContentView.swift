@@ -65,6 +65,8 @@ struct ContentView: View {
     @State private var lastConnection: LibraryConnection = .unknown
     @State private var noticeID = UUID()
     @State private var confirmsCellularSync = false
+    @State private var showsQuotaPicker = false
+    @State private var selectedQuotaGB = 0
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -110,6 +112,7 @@ struct ContentView: View {
         } message: { Text("Isso pode consumir uma quantidade significativa do seu plano de dados.") }
         .sheet(isPresented: $showsSpeedPicker) { if let player { speedPicker(player) } }
         .sheet(isPresented: $showsPlaylist) { playlistPicker }
+        .sheet(isPresented: $showsQuotaPicker) { quotaPicker }
     }
 
     private var library: some View {
@@ -146,12 +149,12 @@ struct ContentView: View {
                     Button("Baixar toda a biblioteca") { Task { await cache.download(cache.items, allowsCellular: true) } }
                 }
                 Section("Armazenamento") {
-                    Picker("Cota local", selection: quotaGB) {
-                        Text("Sem limite").tag(0)
-                        ForEach(1...900, id: \.self) { Text("\($0) GB").tag($0) }
+                    Button {
+                        selectedQuotaGB = quotaGB.wrappedValue
+                        showsQuotaPicker = true
+                    } label: {
+                        LabeledContent("Cota local", value: quotaGB.wrappedValue == 0 ? "Sem limite" : "\(quotaGB.wrappedValue) GB")
                     }
-                    .pickerStyle(.wheel)
-                    .frame(height: 160)
                     TextField("Servidor manual (opcional)", text: $apiBase).textInputAutocapitalization(.never).keyboardType(.URL)
                 }
                 Section("Acesso remoto") {
@@ -171,6 +174,37 @@ struct ContentView: View {
             get: { quotaMB == 0 ? 0 : min(900, max(1, quotaMB / 1_024)) },
             set: { quotaMB = $0 * 1_024 }
         )
+    }
+
+    private var quotaPicker: some View {
+        NavigationStack {
+            Form {
+                Picker("Cota local", selection: $selectedQuotaGB) {
+                    Text("Sem limite").tag(0)
+                    ForEach(1...900, id: \.self) { Text("\($0) GB").tag($0) }
+                }
+                .pickerStyle(.wheel)
+                .frame(height: 180)
+                Section("Valor exato") {
+                    TextField("GB", value: $selectedQuotaGB, format: .number)
+                        .keyboardType(.numberPad)
+                    Text("Use 0 para não limitar o armazenamento.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Cota local")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { showsQuotaPicker = false } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("OK") {
+                        quotaGB.wrappedValue = min(900, max(0, selectedQuotaGB))
+                        showsQuotaPicker = false
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium])
     }
 
     @ViewBuilder
