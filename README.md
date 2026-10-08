@@ -20,7 +20,7 @@ cd bjorn-server
 /usr/bin/python3 bjorn_server.py
 ```
 
-Na primeira inicialização, o app cria seu ambiente Python local e instala o motor do servidor. Escolha a pasta de mídias e inicie: o Bjorn Server executa em `0.0.0.0:8081` e anuncia-se automaticamente ao iPhone na mesma rede. Não exponha a porta do Mac: o acesso remoto usa uma conexão de saída autenticada.
+Na primeira inicialização, o app cria seu ambiente Python local e instala o motor do servidor. Escolha a pasta de mídias e inicie: o Bjorn Server executa em `0.0.0.0:8081` e anuncia-se automaticamente ao iPhone na mesma rede. Cada servidor tem uma identidade própria; o iPhone descobre todos os servidores na LAN e preserva-os para usar o túnel remoto quando estiverem fora da mesma rede. Não exponha a porta do Mac: o acesso remoto usa uma conexão de saída autenticada.
 
 ### Fallback remoto pelo Cloud Run
 

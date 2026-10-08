@@ -25,10 +25,11 @@ class Settings:
     control_plane_url: str = ""
     tunnel_id: str = ""
     tunnel_secret: str = ""
+    server_id: str = ""
 
     @classmethod
     def from_env(cls):
-        return cls(Path(os.environ["MEDIA_ROOT"]).expanduser().resolve(), os.environ.get("LIBRARY_NAME", "Bjorn"), int(os.environ.get("PORT", "8081")), os.environ.get("CONTROL_PLANE_URL", "").rstrip("/"), os.environ.get("BJORN_TUNNEL_ID", ""), os.environ.get("BJORN_TUNNEL_SECRET", ""))
+        return cls(Path(os.environ["MEDIA_ROOT"]).expanduser().resolve(), os.environ.get("LIBRARY_NAME", "Bjorn"), int(os.environ.get("PORT", "8081")), os.environ.get("CONTROL_PLANE_URL", "").rstrip("/"), os.environ.get("BJORN_TUNNEL_ID", ""), os.environ.get("BJORN_TUNNEL_SECRET", ""), os.environ.get("BJORN_SERVER_ID", ""))
 
 
 class OrderInput(BaseModel):
@@ -68,6 +69,7 @@ class CloudTunnel:
 def create_app(settings: Settings) -> FastAPI:
     if not settings.root.is_dir(): raise ValueError("MEDIA_ROOT must be an existing directory")
     app = FastAPI(title="Bjorn Server")
+    node_id = settings.tunnel_id or settings.server_id or sha256(str(settings.root).encode()).hexdigest()
 
     def orders():
         try: return json.loads((settings.root / ".bjorn-order.json").read_text())
@@ -85,7 +87,7 @@ def create_app(settings: Settings) -> FastAPI:
         media, folders = [], {}
         def add_folder(folder: Path):
             if folder == Path("."): return
-            folder_id = sha256(str(folder).encode()).hexdigest()
+            folder_id = sha256(f"{node_id}:{folder}".encode()).hexdigest()
             parent = folder.parent
             folders[folder_id] = {"id": folder_id, "name": folder.name, "parent_id": None if parent == Path(".") else sha256(str(parent).encode()).hexdigest()}
 
@@ -95,10 +97,10 @@ def create_app(settings: Settings) -> FastAPI:
         for path in settings.root.rglob("*"):
             if not path.is_file() or any(part.startswith(".") for part in path.relative_to(settings.root).parts): continue
             relative, folder = path.relative_to(settings.root), path.relative_to(settings.root).parent
-            folder_id = None if folder == Path(".") else sha256(str(folder).encode()).hexdigest()
+            folder_id = None if folder == Path(".") else sha256(f"{node_id}:{folder}".encode()).hexdigest()
             add_folder(folder)
             content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-            media.append({"id": sha256(str(relative).encode()).hexdigest(), "title": path.stem, "content_type": content_type, "folder_id": folder_id, "folder": str(folder), "sort_key": str(relative), "path": path, "hidden": path.stem == "__thumb__" and content_type.startswith("image/")})
+            media.append({"id": sha256(f"{node_id}:{relative}".encode()).hexdigest(), "server_id": node_id, "title": path.stem, "content_type": content_type, "folder_id": folder_id, "folder": str(folder), "sort_key": str(relative), "path": path, "hidden": path.stem == "__thumb__" and content_type.startswith("image/")})
         thumbnails = {item["folder"]: item["id"] for item in media if item["hidden"]}
         for item in media:
             if item["content_type"].startswith(("audio/", "video/")): item["thumbnail_id"] = thumbnails.get(item["folder"])
@@ -132,7 +134,7 @@ def create_app(settings: Settings) -> FastAPI:
             return 200, "application/json", 0, bytes_body(b""), {}
         if path == "/api/library":
             media, folders = catalog()
-            data = json.dumps({"media": [{key: value for key, value in item.items() if key not in {"path", "folder", "hidden"}} for item in media if not item["hidden"]], "folders": folders}).encode()
+            data = json.dumps({"server_id": node_id, "media": [{key: value for key, value in item.items() if key not in {"path", "folder", "hidden"}} for item in media if not item["hidden"]], "folders": folders}).encode()
             return 200, "application/json", len(data), bytes_body(data), {}
         prefix = "/api/media/"
         if not path.startswith(prefix): raise HTTPException(404, "not found")
@@ -161,7 +163,7 @@ def create_app(settings: Settings) -> FastAPI:
     async def advertise():
         service_type = "_bjorn._tcp.local."
         host = socket.gethostname().removesuffix(".local")
-        service = ServiceInfo(service_type, f"{settings.library_name}.{service_type}", port=settings.port, properties={"name": settings.library_name}, server=f"{host}.local.", parsed_addresses=addresses())
+        service = ServiceInfo(service_type, f"{settings.library_name}.{service_type}", port=settings.port, properties={"name": settings.library_name, "node_id": node_id}, server=f"{host}.local.", parsed_addresses=addresses())
         app.state.zeroconf, app.state.service = AsyncZeroconf(), service
         await app.state.zeroconf.async_register_service(service, allow_name_change=True)
         if settings.control_plane_url and settings.tunnel_id and settings.tunnel_secret:
@@ -182,7 +184,7 @@ def create_app(settings: Settings) -> FastAPI:
     @app.get("/api/library")
     def library():
         media, folders = catalog()
-        return {"media": [{key: value for key, value in item.items() if key not in {"path", "folder", "hidden"}} for item in media if not item["hidden"]], "folders": folders}
+        return {"server_id": node_id, "media": [{key: value for key, value in item.items() if key not in {"path", "folder", "hidden"}} for item in media if not item["hidden"]], "folders": folders}
 
     @app.put("/api/library/order")
     def reorder_library(payload: OrderInput):

@@ -4,6 +4,7 @@ import Combine
 
 struct MediaItem: Codable, Identifiable {
     let id: String
+    let server_id: String
     let title: String
     let content_type: String
     let folder_id: String?
@@ -20,38 +21,49 @@ struct DownloadStatus {
     var expected: Int64 = 0
 }
 
-private struct LibraryResponse: Codable { let media: [MediaItem]; let folders: [Folder] }
+private struct LibraryResponse: Codable { let server_id: String; let media: [MediaItem]; let folders: [Folder] }
+private struct ServerRoute { let base: String; let usesTunnel: Bool }
 private struct OrderRequest: Encodable { let folder_id: String?; let media_ids: [String] }
 private struct PlaybackProgress: Codable { let seconds: Double }
 private struct PlaybackProgressInput: Encodable { let owner_id: String; let seconds: Double }
 private struct DeviceDownloads: Codable { let media_ids: [String]; let configured: Bool }
 private struct DeviceDownloadsInput: Encodable { let owner_id: String; let media_ids: [String] }
 private struct DownloadRequest { let item: MediaItem; let allowsCellular: Bool }
-private struct CachedFile: Codable { let id: String; let path: String; var accessedAt: Date; var completedAt: Date?; let size: Int64 }
+private struct CachedFile: Codable { let id: String; let server_id: String?; let path: String; var accessedAt: Date; var completedAt: Date?; let size: Int64 }
+
+private struct DiscoveredServer { let id: String; let endpoint: String }
 
 private final class LocalServerDiscovery: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
     private let browser = NetServiceBrowser()
-    private var continuation: CheckedContinuation<String, Error>?
+    private var continuation: CheckedContinuation<[DiscoveredServer], Never>?
     private var timeout: DispatchWorkItem?
-    private var service: NetService?
+    private var ids: [String: String] = [:]
+    private var endpoints: [String: String] = [:]
 
-    func endpoint() async throws -> String {
-        try await withCheckedThrowingContinuation { continuation in
+    func servers() async -> [DiscoveredServer] {
+        await withCheckedContinuation { continuation in
             self.continuation = continuation; browser.delegate = self
             browser.searchForServices(ofType: "_bjorn._tcp.", inDomain: "local.")
-            let timeout = DispatchWorkItem { self.finish(.failure(URLError(.cannotFindHost))) }
-            self.timeout = timeout; DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: timeout)
+            let timeout = DispatchWorkItem { self.finish() }
+            self.timeout = timeout; DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: timeout)
         }
     }
 
-    func netServiceBrowser(_: NetServiceBrowser, didFind service: NetService, moreComing: Bool) { self.service = service; service.delegate = self; service.resolve(withTimeout: 5) }
-    func netServiceDidResolveAddress(_ service: NetService) { guard let host = service.hostName else { return }; finish(.success("http://\(host):\(service.port)")) }
+    func netServiceBrowser(_: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
+        let txt = NetService.dictionary(fromTXTRecord: service.txtRecordData() ?? Data())
+        guard let data = txt["node_id"], let id = String(data: data, encoding: .utf8), !id.isEmpty else { return }
+        ids[service.name] = id; service.delegate = self; service.resolve(withTimeout: 2)
+    }
+    func netServiceDidResolveAddress(_ service: NetService) {
+        guard let id = ids[service.name], let host = service.hostName else { return }
+        endpoints[id] = "http://\(host):\(service.port)"
+    }
     func netService(_: NetService, didNotResolve errorDict: [String : NSNumber]) {}
 
-    private func finish(_ result: Result<String, Error>) {
+    private func finish() {
         guard let continuation else { return }
-        self.continuation = nil; timeout?.cancel(); service?.stop(); service = nil; browser.stop()
-        continuation.resume(with: result)
+        self.continuation = nil; timeout?.cancel(); browser.stop()
+        continuation.resume(returning: endpoints.map { DiscoveredServer(id: $0.key, endpoint: $0.value) })
     }
 }
 
@@ -69,6 +81,8 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     private var cloudNodeID = ""
     private var cloudToken = ""
     private var usingCloudTunnel = false
+    private var routes: [String: ServerRoute] = [:]
+    private let knownServersKey = "bjorn-known-servers"
     private var quotaBytes: Int64?
     private var wifiSession: URLSession!
     private var cellularSession: URLSession!
@@ -118,15 +132,35 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         self.cloudToken = cloudToken
         quotaBytes = quotaMB > 0 ? Int64(quotaMB) * 1_024 * 1_024 : nil
         do {
-            homeBase = try await homeEndpoint()
-            guard let url = endpointURL("/api/library") else { throw URLError(.badURL) }
-            let (data, _) = try await URLSession.shared.data(from: url)
-            let library = try JSONDecoder().decode(LibraryResponse.self, from: data)
+            let local = apiBase.hasPrefix(("http")) ? [DiscoveredServer(id: cloudNodeID, endpoint: apiBase)] : await LocalServerDiscovery().servers()
+            var catalogues: [LibraryResponse] = [], nextRoutes: [String: ServerRoute] = [:]
+            for server in local {
+                if let library = try? await fetchLibrary(at: server.endpoint, usesTunnel: false) {
+                    catalogues.append(library); nextRoutes[library.server_id] = .init(base: server.endpoint, usesTunnel: false)
+                }
+            }
+            var known = Set(UserDefaults.standard.stringArray(forKey: knownServersKey) ?? [])
+            known.formUnion(local.map(\.id)); if !self.cloudNodeID.isEmpty { known.insert(self.cloudNodeID) }
+            known.formUnion(nextRoutes.keys)
+            if cloudBase.hasPrefix("https://"), !cloudToken.isEmpty {
+                for id in known where nextRoutes[id] == nil {
+                    let base = cloudBase + "/api/tunnel/" + id
+                    if let library = try? await fetchLibrary(at: base, usesTunnel: true) {
+                        catalogues.append(library); nextRoutes[library.server_id] = .init(base: base, usesTunnel: true)
+                    }
+                }
+            }
+            known.formUnion(nextRoutes.keys)
+            UserDefaults.standard.set(Array(known), forKey: knownServersKey)
+            guard !catalogues.isEmpty else { throw URLError(.cannotFindHost) }
+            routes = nextRoutes
+            homeBase = nextRoutes.values.first?.base ?? ""; usingCloudTunnel = nextRoutes.values.allSatisfy(\.usesTunnel)
+            let library = LibraryResponse(server_id: "", media: catalogues.flatMap(\.media), folders: catalogues.flatMap(\.folders))
             let removed = reconcileServerRemovals(keeping: Set(library.media.map(\.id)))
             items = library.media; folders = library.folders
             removeExpiredDownloads()
             connection = usingCloudTunnel ? .web : .local
-            status = "\(items.count) itens disponíveis"
+            status = "\(items.count) itens disponíveis em \(catalogues.count) biblioteca\(catalogues.count == 1 ? "" : "s")"
             if removed { await saveDesiredDownloadsToServer() }
             if let serverDownloads = await fetchDesiredDownloads() {
                 if serverDownloads.configured { desiredDownloads = Set(serverDownloads.media_ids) }
@@ -149,7 +183,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     func reorder(_ mediaIDs: [String], folderID: String?) async {
         let original = items
         let scoped = items.filter { $0.folder_id == folderID }
-        guard Set(mediaIDs) == Set(scoped.map(\.id)), mediaIDs.count == scoped.count, let url = endpointURL("/api/library/order") else { return }
+        guard Set(mediaIDs) == Set(scoped.map(\.id)), mediaIDs.count == scoped.count, let serverID = scoped.first?.server_id, let url = endpointURL("/api/library/order", serverID: serverID) else { return }
         let reordered = Dictionary(uniqueKeysWithValues: scoped.map { ($0.id, $0) })
         var iterator = mediaIDs.makeIterator()
         items = items.map { $0.folder_id == folderID ? reordered[iterator.next()!]! : $0 }
@@ -179,8 +213,8 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
     func streamingURL(for item: MediaItem) throws -> URL { try mediaURL(for: item) }
 
-    func thumbnailURL(for item: MediaItem) -> URL? { item.thumbnail_id.flatMap { endpointURL("/api/media/\($0)") } }
-    func previewURL(for item: MediaItem) -> URL? { localURL(for: item) ?? endpointURL("/api/media/\(item.id)") }
+    func thumbnailURL(for item: MediaItem) -> URL? { item.thumbnail_id.flatMap { endpointURL("/api/media/\($0)", serverID: item.server_id) } }
+    func previewURL(for item: MediaItem) -> URL? { localURL(for: item) ?? endpointURL("/api/media/\(item.id)", serverID: item.server_id) }
 
     func markPlayed(_ item: MediaItem) {
         guard let index = files.firstIndex(where: { $0.id == item.id }) else { return }
@@ -267,7 +301,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
                 resourceValues.isExcludedFromBackup = true
                 try? destination.setResourceValues(resourceValues)
                 files.removeAll { $0.id == id }
-                files.append(CachedFile(id: id, path: destination.path, accessedAt: .now, completedAt: nil, size: size))
+                files.append(CachedFile(id: id, server_id: items.first(where: { $0.id == id })?.server_id, path: destination.path, accessedAt: .now, completedAt: nil, size: size))
                 downloads[id] = DownloadStatus(state: .downloaded, downloaded: size, expected: size)
                 saveMetadata(); status = "Arquivo salvo offline"
             } catch let error as CocoaError where error.code == .fileWriteOutOfSpace { downloads[id] = DownloadStatus(state: .failed); status = "Cota atingida — remova downloads antes de baixar outro arquivo" }
@@ -314,23 +348,22 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     private func mediaURL(for item: MediaItem) throws -> URL {
-        guard let url = endpointURL("/api/media/\(item.id)") else { throw URLError(.badURL) }
+        guard let url = endpointURL("/api/media/\(item.id)", serverID: item.server_id) else { throw URLError(.badURL) }
         return url
     }
 
-    private func homeEndpoint() async throws -> String {
-        if apiBase.hasPrefix("http://") || apiBase.hasPrefix("https://") { usingCloudTunnel = false; return apiBase }
-        do { usingCloudTunnel = false; return try await LocalServerDiscovery().endpoint() }
-        catch {
-            guard cloudBase.hasPrefix("https://"), !cloudNodeID.isEmpty, !cloudToken.isEmpty else { throw error }
-            usingCloudTunnel = true
-            return cloudBase + "/api/tunnel/" + cloudNodeID
-        }
+    private func fetchLibrary(at base: String, usesTunnel: Bool) async throws -> LibraryResponse {
+        guard var components = URLComponents(string: base + "/api/library") else { throw URLError(.badURL) }
+        if usesTunnel { components.queryItems = [URLQueryItem(name: "token", value: cloudToken)] }
+        let (data, response) = try await URLSession.shared.data(from: components.url!)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        return try JSONDecoder().decode(LibraryResponse.self, from: data)
     }
 
-    private func endpointURL(_ path: String) -> URL? {
-        guard var components = URLComponents(string: homeBase + path) else { return nil }
-        if usingCloudTunnel { components.queryItems = [URLQueryItem(name: "token", value: cloudToken)] }
+    private func endpointURL(_ path: String, serverID: String? = nil) -> URL? {
+        let route = serverID.flatMap { routes[$0] }
+        guard var components = URLComponents(string: (route?.base ?? homeBase) + path) else { return nil }
+        if route?.usesTunnel ?? usingCloudTunnel { components.queryItems = [URLQueryItem(name: "token", value: cloudToken)] }
         return components.url
     }
 
@@ -399,11 +432,11 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         saveMetadata()
     }
     private func reconcileServerRemovals(keeping ids: Set<String>) -> Bool {
-        let stale = Set(files.map(\.id))
-            .union(desiredDownloads)
-            .union(downloadQueue.map(\.item.id))
-            .union(activeDownloadIDs)
-            .union(downloads.keys)
+        let refreshed = Set(routes.keys)
+        let stale = Set(files.filter { $0.server_id.map(refreshed.contains) ?? false }.map(\.id))
+            .union(items.filter { refreshed.contains($0.server_id) }.map(\.id))
+            .union(downloadQueue.filter { refreshed.contains($0.item.server_id) }.map(\.item.id))
+            .union(activeDownloadIDs.filter { id in items.first(where: { $0.id == id }).map { refreshed.contains($0.server_id) } ?? false })
             .subtracting(ids)
         guard !stale.isEmpty else { return false }
         downloadQueue.removeAll { stale.contains($0.item.id) }
