@@ -29,6 +29,11 @@ private struct VideoPreview: View {
     }
 }
 
+private struct ConnectionNotice: Equatable {
+    let message: String
+    let icon: String
+}
+
 struct ContentView: View {
     @StateObject private var cache = MediaCache()
     @AppStorage("api-base") private var apiBase = ""
@@ -56,6 +61,9 @@ struct ContentView: View {
     @State private var removalItem: MediaItem?
     @State private var removalFolder: Folder?
     @State private var folderPath: [Folder] = []
+    @State private var connectionNotice: ConnectionNotice?
+    @State private var lastConnection: LibraryConnection = .unknown
+    @State private var noticeID = UUID()
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -72,7 +80,23 @@ struct ContentView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .overlay(alignment: .bottom) {
+            if let connectionNotice {
+                Label(connectionNotice.message, systemImage: connectionNotice.icon)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(.black.opacity(0.88), in: Capsule())
+                    .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
+                    .padding(.bottom, 24)
+                    .allowsHitTesting(false)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: connectionNotice)
         .tint(BjornDesign.accent)
+        .onChange(of: cache.connection) { showConnectionNotice($0) }
         .confirmationDialog("Remover download?", item: $removalItem, titleVisibility: .visible) { item in
             Button("Remover", role: .destructive) { cache.removeDownload(item) }
         } message: { item in Text("\(item.title) não será sincronizado automaticamente novamente.") }
@@ -169,6 +193,28 @@ struct ContentView: View {
                 Text(item.title).font(.title3.weight(.semibold)).lineLimit(2)
             }
             speedControls(player)
+        }
+    }
+
+    private func showConnectionNotice(_ connection: LibraryConnection) {
+        let previous = lastConnection
+        lastConnection = connection
+        let notice: ConnectionNotice?
+        switch (previous, connection) {
+        case (.local, .web): notice = .init(message: "Mudou para acesso pela web", icon: "globe")
+        case (.web, .local): notice = .init(message: "Mudou para a rede local", icon: "wifi")
+        case (_, .local): notice = .init(message: "Online na rede local", icon: "wifi")
+        case (_, .web): notice = .init(message: "Online pela web", icon: "globe")
+        case (_, .offline): notice = .init(message: "Você está offline", icon: "wifi.slash")
+        case (_, .unknown): notice = nil
+        }
+        guard let notice else { return }
+        connectionNotice = notice
+        let id = UUID(); noticeID = id
+        Task {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard noticeID == id else { return }
+            connectionNotice = nil
         }
     }
 

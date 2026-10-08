@@ -12,6 +12,7 @@ struct MediaItem: Codable, Identifiable {
 }
 
 struct Folder: Codable, Identifiable { let id: String; let name: String; let parent_id: String? }
+enum LibraryConnection: Equatable { case unknown, offline, local, web }
 struct DownloadStatus {
     enum State: Equatable { case notDownloaded, queued, downloading, downloaded, failed }
     var state: State
@@ -55,6 +56,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     @Published var folders: [Folder] = []
     @Published var downloads: [String: DownloadStatus] = [:]
     @Published var status = ""
+    @Published private(set) var connection: LibraryConnection = .unknown
     private var apiBase = ""
     private var homeBase = ""
     private var cloudBase = ""
@@ -105,10 +107,11 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             let library = try JSONDecoder().decode(LibraryResponse.self, from: data)
             items = library.media; folders = library.folders
             removeExpiredDownloads()
+            connection = usingCloudTunnel ? .web : .local
             status = "\(items.count) itens disponíveis"
             if syncOnWiFi { await download(items, allowsCellular: false) }
             return true
-        } catch { status = "Não foi possível carregar: \(error.localizedDescription)"; return false }
+        } catch { connection = .offline; status = "Não foi possível carregar: \(error.localizedDescription)"; return false }
     }
 
     func download(_ item: MediaItem, allowsCellular: Bool, overrideManualRemoval: Bool = false) async {
