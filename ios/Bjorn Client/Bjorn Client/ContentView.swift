@@ -474,11 +474,20 @@ struct ContentView: View {
         let downloadedCount = contents.count { cache.localURL(for: $0) != nil }
         return HStack(spacing: 12) {
             Button { folderPath.append(folder) } label: {
-                HStack { Label(folder.name, systemImage: "folder.fill").font(.body.weight(.medium)).foregroundStyle(.primary).lineLimit(nil).fixedSize(horizontal: false, vertical: true); Spacer() }
+                HStack(spacing: 12) {
+                    Image(systemName: "folder.fill")
+                        .font(.title2)
+                        .frame(width: 96, height: 54, alignment: .leading)
+                    Text(folder.name)
+                        .font(.body.weight(.medium))
+                        .lineLimit(nil)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                }
             }
                 .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
-            Spacer()
             if downloadedCount > 0 {
                 Button(role: .destructive) { removalFolder = folder } label: { Image(systemName: "trash") }
                     .accessibilityLabel("Remover downloads de \(folder.name) e subpastas")
@@ -561,10 +570,9 @@ struct ContentView: View {
 
     @ViewBuilder
     private func mediaDetails(_ item: MediaItem, _ download: DownloadStatus) -> some View {
-        if item.content_type.hasPrefix("video/") {
-            if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill() } placeholder: { Color.secondary.opacity(0.1) }.frame(width: 96, height: 54).clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
-            else if let preview = cache.previewURL(for: item) { VideoPreview(url: preview).frame(width: 96, height: 54).clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
-        }
+        if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill() } placeholder: { Color.secondary.opacity(0.1) }.frame(width: 96, height: 54).clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
+        else if item.content_type.hasPrefix("video/"), let preview = cache.previewURL(for: item) { VideoPreview(url: preview).frame(width: 96, height: 54).clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
+        else { Image(systemName: item.content_type.hasPrefix("audio/") ? "waveform" : "film").foregroundStyle(.secondary).frame(width: 96, height: 54).background(.quaternary, in: RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
         VStack(alignment: .leading, spacing: 3) {
             Text(item.title)
                 .font(.body.weight(.medium))
