@@ -154,7 +154,6 @@ struct ContentView: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.title).font(.title3.weight(.semibold)).lineLimit(2)
-                Text(item.content_type.hasPrefix("video/") ? "Vídeo offline" : "Áudio offline").font(.subheadline).foregroundStyle(.secondary)
             }
             speedControls(player)
         }
