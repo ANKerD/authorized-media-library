@@ -305,8 +305,11 @@ struct ContentView: View {
         let contents = folderContents(in: folder)
         let downloadedCount = contents.count { cache.localURL(for: $0) != nil }
         return HStack(spacing: 12) {
-            Button { folderPath.append(folder) } label: { Label(folder.name, systemImage: "folder.fill").foregroundStyle(.primary) }
+            Button { folderPath.append(folder) } label: {
+                HStack { Label(folder.name, systemImage: "folder.fill").foregroundStyle(.primary); Spacer() }
+            }
                 .buttonStyle(.plain)
+                .contentShape(Rectangle())
             Spacer()
             if downloadedCount > 0 {
                 Button(role: .destructive) { removalFolder = folder } label: { Image(systemName: "trash") }
@@ -336,24 +339,14 @@ struct ContentView: View {
         let isDownloaded = cache.localURL(for: item) != nil
         let isPlaying = playingItem?.id == item.id
         return HStack(spacing: 12) {
-            if isPlaying {
-                Button { togglePlayback() } label: { mediaDetails(item, download) }
-                    .buttonStyle(.plain)
-                    .contentShape(Rectangle())
-                    .accessibilityLabel("Pausar ou retomar \(item.title)")
-            } else if isDownloaded {
-                Button { Task { await play(item) } } label: { mediaDetails(item, download) }
-                    .buttonStyle(.plain)
-                    .contentShape(Rectangle())
-                    .accessibilityLabel("Reproduzir \(item.title)")
-            } else if download.state == .downloading || download.state == .queued {
-                mediaDetails(item, download)
-            } else {
-                Button { Task { item.content_type.hasPrefix("video/") ? await stream(item) : await cache.download(item, allowsCellular: syncMode == "manual", overrideManualRemoval: true) } } label: { mediaDetails(item, download) }
-                    .buttonStyle(.plain)
-                    .contentShape(Rectangle())
-                    .accessibilityLabel("Baixar \(item.title)")
-            }
+            Button {
+                if isPlaying { togglePlayback() }
+                else { Task { isDownloaded ? await play(item) : item.content_type.hasPrefix("video/") ? await stream(item) : await cache.download(item, allowsCellular: syncMode == "manual", overrideManualRemoval: true) } }
+            } label: { mediaDetails(item, download) }
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .accessibilityLabel(isPlaying ? "Pausar ou retomar \(item.title)" : isDownloaded ? "Reproduzir \(item.title)" : "Baixar \(item.title)")
             mediaAction(item, download)
         }
         .buttonStyle(.borderless)
