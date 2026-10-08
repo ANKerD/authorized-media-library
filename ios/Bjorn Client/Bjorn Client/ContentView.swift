@@ -370,7 +370,12 @@ struct ContentView: View {
         }
         VStack(alignment: .leading, spacing: 3) {
             Text(item.title).font(.body.weight(.medium)).lineLimit(1)
-            if download.state == .downloading { ProgressView(value: download.expected > 0 ? Double(download.downloaded) / Double(download.expected) : nil) }
+            if download.state == .downloading {
+                ProgressView(value: Double(download.downloaded), total: Double(max(download.expected, 1)))
+                    .progressViewStyle(.linear)
+                    .tint(BjornDesign.accent)
+                    .accessibilityLabel(download.expected > 0 ? "Baixando \(Int(Double(download.downloaded) / Double(download.expected) * 100))%" : "Baixando")
+            }
         }
         Spacer()
     }
