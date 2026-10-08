@@ -43,18 +43,20 @@ struct ContentView: View {
     @State private var speed = 1.0
     @State private var removalItem: MediaItem?
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     var body: some View {
-        Group {
-            if verticalSizeClass == .compact, let player, playingItem?.content_type.hasPrefix("video/") == true {
-                VideoPlayer(player: player).ignoresSafeArea()
-            } else {
-                TabView {
-                    library.tabItem { Label("Biblioteca", systemImage: "folder") }
-                    settings.tabItem { Label("Configurações", systemImage: "gearshape") }
+        GeometryReader { geometry in
+            Group {
+                if geometry.size.width > geometry.size.height, let player, playingItem?.content_type.hasPrefix("video/") == true {
+                    VideoPlayer(player: player).ignoresSafeArea()
+                } else {
+                    TabView {
+                        library.tabItem { Label("Biblioteca", systemImage: "folder") }
+                        settings.tabItem { Label("Configurações", systemImage: "gearshape") }
+                    }
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .confirmationDialog("Remover download?", item: $removalItem, titleVisibility: .visible) { item in
             Button("Remover", role: .destructive) { cache.removeDownload(item) }
@@ -64,11 +66,12 @@ struct ContentView: View {
     private var library: some View {
         NavigationStack {
             List {
-                if let player { Section("Reprodução") { if let item = playingItem, item.content_type.hasPrefix("audio/") { if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill() } placeholder: { ProgressView() }.frame(maxWidth: .infinity, minHeight: 100).clipShape(RoundedRectangle(cornerRadius: 12)) } else { Label(item.title, systemImage: "waveform").frame(maxWidth: .infinity, minHeight: 100) } } else { VideoPlayer(player: player).aspectRatio(16 / 9, contentMode: .fit) }; Stepper("Velocidade: \(speed, specifier: "%.1f")x", value: $speed, in: 1...4, step: 0.1).onChange(of: speed) { rate in player.playImmediately(atRate: Float(rate)) } } }
+                if let player, let item = playingItem { playerSection(player, item) }
                 ForEach(cache.folders) { folder in folderSection(folder) }
                 let uncategorized = cache.items.filter { $0.folder_id == nil }
                 if !uncategorized.isEmpty { Section("Sem pasta") { ForEach(uncategorized) { mediaRow($0) } } }
             }
+            .listStyle(.plain)
             .navigationTitle("Bjorn Client")
             .task(id: apiBase) {
                 while !Task.isCancelled {
@@ -98,6 +101,33 @@ struct ContentView: View {
                 if !cache.status.isEmpty { Section { Text(cache.status).foregroundStyle(.secondary) } }
             }
             .navigationTitle("Configurações")
+        }
+    }
+
+    @ViewBuilder
+    private func playerSection(_ player: AVPlayer, _ item: MediaItem) -> some View {
+        Section {
+            if item.content_type.hasPrefix("audio/") {
+                if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill() } placeholder: { ProgressView() }.frame(maxWidth: .infinity, minHeight: 180).clipShape(RoundedRectangle(cornerRadius: 16)) }
+                else { Label(item.title, systemImage: "waveform").frame(maxWidth: .infinity, minHeight: 180) }
+            } else {
+                VideoPlayer(player: player).aspectRatio(16 / 9, contentMode: .fit).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.title).font(.headline).lineLimit(2)
+                Text(item.content_type.hasPrefix("video/") ? "Vídeo offline" : "Áudio offline").font(.caption).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 28) {
+                Menu {
+                    ForEach([0.5, 1, 1.25, 1.5, 2, 3, 4], id: \.self) { rate in Button("\(rate, specifier: "%.2g")x") { speed = rate; player.playImmediately(atRate: Float(rate)) } }
+                } label: {
+                    VStack(spacing: 6) { Image(systemName: "gauge.with.dots.needle.50percent").frame(width: 42, height: 42).background(.quaternary, in: Circle()); Text("\(speed, specifier: "%.1f")x").font(.caption.monospacedDigit()) }
+                }
+                Button { player.seek(to: .zero); player.playImmediately(atRate: Float(speed)) } label: {
+                    VStack(spacing: 6) { Image(systemName: "backward.end.fill").frame(width: 42, height: 42).background(.quaternary, in: Circle()); Text("Reiniciar").font(.caption) }
+                }
+            }
+            .buttonStyle(.borderless)
         }
     }
 
