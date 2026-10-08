@@ -82,7 +82,6 @@ struct ContentView: View {
                 if !uncategorized.isEmpty { Section("Sem pasta") { ForEach(uncategorized) { mediaRow($0) } } }
             }
             .listStyle(.plain)
-            .navigationTitle("Bjorn Client")
             .task(id: "\(apiBase)|\(cloudBase)|\(cloudNodeID)|\(cloudToken)") {
                 while !Task.isCancelled {
                     if await cache.load(base: apiBase, cloudBase: cloudBase, cloudNodeID: cloudNodeID, cloudToken: cloudToken, quotaMB: quotaMB, syncOnWiFi: syncMode == "wifi") { return }
