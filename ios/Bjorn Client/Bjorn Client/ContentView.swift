@@ -127,6 +127,7 @@ struct ContentView: View {
                 Button(download.state == .failed ? "Tentar" : "Baixar") { Task { await cache.download(item, allowsCellular: syncMode == "manual", overrideManualRemoval: true) } }
             }
         }
+        .buttonStyle(.borderless)
     }
 
     private func downloadLabel(_ status: DownloadStatus) -> String {
