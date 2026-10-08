@@ -24,7 +24,7 @@ cd bjorn-server
 
 Na primeira inicialização, o app cria seu ambiente Python local e instala o motor do servidor. Escolha a pasta de mídias, informe o ID da biblioteca e a URL local deste Mac alcançável pelo iPhone. O Bjorn Server executa em `0.0.0.0:8081` e envia heartbeat ao plano de controle. Esta primeira versão é segura para LAN confiável: não exponha a porta do Mac diretamente à internet. Para uso fora de casa, configure antes uma VPN privada; encaminhamento de porta público não faz parte desta implementação.
 
-Na página do plano de controle, cole uma URL de playlist pública ou não listada do YouTube para obter e copiar os links estáveis dos vídeos. A consulta não baixa vídeos nem retorna URLs temporárias de reprodução.
+Na página do plano de controle, cole a URL de um vídeo, Short ou playlist pública/não listada do YouTube para obter e copiar links estáveis. A consulta não baixa vídeos nem retorna URLs temporárias de reprodução.
 
 ## Cloud Run (plano de controle)
 

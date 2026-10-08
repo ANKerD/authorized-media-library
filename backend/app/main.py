@@ -65,11 +65,17 @@ def save_progress(media_id: str, payload: PlaybackProgressInput):
     return {"ok": True}
 
 
-@app.get("/api/youtube/playlist")
-async def youtube_playlist(url: str):
+@app.get("/api/youtube/urls")
+async def youtube_urls(url: str):
     parsed = urlparse(url)
-    if parsed.scheme != "https" or parsed.hostname not in {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"} or not parse_qs(parsed.query).get("list"):
-        raise HTTPException(422, "use an HTTPS YouTube playlist URL")
+    query, host = parse_qs(parsed.query), parsed.hostname
+    video_id = (query.get("v") or [parsed.path.removeprefix("/shorts/").split("/")[0] if host != "youtu.be" else parsed.path.lstrip("/").split("/")[0]])[0]
+    if parsed.scheme != "https" or host not in {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}:
+        raise HTTPException(422, "use an HTTPS YouTube video or playlist URL")
+    if not query.get("list") and len(video_id) == 11 and all(character.isalnum() or character in "_-" for character in video_id):
+        return {"title": None, "videos": [{"title": None, "url": f"https://www.youtube.com/watch?v={video_id}"}]}
+    if not query.get("list"):
+        raise HTTPException(422, "use an HTTPS YouTube video or playlist URL")
     try:
         info = await asyncio.to_thread(lambda: YoutubeDL({"extract_flat": True, "quiet": True, "no_warnings": True}).extract_info(url, download=False))
     except Exception as error:
