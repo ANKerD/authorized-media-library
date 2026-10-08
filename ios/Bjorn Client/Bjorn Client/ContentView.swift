@@ -152,28 +152,35 @@ struct ContentView: View {
     private func mediaRow(_ item: MediaItem) -> some View {
         let download = cache.downloadStatus(for: item)
         return HStack(spacing: 12) {
-            if item.content_type.hasPrefix("video/") {
-                if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill() } placeholder: { ProgressView() }.frame(width: 96, height: 54).clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
-                else if let preview = cache.previewURL(for: item) { VideoPreview(url: preview).frame(width: 96, height: 54).clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(item.title).font(.body.weight(.medium)).lineLimit(1)
-                Text(downloadLabel(download)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                if download.state == .downloading { ProgressView(value: download.expected > 0 ? Double(download.downloaded) / Double(download.expected) : nil) }
-            }
-            Spacer()
             if cache.localURL(for: item) != nil {
-                VStack(alignment: .trailing) {
-                    Button("Reproduzir") { Task { await play(item) } }
-                    Button("Remover", role: .destructive) { removalItem = item }
-                }
+                Button { Task { await play(item) } } label: { mediaDetails(item, download) }
+                    .buttonStyle(.plain)
+                    .contentShape(Rectangle())
+                Button(role: .destructive) { removalItem = item } label: { Image(systemName: "trash") }
+                    .accessibilityLabel("Remover \(item.title)")
             } else if download.state == .downloading || download.state == .queued {
+                mediaDetails(item, download)
                 Text(download.expected > 0 ? "\(Int(Double(download.downloaded) / Double(download.expected) * 100))%" : "…").font(.caption.monospacedDigit())
             } else {
+                mediaDetails(item, download)
                 Button(download.state == .failed ? "Tentar" : "Baixar") { Task { await cache.download(item, allowsCellular: syncMode == "manual", overrideManualRemoval: true) } }
             }
         }
         .buttonStyle(.borderless)
+    }
+
+    @ViewBuilder
+    private func mediaDetails(_ item: MediaItem, _ download: DownloadStatus) -> some View {
+        if item.content_type.hasPrefix("video/") {
+            if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill() } placeholder: { ProgressView() }.frame(width: 96, height: 54).clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
+            else if let preview = cache.previewURL(for: item) { VideoPreview(url: preview).frame(width: 96, height: 54).clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
+        }
+        VStack(alignment: .leading, spacing: 3) {
+            Text(item.title).font(.body.weight(.medium)).lineLimit(1)
+            Text(downloadLabel(download)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            if download.state == .downloading { ProgressView(value: download.expected > 0 ? Double(download.downloaded) / Double(download.expected) : nil) }
+        }
+        Spacer()
     }
 
     private func downloadLabel(_ status: DownloadStatus) -> String {
