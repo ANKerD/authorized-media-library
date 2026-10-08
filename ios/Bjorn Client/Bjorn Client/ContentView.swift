@@ -517,13 +517,6 @@ struct ContentView: View {
         let isDownloaded = cache.localURL(for: item) != nil
         let isPlaying = playingItem?.id == item.id
         return HStack(spacing: 12) {
-            Image(systemName: "ellipsis.vertical")
-                .foregroundStyle(.tertiary)
-                .font(.title3.weight(.light))
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-                .draggable(item.id)
-                .accessibilityLabel("Arraste para reordenar \(item.title)")
             Button {
                 if isPlaying { togglePlayback() }
                 else { Task { isDownloaded ? await play(item) : item.content_type.hasPrefix("video/") ? await stream(item) : await cache.download(item, allowsCellular: true, overrideManualRemoval: true) } }
@@ -533,6 +526,13 @@ struct ContentView: View {
             .contentShape(Rectangle())
             .accessibilityLabel(isPlaying ? "Pausar ou retomar \(item.title)" : isDownloaded ? "Reproduzir \(item.title)" : "Baixar \(item.title)")
             mediaAction(item, download)
+            Image(systemName: "ellipsis.vertical")
+                .foregroundStyle(.tertiary)
+                .font(.title3.weight(.light))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+                .draggable(item.id)
+                .accessibilityLabel("Arraste para reordenar \(item.title)")
         }
         .buttonStyle(.borderless)
         .padding(.horizontal, 8)
