@@ -187,15 +187,16 @@ struct ContentView: View {
     private func speedControls(_ player: AVPlayer) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Velocidade").font(.subheadline).foregroundStyle(.secondary)
+                Text("0.5").font(.body.monospacedDigit()).foregroundStyle(.secondary)
                 Slider(value: Binding(get: { speed }, set: { setSpeed($0, player) }), in: 0.5...4, step: 0.1)
                 Text("\(speed, specifier: "%.1f")x").font(.body.monospacedDigit()).frame(width: 40)
             }
-            HStack(spacing: 8) {
-                ForEach([1.0, 1.5, 2.0, 3.0], id: \.self) { rate in
+            HStack {
+                ForEach([1.0, 1.5, 2.0, 3.0, 4.0], id: \.self) { rate in
                     Button("\(rate, specifier: "%.2g")x") { setSpeed(rate, player) }
                         .buttonStyle(.bordered)
                         .tint(rate == speed ? BjornDesign.accent : .secondary)
+                        .frame(maxWidth: .infinity)
                 }
             }
         }
