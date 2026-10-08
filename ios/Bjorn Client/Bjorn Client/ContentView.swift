@@ -323,29 +323,20 @@ struct ContentView: View {
                     .buttonStyle(.plain)
                     .contentShape(Rectangle())
                     .accessibilityLabel("Pausar ou retomar \(item.title)")
-                availabilityIcon(download)
-                if isDownloaded {
-                    Button(role: .destructive) { removalItem = item } label: { Image(systemName: "trash") }
-                        .accessibilityLabel("Remover \(item.title)")
-                }
             } else if isDownloaded {
                 Button { Task { await play(item) } } label: { mediaDetails(item, download) }
                     .buttonStyle(.plain)
                     .contentShape(Rectangle())
                     .accessibilityLabel("Reproduzir \(item.title)")
-                availabilityIcon(download)
-                Button(role: .destructive) { removalItem = item } label: { Image(systemName: "trash") }
-                    .accessibilityLabel("Remover \(item.title)")
             } else if download.state == .downloading || download.state == .queued {
                 mediaDetails(item, download)
-                availabilityIcon(download)
             } else {
                 Button { Task { item.content_type.hasPrefix("video/") ? await stream(item) : await cache.download(item, allowsCellular: syncMode == "manual", overrideManualRemoval: true) } } label: { mediaDetails(item, download) }
                     .buttonStyle(.plain)
                     .contentShape(Rectangle())
                     .accessibilityLabel("Baixar \(item.title)")
-                availabilityIcon(download)
             }
+            mediaAction(item, download)
         }
         .buttonStyle(.borderless)
         .listRowBackground(playingItem?.id == item.id ? BjornDesign.accent.opacity(0.12) : Color.clear)
@@ -365,22 +356,30 @@ struct ContentView: View {
     }
 
     @ViewBuilder
-    private func availabilityIcon(_ status: DownloadStatus) -> some View {
-        switch status.state {
-        case .downloaded:
-            Image(systemName: "arrow.down.circle.fill")
-                .font(.title2)
-                .foregroundStyle(.green)
-                .accessibilityLabel("Disponível offline")
-        case .downloading, .queued:
-            ProgressView().accessibilityLabel("Baixando")
-        case .notDownloaded, .failed:
-            Image(systemName: "arrow.down.circle.fill")
-                .font(.title2)
-                .foregroundStyle(.secondary)
-                .overlay { Image(systemName: "slash.forward").font(.title2.bold()).foregroundStyle(Color(uiColor: .systemBackground)) }
-                .accessibilityLabel("Não baixado")
+    private func mediaAction(_ item: MediaItem, _ status: DownloadStatus) -> some View {
+        Group {
+            switch status.state {
+            case .downloaded:
+                Button(role: .destructive) { removalItem = item } label: { Image(systemName: "trash") }
+                    .accessibilityLabel("Remover \(item.title)")
+            case .downloading, .queued:
+                ProgressView().accessibilityLabel("Baixando")
+            case .notDownloaded:
+                downloadButton(item)
+            case .failed:
+                Button { Task { await cache.download(item, allowsCellular: syncMode == "manual", overrideManualRemoval: true) } } label: {
+                    Image(systemName: "arrow.down.to.line").overlay { Image(systemName: "slash.forward").font(.caption.bold()).foregroundStyle(Color(uiColor: .systemBackground)) }
+                }
+                .accessibilityLabel("Tentar baixar \(item.title) novamente")
+            }
         }
+        .font(.title3)
+        .frame(width: 44, height: 44)
+    }
+
+    private func downloadButton(_ item: MediaItem) -> some View {
+        Button { Task { await cache.download(item, allowsCellular: syncMode == "manual", overrideManualRemoval: true) } } label: { Image(systemName: "arrow.down.to.line") }
+            .accessibilityLabel("Baixar \(item.title)")
     }
 
     private func stream(_ item: MediaItem) async {
