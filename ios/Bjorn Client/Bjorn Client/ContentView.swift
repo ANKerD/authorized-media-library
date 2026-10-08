@@ -52,6 +52,7 @@ struct ContentView: View {
     @State private var isScrubbing = false
     @State private var lastSavedPosition = 0.0
     @State private var removalItem: MediaItem?
+    @State private var folderPath: [Folder] = []
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -79,9 +80,11 @@ struct ContentView: View {
         NavigationStack {
             List {
                 if let player, let item = playingItem { playerSection(player, item) }
-                ForEach(cache.folders) { folder in folderSection(folder) }
-                let uncategorized = cache.items.filter { $0.folder_id == nil }
-                if !uncategorized.isEmpty { Section("Sem pasta") { ForEach(uncategorized) { mediaRow($0) } } }
+                if !folderPath.isEmpty { breadcrumb }
+                let folderID = folderPath.last?.id
+                ForEach(cache.folders.filter { $0.parent_id == folderID }) { folder in folderRow(folder) }
+                let contents = cache.items.filter { $0.folder_id == folderID }
+                if !contents.isEmpty { Section(folderPath.isEmpty ? "Sem pasta" : "Arquivos") { ForEach(contents) { mediaRow($0) } } }
             }
             .listStyle(.plain)
             .toolbar {
@@ -242,15 +245,34 @@ struct ContentView: View {
         return String(format: "%d:%02d", value / 60, value % 60)
     }
 
-    @ViewBuilder
-    private func folderSection(_ folder: Folder) -> some View {
-        let contents = cache.items.filter { $0.folder_id == folder.id }
+    private var breadcrumb: some View {
         Section {
-            if contents.isEmpty { Text("Pasta vazia").foregroundStyle(.secondary) }
-            ForEach(contents) { mediaRow($0) }
-        } header: {
-            Text(folder.name).textCase(nil).lineLimit(1).truncationMode(.tail)
+            HStack(spacing: 8) {
+                Button { folderPath.removeLast() } label: { Image(systemName: "chevron.left") }
+                    .accessibilityLabel("Voltar")
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        Button("Biblioteca") { folderPath.removeAll() }
+                        ForEach(folderPath.indices, id: \.self) { index in
+                            Image(systemName: "chevron.right").font(.caption)
+                            Button(folderPath[index].name) { folderPath = Array(folderPath.prefix(index + 1)) }
+                        }
+                    }
+                }
+            }
+            .buttonStyle(.plain)
         }
+    }
+
+    private func folderRow(_ folder: Folder) -> some View {
+        Button { folderPath.append(folder) } label: {
+            HStack {
+                Label(folder.name, systemImage: "folder.fill").foregroundStyle(.primary)
+                Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+            }
+        }
+        .buttonStyle(.plain)
     }
 
     private func mediaRow(_ item: MediaItem) -> some View {

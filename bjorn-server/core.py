@@ -67,11 +67,20 @@ def create_app(settings: Settings) -> FastAPI:
 
     def catalog():
         media, folders = [], {}
+        def add_folder(folder: Path):
+            if folder == Path("."): return
+            folder_id = sha256(str(folder).encode()).hexdigest()
+            parent = folder.parent
+            folders[folder_id] = {"id": folder_id, "name": folder.name, "parent_id": None if parent == Path(".") else sha256(str(parent).encode()).hexdigest()}
+
+        for path in settings.root.rglob("*"):
+            relative = path.relative_to(settings.root)
+            if path.is_dir() and not any(part.startswith(".") for part in relative.parts): add_folder(relative)
         for path in settings.root.rglob("*"):
             if not path.is_file() or any(part.startswith(".") for part in path.relative_to(settings.root).parts): continue
             relative, folder = path.relative_to(settings.root), path.relative_to(settings.root).parent
             folder_id = None if folder == Path(".") else sha256(str(folder).encode()).hexdigest()
-            if folder_id: folders[folder_id] = {"id": folder_id, "name": str(folder)}
+            add_folder(folder)
             content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
             media.append({"id": sha256(str(relative).encode()).hexdigest(), "title": path.stem, "content_type": content_type, "folder_id": folder_id, "folder": str(folder), "sort_key": str(relative), "path": path, "hidden": path.stem == "__thumb__" and content_type.startswith("image/")})
         thumbnails = {item["folder"]: item["id"] for item in media if item["hidden"]}

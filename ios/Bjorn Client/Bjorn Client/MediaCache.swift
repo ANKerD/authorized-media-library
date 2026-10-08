@@ -11,7 +11,7 @@ struct MediaItem: Codable, Identifiable {
     let thumbnail_id: String?
 }
 
-struct Folder: Codable, Identifiable { let id: String; let name: String }
+struct Folder: Codable, Identifiable { let id: String; let name: String; let parent_id: String? }
 struct DownloadStatus {
     enum State: Equatable { case notDownloaded, queued, downloading, downloaded, failed }
     var state: State
