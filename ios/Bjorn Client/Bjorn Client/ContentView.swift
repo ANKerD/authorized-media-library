@@ -89,16 +89,14 @@ struct ContentView: View {
                 if let player, let item = playingItem { playerSection(player, item) }
                 if !folderPath.isEmpty { breadcrumb }
                 let folderID = folderPath.last?.id
-                ForEach(cache.folders.filter { $0.parent_id == folderID }) { folder in folderRow(folder) }
+                ForEach(cache.folders.filter { $0.parent_id == folderID }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) { folder in folderRow(folder) }
                 let contents = cache.items.filter { $0.folder_id == folderID }
                 if !contents.isEmpty {
-                    Section(folderPath.isEmpty ? "Sem pasta" : "Arquivos") {
-                        ForEach(contents) { mediaRow($0) }
-                            .onMove { source, destination in
-                                var reordered = contents; reordered.move(fromOffsets: source, toOffset: destination)
-                                Task { await cache.reorder(reordered.map(\.id), folderID: folderID) }
-                            }
-                    }
+                    ForEach(contents) { mediaRow($0) }
+                        .onMove { source, destination in
+                            var reordered = contents; reordered.move(fromOffsets: source, toOffset: destination)
+                            Task { await cache.reorder(reordered.map(\.id), folderID: folderID) }
+                        }
                 }
             }
             .listStyle(.plain)
@@ -317,7 +315,7 @@ struct ContentView: View {
         let downloadedCount = contents.count { cache.localURL(for: $0) != nil }
         return HStack(spacing: 12) {
             Button { folderPath.append(folder) } label: {
-                HStack { Label(folder.name, systemImage: "folder.fill").foregroundStyle(.primary); Spacer() }
+                HStack { Label(folder.name, systemImage: "folder.fill").font(.body.weight(.medium)).foregroundStyle(.primary); Spacer() }
             }
                 .buttonStyle(.plain)
                 .contentShape(Rectangle())
