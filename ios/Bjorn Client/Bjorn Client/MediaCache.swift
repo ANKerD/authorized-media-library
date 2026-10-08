@@ -191,6 +191,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     private func homeEndpoint() async throws -> String {
+        if apiBase.hasPrefix("http://") { return apiBase }
         let url = try endpoint("/api/nodes/\(ownerID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ownerID)")
         let (data, _) = try await URLSession.shared.data(from: url)
         let node = try JSONDecoder().decode(NodeResponse.self, from: data)

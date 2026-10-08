@@ -40,4 +40,4 @@ O backend exige apenas Firestore. O bucket criado pela versão anterior não é 
 
 ## Bjorn Client (iOS)
 
-Informe a URL do Cloud Run em **Configurações**. O aplicativo resolve o servidor doméstico pelo plano de controle e baixa arquivos de vídeo e áudio diretamente. Para HTTP na rede local, o alvo iOS precisa declarar uso de rede local e uma exceção ATS apropriada; prefira HTTPS atrás de uma VPN quando possível. O diretório [`ios/`](ios/README.md) descreve as limitações de tarefas em background.
+Informe a URL HTTP do **Bjorn Server** em **Configurações** para uso inteiramente local; o Cloud Run é opcional e só serve para descobrir o servidor fora da rede local. O aplicativo baixa arquivos de vídeo e áudio diretamente. Para HTTP na rede local, o alvo iOS precisa declarar uso de rede local e uma exceção ATS apropriada; prefira HTTPS atrás de uma VPN quando possível. O diretório [`ios/`](ios/README.md) descreve as limitações de tarefas em background.
