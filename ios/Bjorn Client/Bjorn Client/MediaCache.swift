@@ -132,6 +132,8 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         return URL(fileURLWithPath: file.path)
     }
 
+    func streamingURL(for item: MediaItem) throws -> URL { try mediaURL(for: item) }
+
     func thumbnailURL(for item: MediaItem) -> URL? { item.thumbnail_id.flatMap { endpointURL("/api/media/\($0)") } }
     func previewURL(for item: MediaItem) -> URL? { localURL(for: item) ?? endpointURL("/api/media/\(item.id)") }
 

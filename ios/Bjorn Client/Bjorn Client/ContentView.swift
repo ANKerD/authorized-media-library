@@ -283,7 +283,7 @@ struct ContentView: View {
             Button { folderPath.append(folder) } label: { Label(folder.name, systemImage: "folder.fill").foregroundStyle(.primary) }
                 .buttonStyle(.plain)
             Spacer()
-            Button { Task { await cache.download(contents, allowsCellular: syncMode == "manual") } } label: { Image(systemName: "arrow.down.to.line") }
+            Button { Task { await cache.download(contents, allowsCellular: syncMode == "manual") } } label: { Image(systemName: "arrow.down.to.line").frame(width: 40, height: 40) }
                 .accessibilityLabel("Baixar \(folder.name) e subpastas")
                 .disabled(contents.isEmpty || (syncMode == "manual" && !allowMobileBulk))
             if contents.contains(where: { cache.localURL(for: $0) != nil }) {
@@ -320,7 +320,7 @@ struct ContentView: View {
                 mediaDetails(item, download)
                 availabilityIcon(download)
             } else {
-                Button { Task { await cache.download(item, allowsCellular: syncMode == "manual", overrideManualRemoval: true) } } label: { mediaDetails(item, download) }
+                Button { Task { item.content_type.hasPrefix("video/") ? await stream(item) : await cache.download(item, allowsCellular: syncMode == "manual", overrideManualRemoval: true) } } label: { mediaDetails(item, download) }
                     .buttonStyle(.plain)
                     .contentShape(Rectangle())
                     .accessibilityLabel("Baixar \(item.title)")
@@ -363,8 +363,17 @@ struct ContentView: View {
         }
     }
 
-    private func play(_ item: MediaItem) async {
-        guard let url = cache.localURL(for: item) else { return }
+    private func stream(_ item: MediaItem) async {
+        guard let url = try? cache.streamingURL(for: item) else {
+            await cache.download(item, allowsCellular: syncMode == "manual", overrideManualRemoval: true)
+            return
+        }
+        await play(item, url: url)
+        await cache.download(item, allowsCellular: syncMode == "manual", overrideManualRemoval: true)
+    }
+
+    private func play(_ item: MediaItem, url: URL? = nil) async {
+        guard let url = url ?? cache.localURL(for: item) else { return }
         if item.content_type.hasPrefix("audio/") { try? AVAudioSession.sharedInstance().setCategory(.playback); try? AVAudioSession.sharedInstance().setActive(true) }
         player?.pause()
         savePosition()
