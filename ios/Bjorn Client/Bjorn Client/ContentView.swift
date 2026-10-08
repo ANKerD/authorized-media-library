@@ -211,7 +211,9 @@ struct ContentView: View {
             HStack {
                 Text("0.5").font(.body.monospacedDigit()).foregroundStyle(.secondary)
                 Slider(value: Binding(get: { speed }, set: { setSpeed($0, player) }), in: 0.5...4, step: 0.1, onEditingChanged: { showsSpeedValue = $0 })
-                    .popover(isPresented: $showsSpeedValue, arrowEdge: .bottom) { Text("\(speed, specifier: "%.1f")x").font(.title3.monospacedDigit()).padding() }
+                    .overlay(alignment: .top) {
+                        if showsSpeedValue { Text("\(speed, specifier: "%.1f")x").font(.caption.monospacedDigit()).padding(.horizontal, 8).padding(.vertical, 4).background(.thinMaterial, in: Capsule()).offset(y: -32).allowsHitTesting(false) }
+                    }
                 Text("4x").font(.body.monospacedDigit()).frame(width: 40)
             }
             .padding(.bottom, 8)
