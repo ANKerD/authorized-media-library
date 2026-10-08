@@ -307,8 +307,19 @@ struct ContentView: View {
     private func mediaRow(_ item: MediaItem) -> some View {
         let download = cache.downloadStatus(for: item)
         let isDownloaded = cache.localURL(for: item) != nil
+        let isPlaying = playingItem?.id == item.id
         return HStack(spacing: 12) {
-            if isDownloaded {
+            if isPlaying {
+                Button { togglePlayback() } label: { mediaDetails(item, download) }
+                    .buttonStyle(.plain)
+                    .contentShape(Rectangle())
+                    .accessibilityLabel("Pausar ou retomar \(item.title)")
+                availabilityIcon(download)
+                if isDownloaded {
+                    Button(role: .destructive) { removalItem = item } label: { Image(systemName: "trash") }
+                        .accessibilityLabel("Remover \(item.title)")
+                }
+            } else if isDownloaded {
                 Button { Task { await play(item) } } label: { mediaDetails(item, download) }
                     .buttonStyle(.plain)
                     .contentShape(Rectangle())
@@ -370,6 +381,12 @@ struct ContentView: View {
         }
         await play(item, url: url)
         await cache.download(item, allowsCellular: syncMode == "manual", overrideManualRemoval: true)
+    }
+
+    private func togglePlayback() {
+        guard let player else { return }
+        if player.timeControlStatus == .playing { player.pause(); savePosition() }
+        else { player.playImmediately(atRate: Float(speed)) }
     }
 
     private func play(_ item: MediaItem, url: URL? = nil) async {
