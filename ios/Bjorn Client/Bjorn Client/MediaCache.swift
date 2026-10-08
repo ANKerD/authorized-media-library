@@ -33,7 +33,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     @Published var status = ""
     private var apiBase = ""
     private var homeBase = ""
-    private var quotaBytes: Int64 = 1_024 * 1_024 * 1_024
+    private var quotaBytes: Int64?
     private let ownerID: String
     private var wifiSession: URLSession!
     private var cellularSession: URLSession!
@@ -47,10 +47,16 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         ownerID = UserDefaults.standard.string(forKey: "owner-id") ?? "bjorn-library"
         UserDefaults.standard.set(ownerID, forKey: "owner-id")
         super.init()
-        let wifi = URLSessionConfiguration.background(withIdentifier: "com.example.authorized-media-library.wifi")
+        let wifi: URLSessionConfiguration
+        let cellular: URLSessionConfiguration
+        #if targetEnvironment(simulator)
+        wifi = .default; cellular = .default
+        #else
+        wifi = URLSessionConfiguration.background(withIdentifier: "com.example.authorized-media-library.wifi")
+        cellular = URLSessionConfiguration.background(withIdentifier: "com.example.authorized-media-library.cellular")
+        #endif
         wifi.allowsCellularAccess = false
         wifiSession = URLSession(configuration: wifi, delegate: self, delegateQueue: nil)
-        let cellular = URLSessionConfiguration.background(withIdentifier: "com.example.authorized-media-library.cellular")
         cellular.allowsCellularAccess = true
         cellularSession = URLSession(configuration: cellular, delegate: self, delegateQueue: nil)
         files = (try? JSONDecoder().decode([CachedFile].self, from: UserDefaults.standard.data(forKey: metadataKey) ?? Data())) ?? []
@@ -62,7 +68,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
     func load(base: String, quotaMB: Int, syncOnWiFi: Bool) async {
         apiBase = base.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        quotaBytes = Int64(quotaMB) * 1_024 * 1_024
+        quotaBytes = quotaMB > 0 ? Int64(quotaMB) * 1_024 * 1_024 : nil
         do {
             homeBase = try await homeEndpoint()
             guard let url = URL(string: homeBase + "/api/library") else { throw URLError(.badURL) }
@@ -151,22 +157,26 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
     func urlSession(_: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo temporaryURL: URL) {
         guard let id = downloadTask.taskDescription else { return }
+        let stagedURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        do { try FileManager.default.moveItem(at: temporaryURL, to: stagedURL) }
+        catch { Task { @MainActor in downloads[id] = DownloadStatus(state: .failed); status = "Não foi possível salvar o download" }; return }
         Task { @MainActor in
             do {
-                guard !manuallyRemoved.contains(id) else { try? fm.removeItem(at: temporaryURL); downloads[id] = DownloadStatus(state: .notDownloaded); return }
-                let size = try temporaryURL.resourceValues(forKeys: [.fileSizeKey]).fileSize.map(Int64.init) ?? 0
+                guard !manuallyRemoved.contains(id) else { try? fm.removeItem(at: stagedURL); downloads[id] = DownloadStatus(state: .notDownloaded); return }
+                let size = try stagedURL.resourceValues(forKeys: [.fileSizeKey]).fileSize.map(Int64.init) ?? 0
                 try makeRoom(for: size)
                 var destination = try cacheDirectory().appendingPathComponent(id)
                 try? fm.removeItem(at: destination)
-                try fm.moveItem(at: temporaryURL, to: destination)
+                try fm.moveItem(at: stagedURL, to: destination)
                 var resourceValues = URLResourceValues()
                 resourceValues.isExcludedFromBackup = true
-                try destination.setResourceValues(resourceValues)
+                try? destination.setResourceValues(resourceValues)
                 files.removeAll { $0.id == id }
                 files.append(CachedFile(id: id, path: destination.path, accessedAt: .now, completedAt: nil, size: size))
                 downloads[id] = DownloadStatus(state: .downloaded, downloaded: size, expected: size)
                 saveMetadata(); status = "Arquivo salvo offline"
-            } catch { downloads[id] = DownloadStatus(state: .failed); status = "Sem espaço para salvar" }
+            } catch let error as CocoaError where error.code == .fileWriteOutOfSpace { downloads[id] = DownloadStatus(state: .failed); status = "Cota atingida — remova downloads antes de baixar outro arquivo" }
+            catch { downloads[id] = DownloadStatus(state: .failed); status = "Sem espaço para salvar" }
         }
     }
 
@@ -205,16 +215,12 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         try fm.createDirectory(at: url, withIntermediateDirectories: true)
         var resourceValues = URLResourceValues()
         resourceValues.isExcludedFromBackup = true
-        try url.setResourceValues(resourceValues)
+        try? url.setResourceValues(resourceValues)
         return url
     }
     private func makeRoom(for incoming: Int64) throws {
-        var used = files.reduce(0) { $0 + $1.size }
-        for file in files.sorted(by: { $0.accessedAt < $1.accessedAt }) where used + incoming > quotaBytes {
-            try? fm.removeItem(atPath: file.path)
-            files.removeAll { $0.id == file.id }; downloads[file.id] = DownloadStatus(state: .notDownloaded); used -= file.size
-        }
-        if incoming > quotaBytes { throw CocoaError(.fileWriteOutOfSpace) }
+        guard let quotaBytes, files.reduce(0, { $0 + $1.size }) + incoming > quotaBytes else { return }
+        throw CocoaError(.fileWriteOutOfSpace)
     }
     private func removeExpiredDownloads() {
         let deadline = Date.now.addingTimeInterval(-86_400)

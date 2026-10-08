@@ -5,7 +5,7 @@ import AVFoundation
 struct ContentView: View {
     @StateObject private var cache = MediaCache()
     @AppStorage("api-base") private var apiBase = ""
-    @AppStorage("quota-mb") private var quotaMB = 1024
+    @AppStorage("quota-mb") private var quotaMB = 0
     @AppStorage("sync-mode") private var syncMode = "wifi"
     @AppStorage("allow-mobile-bulk") private var allowMobileBulk = false
     @State private var player: AVPlayer?
@@ -52,7 +52,7 @@ struct ContentView: View {
                         .disabled(syncMode == "manual" && !allowMobileBulk)
                 }
                 Section("Armazenamento") {
-                    Stepper("Cota local: \(quotaMB) MB", value: $quotaMB, in: 100...20_480, step: 100)
+                    Stepper(quotaMB == 0 ? "Cota local: Sem limite" : "Cota local: \(quotaMB) MB", value: $quotaMB, in: 0...20_480, step: 100)
                     TextField("URL do Cloud Run", text: $apiBase).textInputAutocapitalization(.never).keyboardType(.URL)
                     Button("Atualizar biblioteca") { Task { await cache.load(base: apiBase, quotaMB: quotaMB, syncOnWiFi: syncMode == "wifi") } }
                 }
