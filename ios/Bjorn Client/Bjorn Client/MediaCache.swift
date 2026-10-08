@@ -20,10 +20,33 @@ struct DownloadStatus {
 }
 
 private struct LibraryResponse: Codable { let media: [MediaItem]; let folders: [Folder] }
-private struct NodeResponse: Codable { let endpoint: String; let online: Bool }
-private struct PlaybackProgress: Codable { let seconds: Double }
-private struct PlaybackProgressInput: Encodable { let owner_id: String; let seconds: Double }
 private struct CachedFile: Codable { let id: String; let path: String; var accessedAt: Date; var completedAt: Date?; let size: Int64 }
+
+private final class LocalServerDiscovery: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
+    private let browser = NetServiceBrowser()
+    private var continuation: CheckedContinuation<String, Error>?
+    private var timeout: DispatchWorkItem?
+    private var service: NetService?
+
+    func endpoint() async throws -> String {
+        try await withCheckedThrowingContinuation { continuation in
+            self.continuation = continuation; browser.delegate = self
+            browser.searchForServices(ofType: "_bjorn._tcp.", inDomain: "local.")
+            let timeout = DispatchWorkItem { self.finish(.failure(URLError(.cannotFindHost))) }
+            self.timeout = timeout; DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: timeout)
+        }
+    }
+
+    func netServiceBrowser(_: NetServiceBrowser, didFind service: NetService, moreComing: Bool) { self.service = service; service.delegate = self; service.resolve(withTimeout: 5) }
+    func netServiceDidResolveAddress(_ service: NetService) { guard let host = service.hostName else { return }; finish(.success("http://\(host):\(service.port)")) }
+    func netService(_: NetService, didNotResolve errorDict: [String : NSNumber]) {}
+
+    private func finish(_ result: Result<String, Error>) {
+        guard let continuation else { return }
+        self.continuation = nil; timeout?.cancel(); service?.stop(); service = nil; browser.stop()
+        continuation.resume(with: result)
+    }
+}
 
 @MainActor
 final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
@@ -34,18 +57,16 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     private var apiBase = ""
     private var homeBase = ""
     private var quotaBytes: Int64?
-    private let ownerID: String
     private var wifiSession: URLSession!
     private var cellularSession: URLSession!
     private let fm = FileManager.default
     private var files: [CachedFile] = []
     private let metadataKey = "authorized-media-cache"
     private let manuallyRemovedKey = "authorized-media-manually-removed"
+    private let progressKey = "authorized-media-progress"
     private var manuallyRemoved: Set<String> = []
 
     override init() {
-        ownerID = UserDefaults.standard.string(forKey: "owner-id") ?? "bjorn-library"
-        UserDefaults.standard.set(ownerID, forKey: "owner-id")
         super.init()
         let wifi: URLSessionConfiguration
         let cellular: URLSessionConfiguration
@@ -66,7 +87,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         restoreDownloadStatus(from: wifiSession); restoreDownloadStatus(from: cellularSession)
     }
 
-    func load(base: String, quotaMB: Int, syncOnWiFi: Bool) async {
+    func load(base: String, quotaMB: Int, syncOnWiFi: Bool) async -> Bool {
         apiBase = base.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         quotaBytes = quotaMB > 0 ? Int64(quotaMB) * 1_024 * 1_024 : nil
         do {
@@ -78,7 +99,8 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             removeExpiredDownloads()
             status = "\(items.count) itens disponíveis"
             if syncOnWiFi { await download(items, allowsCellular: false) }
-        } catch { status = "Não foi possível carregar: \(error.localizedDescription)" }
+            return true
+        } catch { status = "Não foi possível carregar: \(error.localizedDescription)"; return false }
     }
 
     func download(_ item: MediaItem, allowsCellular: Bool, overrideManualRemoval: Bool = false) async {
@@ -135,20 +157,13 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     func resumePosition(for item: MediaItem) async throws -> Double {
-        var components = URLComponents(url: try endpoint("/api/media/\(item.id)/progress"), resolvingAgainstBaseURL: false)!
-        components.queryItems = [URLQueryItem(name: "owner_id", value: ownerID)]
-        let (data, _) = try await URLSession.shared.data(from: components.url!)
-        return try JSONDecoder().decode(PlaybackProgress.self, from: data).seconds
+        UserDefaults.standard.dictionary(forKey: progressKey)?[item.id] as? Double ?? 0
     }
 
     func savePlaybackPosition(for item: MediaItem, seconds: Double) async {
         guard seconds.isFinite, seconds >= 0 else { return }
-        do {
-            var request = URLRequest(url: try endpoint("/api/media/\(item.id)/progress"))
-            request.httpMethod = "PUT"; request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONEncoder().encode(PlaybackProgressInput(owner_id: ownerID, seconds: seconds))
-            _ = try await URLSession.shared.data(for: request)
-        } catch { status = "Não foi possível salvar o ponto de reprodução" }
+        var progress = UserDefaults.standard.dictionary(forKey: progressKey) ?? [:]
+        progress[item.id] = seconds; UserDefaults.standard.set(progress, forKey: progressKey)
     }
 
     func urlSession(_: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
@@ -192,12 +207,8 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     private func homeEndpoint() async throws -> String {
-        if apiBase.hasPrefix("http://") { return apiBase }
-        let url = try endpoint("/api/nodes/\(ownerID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ownerID)")
-        let (data, _) = try await URLSession.shared.data(from: url)
-        let node = try JSONDecoder().decode(NodeResponse.self, from: data)
-        guard node.online else { throw URLError(.notConnectedToInternet) }
-        return node.endpoint
+        if (apiBase.hasPrefix("http://") || apiBase.hasPrefix("https://")), !apiBase.contains(".a.run.app") { return apiBase }
+        return try await LocalServerDiscovery().endpoint()
     }
 
     private func restoreDownloadStatus(from session: URLSession) {
@@ -208,10 +219,6 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         } }
     }
 
-    private func endpoint(_ path: String) throws -> URL {
-        guard let url = URL(string: apiBase + path), apiBase.hasPrefix("https://") || apiBase.hasPrefix("http://localhost") else { throw URLError(.badURL) }
-        return url
-    }
     private func cacheDirectory() throws -> URL {
         var url = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("AuthorizedMedia", isDirectory: true)
         try fm.createDirectory(at: url, withIntermediateDirectories: true)

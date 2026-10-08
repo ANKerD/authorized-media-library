@@ -1,31 +1,33 @@
-import asyncio
-import json
 import mimetypes
 import os
-import urllib.request
+import socket
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
+from zeroconf import ServiceInfo
+from zeroconf.asyncio import AsyncZeroconf
 
 
 @dataclass(frozen=True)
 class Settings:
     root: Path
-    owner_id: str
-    control_plane_url: str
-    node_url: str
+    library_name: str
+    port: int
 
     @classmethod
     def from_env(cls):
-        return cls(Path(os.environ["MEDIA_ROOT"]).expanduser().resolve(), os.environ["OWNER_ID"], os.environ["CONTROL_PLANE_URL"].rstrip("/"), os.environ["NODE_URL"].rstrip("/"))
+        return cls(Path(os.environ["MEDIA_ROOT"]).expanduser().resolve(), os.environ.get("LIBRARY_NAME", "Bjorn"), int(os.environ.get("PORT", "8081")))
 
 
 def create_app(settings: Settings) -> FastAPI:
     if not settings.root.is_dir(): raise ValueError("MEDIA_ROOT must be an existing directory")
     app = FastAPI(title="Bjorn Server")
+
+    def addresses():
+        return list({sockaddr[0] for *_, sockaddr in socket.getaddrinfo(socket.gethostname(), None) if not sockaddr[0].startswith(("127.", "::1"))}) or ["127.0.0.1"]
 
     def catalog():
         media, folders = [], {}
@@ -41,24 +43,18 @@ def create_app(settings: Settings) -> FastAPI:
             if item["content_type"].startswith(("audio/", "video/")): item["thumbnail_id"] = thumbnails.get(item["folder"])
         return media, sorted(folders.values(), key=lambda item: item["name"].lower())
 
-    async def register():
-        payload = json.dumps({"owner_id": settings.owner_id, "endpoint": settings.node_url}).encode()
-        request = urllib.request.Request(f"{settings.control_plane_url}/api/nodes", data=payload, headers={"Content-Type": "application/json"}, method="PUT")
-        await asyncio.to_thread(urllib.request.urlopen, request, timeout=10)
-
-    async def heartbeat():
-        while True:
-            try: await register()
-            except Exception: pass
-            await asyncio.sleep(60)
-
     @app.on_event("startup")
-    async def start_heartbeat():
-        app.state.heartbeat = asyncio.create_task(heartbeat())
+    async def advertise():
+        service_type = "_bjorn._tcp.local."
+        host = socket.gethostname().removesuffix(".local")
+        service = ServiceInfo(service_type, f"{settings.library_name}.{service_type}", port=settings.port, properties={"name": settings.library_name}, server=f"{host}.local.", parsed_addresses=addresses())
+        app.state.zeroconf, app.state.service = AsyncZeroconf(), service
+        await app.state.zeroconf.async_register_service(service, allow_name_change=True)
 
     @app.on_event("shutdown")
-    async def stop_heartbeat():
-        app.state.heartbeat.cancel()
+    async def stop_advertising():
+        await app.state.zeroconf.async_unregister_service(app.state.service)
+        await app.state.zeroconf.async_close()
 
     @app.get("/api/health")
     def health(): return {"ok": True, "name": "Bjorn Server"}

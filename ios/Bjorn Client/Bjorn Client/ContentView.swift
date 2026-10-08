@@ -63,7 +63,12 @@ struct ContentView: View {
                 if !uncategorized.isEmpty { Section("Sem pasta") { ForEach(uncategorized) { mediaRow($0) } } }
             }
             .navigationTitle("Bjorn Client")
-            .task { await cache.load(base: apiBase, quotaMB: quotaMB, syncOnWiFi: syncMode == "wifi") }
+            .task(id: apiBase) {
+                while !Task.isCancelled {
+                    if await cache.load(base: apiBase, quotaMB: quotaMB, syncOnWiFi: syncMode == "wifi") || !apiBase.isEmpty { return }
+                    try? await Task.sleep(nanoseconds: 5_000_000_000)
+                }
+            }
             .onChange(of: scenePhase) { phase in if phase != .active { savePosition() } }
             .onChange(of: syncMode) { mode in if mode == "wifi" { Task { await cache.download(cache.items, allowsCellular: false) } } }
         }
@@ -80,7 +85,7 @@ struct ContentView: View {
                 }
                 Section("Armazenamento") {
                     Stepper(quotaMB == 0 ? "Cota local: Sem limite" : "Cota local: \(quotaMB) MB", value: $quotaMB, in: 0...20_480, step: 100)
-                    TextField("URL do Bjorn Server ou Cloud Run", text: $apiBase).textInputAutocapitalization(.never).keyboardType(.URL)
+                    TextField("Servidor manual (opcional)", text: $apiBase).textInputAutocapitalization(.never).keyboardType(.URL)
                     Button("Atualizar biblioteca") { Task { await cache.load(base: apiBase, quotaMB: quotaMB, syncOnWiFi: syncMode == "wifi") } }
                 }
                 if !cache.status.isEmpty { Section { Text(cache.status).foregroundStyle(.secondary) } }

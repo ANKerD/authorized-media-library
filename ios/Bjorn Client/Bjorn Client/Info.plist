@@ -29,6 +29,10 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>O Bjorn Client usa a rede local para acessar sua biblioteca pessoal.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_bjorn._tcp</string>
+	</array>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
