@@ -45,6 +45,10 @@ struct ContentView: View {
     @State private var endObserver: NSObjectProtocol?
     @State private var speed = 1.0
     @State private var showsSpeedPicker = false
+    @State private var playbackPosition = 0.0
+    @State private var playbackDuration = 0.0
+    @State private var isScrubbing = false
+    @State private var lastSavedPosition = 0.0
     @State private var removalItem: MediaItem?
     @Environment(\.scenePhase) private var scenePhase
 
@@ -127,6 +131,7 @@ struct ContentView: View {
                 Text(item.title).font(.title3.weight(.semibold)).lineLimit(2)
                 Text(item.content_type.hasPrefix("video/") ? "Vídeo offline" : "Áudio offline").font(.subheadline).foregroundStyle(.secondary)
             }
+            if playbackDuration > 0 { playbackTimeline(player) }
             HStack(spacing: 24) {
                 Button { showsSpeedPicker = true } label: {
                     BjornActionLabel(title: "\(String(format: "%.1f", speed))x", icon: "gauge.with.dots.needle.50percent")
@@ -169,6 +174,40 @@ struct ContentView: View {
     private func setSpeed(_ rate: Double, _ player: AVPlayer) {
         speed = (rate * 10).rounded() / 10
         player.playImmediately(atRate: Float(speed))
+    }
+
+    private func playbackTimeline(_ player: AVPlayer) -> some View {
+        VStack(spacing: 2) {
+            GeometryReader { geometry in
+                Slider(value: $playbackPosition, in: 0...playbackDuration, onEditingChanged: { editing in
+                    isScrubbing = editing
+                    if !editing { player.seek(to: CMTime(seconds: playbackPosition, preferredTimescale: 600)) }
+                })
+                .accessibilityLabel("Posição da reprodução")
+                .simultaneousGesture(DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        isScrubbing = true
+                        playbackPosition = min(max(0, Double(value.location.x / geometry.size.width) * playbackDuration), playbackDuration)
+                    }
+                    .onEnded { _ in
+                        isScrubbing = false
+                        player.seek(to: CMTime(seconds: playbackPosition, preferredTimescale: 600))
+                    })
+            }
+            .frame(height: 24)
+            HStack {
+                Text(timeLabel(playbackPosition))
+                Spacer()
+                Text("−\(timeLabel(playbackDuration - playbackPosition))")
+            }
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    private func timeLabel(_ seconds: Double) -> String {
+        let value = max(0, Int(seconds.rounded(.down)))
+        return String(format: "%d:%02d", value / 60, value % 60)
     }
 
     @ViewBuilder
@@ -241,9 +280,15 @@ struct ContentView: View {
         let player = AVPlayer(url: url)
         let position = (try? await cache.resumePosition(for: item)) ?? 0
         cache.markPlayed(item)
-        self.player = player; playingItem = item
+        self.player = player; playingItem = item; playbackPosition = position; playbackDuration = 0; lastSavedPosition = position
         player.seek(to: CMTime(seconds: position, preferredTimescale: 600)) { _ in player.playImmediately(atRate: Float(speed)) }
-        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 10, preferredTimescale: 600), queue: .main) { [cache] time in Task { await cache.savePlaybackPosition(for: item, seconds: time.seconds) } }
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [cache] time in
+            let seconds = time.seconds
+            let duration = player.currentItem?.duration.seconds ?? 0
+            guard seconds.isFinite else { return }
+            if !isScrubbing { playbackPosition = seconds; playbackDuration = duration.isFinite ? duration : 0 }
+            if seconds - lastSavedPosition >= 10 { lastSavedPosition = seconds; Task { await cache.savePlaybackPosition(for: item, seconds: seconds) } }
+        }
         stateObserver = player.observe(\.timeControlStatus, options: [.new]) { [cache, weak player] _, change in
             guard change.newValue == .paused, let seconds = player?.currentTime().seconds else { return }
             Task { await cache.savePlaybackPosition(for: item, seconds: seconds) }
