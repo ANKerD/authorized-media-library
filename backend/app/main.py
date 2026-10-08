@@ -41,10 +41,10 @@ class Tunnel:
         finally:
             for queue in self.responses.values(): await queue.put(None)
 
-    async def open(self, path: str):
+    async def open(self, path: str, method: str = "GET", body: dict | None = None):
         request_id, queue = str(uuid.uuid4()), asyncio.Queue()
         self.responses[request_id] = queue
-        await self.websocket.send_text(json.dumps({"type": "request", "id": request_id, "path": path}))
+        await self.websocket.send_text(json.dumps({"type": "request", "id": request_id, "path": path, "method": method, "body": body}))
         event = await asyncio.wait_for(queue.get(), timeout=15)
         if not isinstance(event, dict) or event.get("type") != "response":
             self.responses.pop(request_id, None)
@@ -75,6 +75,11 @@ class NodeInput(BaseModel):
 class PlaybackProgressInput(BaseModel):
     owner_id: str = Field(min_length=1, max_length=128)
     seconds: float = Field(ge=0)
+
+
+class OrderInput(BaseModel):
+    folder_id: str | None = None
+    media_ids: list[str]
 
 
 def key(*parts: str) -> str:
@@ -114,6 +119,17 @@ async def proxy_tunnel(node_id: str, path: str, token: str = Query(min_length=1)
         raise HTTPException(event["status"], "mídia não encontrada")
     headers = {key: value for key, value in event.get("headers", {}).items() if key.lower() in {"content-length", "accept-ranges"}}
     return StreamingResponse(body, media_type=event.get("content_type", "application/octet-stream"), headers=headers)
+
+
+@app.put("/api/tunnel/{node_id}/{path:path}")
+async def proxy_tunnel_order(node_id: str, path: str, payload: OrderInput, token: str = Query(min_length=1)):
+    authorize(token)
+    tunnel = tunnels.get(node_id)
+    if not tunnel: raise HTTPException(503, "Bjorn Server offline")
+    event, body = await tunnel.open("/api/" + path, method="PUT", body=payload.model_dump())
+    async for _ in body: pass
+    if event["status"] != 200: raise HTTPException(event["status"], "não foi possível ordenar a biblioteca")
+    return {"ok": True}
 
 
 @app.put("/api/nodes")

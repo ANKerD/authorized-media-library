@@ -7,9 +7,11 @@ import uuid
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
+from typing import Optional
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
+from pydantic import BaseModel
 from websockets.asyncio.client import connect
 from zeroconf import ServiceInfo
 from zeroconf.asyncio import AsyncZeroconf
@@ -27,6 +29,11 @@ class Settings:
     @classmethod
     def from_env(cls):
         return cls(Path(os.environ["MEDIA_ROOT"]).expanduser().resolve(), os.environ.get("LIBRARY_NAME", "Bjorn"), int(os.environ.get("PORT", "8081")), os.environ.get("CONTROL_PLANE_URL", "").rstrip("/"), os.environ.get("BJORN_TUNNEL_ID", ""), os.environ.get("BJORN_TUNNEL_SECRET", ""))
+
+
+class OrderInput(BaseModel):
+    folder_id: Optional[str] = None
+    media_ids: list[str]
 
 
 class CloudTunnel:
@@ -47,7 +54,7 @@ class CloudTunnel:
     async def forward(self, websocket, request):
         request_id = request["id"]
         try:
-            status, content_type, length, body = await self.handler(request["path"])
+            status, content_type, length, body = await self.handler(request)
             await websocket.send(json.dumps({"type": "response", "id": request_id, "status": status, "content_type": content_type, "headers": {"content-length": str(length)} if length else {}}))
             async for chunk in body: await websocket.send(uuid.UUID(request_id).bytes + chunk)
         except HTTPException as error:
@@ -61,6 +68,15 @@ class CloudTunnel:
 def create_app(settings: Settings) -> FastAPI:
     if not settings.root.is_dir(): raise ValueError("MEDIA_ROOT must be an existing directory")
     app = FastAPI(title="Bjorn Server")
+
+    def orders():
+        try: return json.loads((settings.root / ".bjorn-order.json").read_text())
+        except (OSError, json.JSONDecodeError): return {}
+
+    def save_orders(value):
+        target = settings.root / ".bjorn-order.json"
+        temporary = target.with_suffix(".tmp")
+        temporary.write_text(json.dumps(value)); temporary.replace(target)
 
     def addresses():
         return list({sockaddr[0] for *_, sockaddr in socket.getaddrinfo(socket.gethostname(), None) if not sockaddr[0].startswith(("127.", "::1"))}) or ["127.0.0.1"]
@@ -86,7 +102,16 @@ def create_app(settings: Settings) -> FastAPI:
         thumbnails = {item["folder"]: item["id"] for item in media if item["hidden"]}
         for item in media:
             if item["content_type"].startswith(("audio/", "video/")): item["thumbnail_id"] = thumbnails.get(item["folder"])
+        positions = {folder: {media_id: index for index, media_id in enumerate(ids)} for folder, ids in orders().items()}
+        media.sort(key=lambda item: (item["folder"].lower(), positions.get(item["folder"], {}).get(item["id"], len(positions.get(item["folder"], {}))), item["sort_key"].lower()))
         return media, sorted(folders.values(), key=lambda item: item["name"].lower())
+
+    def update_order(payload: OrderInput):
+        media, _ = catalog()
+        folder = next((item["folder"] for item in media if item["folder_id"] == payload.folder_id), ".") if payload.folder_id else "."
+        expected = {item["id"] for item in media if item["folder"] == folder and not item["hidden"]}
+        if expected != set(payload.media_ids) or len(payload.media_ids) != len(expected): raise HTTPException(422, "invalid media order")
+        value = orders(); value[folder] = payload.media_ids; save_orders(value)
 
     async def bytes_body(data: bytes):
         yield data
@@ -95,7 +120,11 @@ def create_app(settings: Settings) -> FastAPI:
         with path.open("rb") as file:
             while chunk := await asyncio.to_thread(file.read, 64 * 1024): yield chunk
 
-    async def tunnel_request(path: str):
+    async def tunnel_request(request):
+        path = request["path"]
+        if path == "/api/library/order" and request.get("method") == "PUT":
+            update_order(OrderInput(**request.get("body", {})))
+            return 200, "application/json", 0, bytes_body(b"")
         if path == "/api/library":
             media, folders = catalog()
             data = json.dumps({"media": [{key: value for key, value in item.items() if key not in {"path", "folder", "hidden"}} for item in media if not item["hidden"]], "folders": folders}).encode()
@@ -134,6 +163,11 @@ def create_app(settings: Settings) -> FastAPI:
     def library():
         media, folders = catalog()
         return {"media": [{key: value for key, value in item.items() if key not in {"path", "folder", "hidden"}} for item in media if not item["hidden"]], "folders": folders}
+
+    @app.put("/api/library/order")
+    def reorder_library(payload: OrderInput):
+        update_order(payload)
+        return {"ok": True}
 
     @app.get("/api/media/{media_id}")
     def media(media_id: str):

@@ -20,6 +20,7 @@ struct DownloadStatus {
 }
 
 private struct LibraryResponse: Codable { let media: [MediaItem]; let folders: [Folder] }
+private struct OrderRequest: Encodable { let folder_id: String?; let media_ids: [String] }
 private struct CachedFile: Codable { let id: String; let path: String; var accessedAt: Date; var completedAt: Date?; let size: Int64 }
 
 private final class LocalServerDiscovery: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
@@ -102,7 +103,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             guard let url = endpointURL("/api/library") else { throw URLError(.badURL) }
             let (data, _) = try await URLSession.shared.data(from: url)
             let library = try JSONDecoder().decode(LibraryResponse.self, from: data)
-            items = library.media.sorted { $0.sort_key.localizedStandardCompare($1.sort_key) == .orderedAscending }; folders = library.folders
+            items = library.media; folders = library.folders
             removeExpiredDownloads()
             status = "\(items.count) itens disponíveis"
             if syncOnWiFi { await download(items, allowsCellular: false) }
@@ -121,6 +122,21 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             downloads[item.id] = DownloadStatus(state: .downloading)
             task.resume()
         } catch { downloads[item.id] = DownloadStatus(state: .failed); status = "Não foi possível baixar \(item.title)" }
+    }
+
+    func reorder(_ mediaIDs: [String], folderID: String?) async {
+        let original = items
+        let scoped = items.filter { $0.folder_id == folderID }
+        guard Set(mediaIDs) == Set(scoped.map(\.id)), mediaIDs.count == scoped.count, let url = endpointURL("/api/library/order") else { return }
+        let reordered = Dictionary(uniqueKeysWithValues: scoped.map { ($0.id, $0) })
+        var iterator = mediaIDs.makeIterator()
+        items = items.map { $0.folder_id == folderID ? reordered[iterator.next()!]! : $0 }
+        do {
+            var request = URLRequest(url: url)
+            request.httpMethod = "PUT"; request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONEncoder().encode(OrderRequest(folder_id: folderID, media_ids: mediaIDs))
+            guard let response = try await URLSession.shared.data(for: request).1 as? HTTPURLResponse, response.statusCode == 200 else { throw URLError(.badServerResponse) }
+        } catch { items = original; status = "Não foi possível salvar a ordem" }
     }
 
     func download(_ items: [MediaItem], allowsCellular: Bool) async {

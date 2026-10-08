@@ -91,9 +91,18 @@ struct ContentView: View {
                 let folderID = folderPath.last?.id
                 ForEach(cache.folders.filter { $0.parent_id == folderID }) { folder in folderRow(folder) }
                 let contents = cache.items.filter { $0.folder_id == folderID }
-                if !contents.isEmpty { Section(folderPath.isEmpty ? "Sem pasta" : "Arquivos") { ForEach(contents) { mediaRow($0) } } }
+                if !contents.isEmpty {
+                    Section(folderPath.isEmpty ? "Sem pasta" : "Arquivos") {
+                        ForEach(contents) { mediaRow($0) }
+                            .onMove { source, destination in
+                                var reordered = contents; reordered.move(fromOffsets: source, toOffset: destination)
+                                Task { await cache.reorder(reordered.map(\.id), folderID: folderID) }
+                            }
+                    }
+                }
             }
             .listStyle(.plain)
+            .environment(\.editMode, .constant(.active))
             .task(id: "\(apiBase)|\(cloudBase)|\(cloudNodeID)|\(cloudToken)") {
                 while !Task.isCancelled {
                     if await cache.load(base: apiBase, cloudBase: cloudBase, cloudNodeID: cloudNodeID, cloudToken: cloudToken, quotaMB: quotaMB, syncOnWiFi: syncMode == "wifi") { return }
