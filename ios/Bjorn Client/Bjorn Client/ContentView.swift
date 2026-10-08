@@ -277,19 +277,25 @@ struct ContentView: View {
 
     private func mediaRow(_ item: MediaItem) -> some View {
         let download = cache.downloadStatus(for: item)
+        let isDownloaded = cache.localURL(for: item) != nil
         return HStack(spacing: 12) {
-            if cache.localURL(for: item) != nil {
+            if isDownloaded {
                 Button { Task { await play(item) } } label: { mediaDetails(item, download) }
                     .buttonStyle(.plain)
                     .contentShape(Rectangle())
+                    .accessibilityLabel("Reproduzir \(item.title)")
+                availabilityIcon(download)
                 Button(role: .destructive) { removalItem = item } label: { Image(systemName: "trash") }
                     .accessibilityLabel("Remover \(item.title)")
             } else if download.state == .downloading || download.state == .queued {
                 mediaDetails(item, download)
-                Text(download.expected > 0 ? "\(Int(Double(download.downloaded) / Double(download.expected) * 100))%" : "…").font(.caption.monospacedDigit())
+                availabilityIcon(download)
             } else {
-                mediaDetails(item, download)
-                Button(download.state == .failed ? "Tentar" : "Baixar") { Task { await cache.download(item, allowsCellular: syncMode == "manual", overrideManualRemoval: true) } }
+                Button { Task { await cache.download(item, allowsCellular: syncMode == "manual", overrideManualRemoval: true) } } label: { mediaDetails(item, download) }
+                    .buttonStyle(.plain)
+                    .contentShape(Rectangle())
+                    .accessibilityLabel("Baixar \(item.title)")
+                availabilityIcon(download)
             }
         }
         .buttonStyle(.borderless)
@@ -304,19 +310,27 @@ struct ContentView: View {
         }
         VStack(alignment: .leading, spacing: 3) {
             Text(item.title).font(.body.weight(.medium)).lineLimit(1)
-            Text(downloadLabel(download)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             if download.state == .downloading { ProgressView(value: download.expected > 0 ? Double(download.downloaded) / Double(download.expected) : nil) }
         }
         Spacer()
     }
 
-    private func downloadLabel(_ status: DownloadStatus) -> String {
+    @ViewBuilder
+    private func availabilityIcon(_ status: DownloadStatus) -> some View {
         switch status.state {
-        case .notDownloaded: return "Não baixado"
-        case .queued: return "Na fila"
-        case .downloading: return "Baixando"
-        case .downloaded: return "Baixado"
-        case .failed: return "Falhou"
+        case .downloaded:
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.title2)
+                .foregroundStyle(.green)
+                .accessibilityLabel("Disponível offline")
+        case .downloading, .queued:
+            ProgressView().accessibilityLabel("Baixando")
+        case .notDownloaded, .failed:
+            Image(systemName: "arrow.down.to.line")
+                .font(.title2)
+                .foregroundStyle(.secondary)
+                .overlay { Image(systemName: "slash.forward").font(.caption.bold()).foregroundStyle(.secondary) }
+                .accessibilityLabel("Não baixado")
         }
     }
 
