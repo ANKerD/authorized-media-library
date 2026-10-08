@@ -38,7 +38,7 @@ def create_app(settings: Settings) -> FastAPI:
             media.append({"id": sha256(str(relative).encode()).hexdigest(), "title": path.stem, "content_type": content_type, "folder_id": folder_id, "folder": str(folder), "sort_key": str(relative), "path": path, "hidden": path.stem == "__thumb__" and content_type.startswith("image/")})
         thumbnails = {item["folder"]: item["id"] for item in media if item["hidden"]}
         for item in media:
-            if item["content_type"].startswith("audio/"): item["thumbnail_id"] = thumbnails.get(item["folder"])
+            if item["content_type"].startswith(("audio/", "video/")): item["thumbnail_id"] = thumbnails.get(item["folder"])
         return media, sorted(folders.values(), key=lambda item: item["name"].lower())
 
     async def register():

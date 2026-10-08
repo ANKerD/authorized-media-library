@@ -104,6 +104,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     func thumbnailURL(for item: MediaItem) -> URL? { item.thumbnail_id.flatMap { URL(string: homeBase + "/api/media/\($0)") } }
+    func previewURL(for item: MediaItem) -> URL? { localURL(for: item) ?? URL(string: homeBase + "/api/media/\(item.id)") }
 
     func markPlayed(_ item: MediaItem) {
         guard let index = files.firstIndex(where: { $0.id == item.id }) else { return }

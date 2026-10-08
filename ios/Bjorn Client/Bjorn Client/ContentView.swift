@@ -2,6 +2,33 @@ import SwiftUI
 import AVKit
 import AVFoundation
 
+private struct VideoPreview: View {
+    let url: URL
+    @State private var image: UIImage?
+    @State private var generator: AVAssetImageGenerator?
+
+    var body: some View {
+        Group {
+            if let image { Image(uiImage: image).resizable().scaledToFill().contrast(1.35) }
+            else { Rectangle().fill(.quaternary).overlay { Image(systemName: "film").foregroundStyle(.secondary) } }
+        }
+        .onAppear { generate() }
+        .onDisappear { generator?.cancelAllCGImageGeneration() }
+    }
+
+    private func generate() {
+        guard image == nil else { return }
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 480, height: 270)
+        self.generator = generator
+        generator.generateCGImageAsynchronously(for: CMTime(seconds: 3, preferredTimescale: 600)) { image, _, _ in
+            guard let image else { return }
+            DispatchQueue.main.async { self.image = UIImage(cgImage: image); self.generator = nil }
+        }
+    }
+}
+
 struct ContentView: View {
     @StateObject private var cache = MediaCache()
     @AppStorage("api-base") private var apiBase = ""
@@ -81,6 +108,10 @@ struct ContentView: View {
     private func mediaRow(_ item: MediaItem) -> some View {
         let download = cache.downloadStatus(for: item)
         return HStack(spacing: 12) {
+            if item.content_type.hasPrefix("video/") {
+                if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill() } placeholder: { ProgressView() }.frame(width: 96, height: 54).clipShape(RoundedRectangle(cornerRadius: 8)) }
+                else if let preview = cache.previewURL(for: item) { VideoPreview(url: preview).frame(width: 96, height: 54).clipShape(RoundedRectangle(cornerRadius: 8)) }
+            }
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.title).lineLimit(1)
                 Text(downloadLabel(download)).font(.caption).foregroundStyle(.secondary)
