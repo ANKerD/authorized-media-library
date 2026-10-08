@@ -188,7 +188,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
                 guard !manuallyRemoved.contains(id) else { try? fm.removeItem(at: stagedURL); downloads[id] = DownloadStatus(state: .notDownloaded); return }
                 let size = try stagedURL.resourceValues(forKeys: [.fileSizeKey]).fileSize.map(Int64.init) ?? 0
                 try makeRoom(for: size)
-                var destination = try cacheDirectory().appendingPathComponent(id)
+                var destination = try cacheDirectory().appendingPathComponent(cacheFilename(for: id))
                 try? fm.removeItem(at: destination)
                 try fm.moveItem(at: stagedURL, to: destination)
                 var resourceValues = URLResourceValues()
@@ -244,6 +244,10 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         resourceValues.isExcludedFromBackup = true
         try? url.setResourceValues(resourceValues)
         return url
+    }
+    private func cacheFilename(for id: String) -> String {
+        guard let ext = items.first(where: { $0.id == id }).map({ URL(fileURLWithPath: $0.sort_key).pathExtension }), !ext.isEmpty else { return id }
+        return "\(id).\(ext)"
     }
     private func makeRoom(for incoming: Int64) throws {
         guard let quotaBytes, files.reduce(0, { $0 + $1.size }) + incoming > quotaBytes else { return }
