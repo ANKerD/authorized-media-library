@@ -91,6 +91,14 @@ def key(*parts: str) -> str:
     return sha256(":".join(parts).encode()).hexdigest()
 
 
+@firestore.transactional
+def advance_progress(transaction, reference, seconds: float) -> float:
+    current = reference.get(transaction=transaction)
+    value = max(float(current.to_dict().get("seconds", 0)) if current.exists else 0, seconds)
+    transaction.set(reference, {"seconds": value, "updated_at": firestore.SERVER_TIMESTAMP}, merge=True)
+    return value
+
+
 @app.get("/api/health")
 def health():
     return {"ok": True}
@@ -164,8 +172,8 @@ def get_progress(media_id: str, owner_id: str = Query(min_length=1, max_length=1
 
 @app.put("/api/media/{media_id}/progress")
 def save_progress(media_id: str, payload: PlaybackProgressInput):
-    db.collection("playback_progress").document(key(media_id, payload.owner_id)).set({"seconds": payload.seconds, "updated_at": firestore.SERVER_TIMESTAMP}, merge=True)
-    return {"ok": True}
+    seconds = advance_progress(db.transaction(), db.collection("playback_progress").document(key(media_id, payload.owner_id)), payload.seconds)
+    return {"seconds": seconds}
 
 
 @app.get("/api/devices/{device_id}/downloads")

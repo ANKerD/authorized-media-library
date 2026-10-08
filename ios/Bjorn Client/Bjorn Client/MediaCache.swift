@@ -256,10 +256,10 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         guard let url = progressURL(for: item) else { return local }
         do {
             var components = URLComponents(url: url, resolvingAgainstBaseURL: false)!
-            components.queryItems = [URLQueryItem(name: "owner_id", value: cloudNodeID)]
+            components.queryItems = [URLQueryItem(name: "owner_id", value: item.server_id)]
             let (data, response) = try await URLSession.shared.data(from: components.url!)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { return local }
-            let seconds = try JSONDecoder().decode(PlaybackProgress.self, from: data).seconds
+            let seconds = max(local, try JSONDecoder().decode(PlaybackProgress.self, from: data).seconds)
             var progress = UserDefaults.standard.dictionary(forKey: progressKey) ?? [:]
             progress[item.id] = seconds; UserDefaults.standard.set(progress, forKey: progressKey)
             return seconds
@@ -269,12 +269,13 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     func savePlaybackPosition(for item: MediaItem, seconds: Double) async {
         guard seconds.isFinite, seconds >= 0 else { return }
         var progress = UserDefaults.standard.dictionary(forKey: progressKey) ?? [:]
-        progress[item.id] = seconds; UserDefaults.standard.set(progress, forKey: progressKey)
+        let value = max(progress[item.id] as? Double ?? 0, seconds)
+        progress[item.id] = value; UserDefaults.standard.set(progress, forKey: progressKey)
         guard let url = progressURL(for: item) else { return }
         do {
             var request = URLRequest(url: url)
             request.httpMethod = "PUT"; request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONEncoder().encode(PlaybackProgressInput(owner_id: cloudNodeID, seconds: seconds))
+            request.httpBody = try JSONEncoder().encode(PlaybackProgressInput(owner_id: item.server_id, seconds: value))
             guard (try await URLSession.shared.data(for: request).1 as? HTTPURLResponse)?.statusCode == 200 else { return }
         } catch { return }
     }
@@ -368,7 +369,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     private func progressURL(for item: MediaItem) -> URL? {
-        guard cloudBase.hasPrefix("https://"), !cloudNodeID.isEmpty else { return nil }
+        guard cloudBase.hasPrefix("https://") else { return nil }
         return URL(string: cloudBase + "/api/media/\(item.id)/progress")
     }
 
