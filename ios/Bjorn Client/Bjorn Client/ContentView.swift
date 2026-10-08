@@ -127,7 +127,7 @@ struct ContentView: View {
                 }
             }
             .onChange(of: scenePhase) { phase in if phase != .active { savePosition() } }
-            .onChange(of: syncMode) { mode in if mode == "wifi" { Task { await cache.download(cache.items, allowsCellular: false) } } }
+            .onChange(of: syncMode) { mode in if mode == "wifi" { cache.syncDesiredDownloads(allowsCellular: false) } }
         }
     }
 

@@ -77,6 +77,11 @@ class PlaybackProgressInput(BaseModel):
     seconds: float = Field(ge=0)
 
 
+class DeviceDownloadsInput(BaseModel):
+    owner_id: str = Field(min_length=1, max_length=128)
+    media_ids: list[str] = Field(max_length=10_000)
+
+
 class OrderInput(BaseModel):
     folder_id: str | None = None
     media_ids: list[str]
@@ -160,6 +165,18 @@ def get_progress(media_id: str, owner_id: str = Query(min_length=1, max_length=1
 @app.put("/api/media/{media_id}/progress")
 def save_progress(media_id: str, payload: PlaybackProgressInput):
     db.collection("playback_progress").document(key(media_id, payload.owner_id)).set({"seconds": payload.seconds, "updated_at": firestore.SERVER_TIMESTAMP}, merge=True)
+    return {"ok": True}
+
+
+@app.get("/api/devices/{device_id}/downloads")
+def get_device_downloads(device_id: str, owner_id: str = Query(min_length=1, max_length=128)):
+    item = db.collection("device_downloads").document(key(owner_id, device_id)).get()
+    return {"media_ids": item.to_dict().get("media_ids", []) if item.exists else []}
+
+
+@app.put("/api/devices/{device_id}/downloads")
+def save_device_downloads(device_id: str, payload: DeviceDownloadsInput):
+    db.collection("device_downloads").document(key(payload.owner_id, device_id)).set({"media_ids": payload.media_ids, "updated_at": firestore.SERVER_TIMESTAMP})
     return {"ok": True}
 
 
