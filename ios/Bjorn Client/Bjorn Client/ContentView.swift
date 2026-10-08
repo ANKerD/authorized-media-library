@@ -376,7 +376,8 @@ struct ContentView: View {
                 .accessibilityLabel("Tentar baixar \(item.title) novamente")
             }
         }
-        .font(.title3)
+        .font(.title3.weight(.light))
+        .foregroundStyle(.primary)
         .frame(width: 44, height: 44)
     }
 
