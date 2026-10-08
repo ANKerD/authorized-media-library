@@ -254,7 +254,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("0.5").font(.body.monospacedDigit()).foregroundStyle(.secondary)
-                Slider(value: Binding(get: { speed }, set: { setSpeed($0, player) }), in: 0.5...4, step: 0.1, onEditingChanged: { showsSpeedValue = $0 })
+                Slider(value: Binding(get: { speed }, set: { setSpeed($0, player) }), in: 0.5...4, step: 0.05, onEditingChanged: { showsSpeedValue = $0 })
                     .overlay(alignment: .top) {
                         if showsSpeedValue { Text("\(speed, specifier: "%.1f")x").font(.caption.monospacedDigit()).padding(.horizontal, 8).padding(.vertical, 4).background(.thinMaterial, in: Capsule()).offset(y: -32).allowsHitTesting(false) }
                     }
@@ -277,7 +277,7 @@ struct ContentView: View {
             Form {
                 Section("Velocidade") {
                     HStack {
-                        Slider(value: Binding(get: { speed }, set: { setSpeed($0, player) }), in: 0.5...4, step: 0.1)
+                        Slider(value: Binding(get: { speed }, set: { setSpeed($0, player) }), in: 0.5...4, step: 0.05)
                         Text("\(speed, specifier: "%.1f")x").font(.body.monospacedDigit()).frame(width: 40)
                     }
                 }
@@ -298,7 +298,7 @@ struct ContentView: View {
     }
 
     private func setSpeed(_ rate: Double, _ player: AVPlayer) {
-        speed = (rate * 10).rounded() / 10
+        speed = (rate * 20).rounded() / 20
         player.playImmediately(atRate: Float(speed))
     }
 
