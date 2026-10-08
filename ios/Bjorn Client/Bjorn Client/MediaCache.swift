@@ -14,7 +14,7 @@ struct MediaItem: Codable, Identifiable {
 
 struct Folder: Codable, Identifiable { let id: String; let name: String; let parent_id: String? }
 enum LibraryConnection: Equatable { case unknown, offline, local, web }
-struct DownloadStatus {
+struct DownloadStatus: Equatable {
     enum State: Equatable { case notDownloaded, queued, downloading, downloaded, failed }
     var state: State
     var downloaded: Int64 = 0

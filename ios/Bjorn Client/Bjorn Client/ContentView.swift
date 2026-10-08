@@ -68,6 +68,7 @@ struct ContentView: View {
     @State private var showsQuotaPicker = false
     @State private var selectedQuotaGB = 0
     @State private var showsDownloadQueue = false
+    @State private var playWhenReadyID: String?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -102,6 +103,17 @@ struct ContentView: View {
         .animation(.easeInOut(duration: 0.2), value: connectionNotice)
         .tint(BjornDesign.accent)
         .onChange(of: cache.connection) { showConnectionNotice($0) }
+        .onChange(of: cache.downloads) { _ in
+            guard let id = playWhenReadyID, let item = cache.items.first(where: { $0.id == id }) else { return }
+            switch cache.downloadStatus(for: item).state {
+            case .downloaded:
+                playWhenReadyID = nil
+                Task { await play(item) }
+            case .failed:
+                playWhenReadyID = nil
+            default: break
+            }
+        }
         .confirmationDialog("Remover download?", item: $removalItem, titleVisibility: .visible) { item in
             Button("Remover", role: .destructive) { cache.removeDownload(item) }
         } message: { item in Text("\(item.title) não será sincronizado automaticamente novamente.") }
@@ -528,7 +540,7 @@ struct ContentView: View {
         return HStack(spacing: 12) {
             Button {
                 if isPlaying { togglePlayback() }
-                else { Task { isDownloaded ? await play(item) : item.content_type.hasPrefix("video/") ? await stream(item) : await cache.download(item, allowsCellular: true, overrideManualRemoval: true) } }
+                else { Task { isDownloaded ? await play(item) : await stream(item) } }
             } label: { mediaDetails(item, download) }
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -584,6 +596,7 @@ struct ContentView: View {
                     .tint(BjornDesign.accent)
                     .accessibilityLabel(download.expected > 0 ? "Baixando \(Int(Double(download.downloaded) / Double(download.expected) * 100))%" : "Baixando")
             }
+            if playWhenReadyID == item.id { Text("Reproduzir assim que baixar").font(.caption).foregroundStyle(.secondary) }
         }
         Spacer()
     }
@@ -618,6 +631,7 @@ struct ContentView: View {
 
     private func stream(_ item: MediaItem) async {
         guard let url = try? cache.streamingURL(for: item) else {
+            playWhenReadyID = item.id
             await cache.download(item, allowsCellular: true, overrideManualRemoval: true)
             return
         }
