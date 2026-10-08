@@ -117,10 +117,6 @@ struct ContentView: View {
                 let contents = cache.items.filter { $0.folder_id == folderID }
                 if !contents.isEmpty {
                     ForEach(contents) { mediaRow($0) }
-                        .onMove { source, destination in
-                            var reordered = contents; reordered.move(fromOffsets: source, toOffset: destination)
-                            Task { await cache.reorder(reordered.map(\.id), folderID: folderID) }
-                        }
                 }
             }
             .listStyle(.plain)
@@ -395,6 +391,12 @@ struct ContentView: View {
         let isDownloaded = cache.localURL(for: item) != nil
         let isPlaying = playingItem?.id == item.id
         return HStack(spacing: 12) {
+            Image(systemName: "line.3.horizontal")
+                .foregroundStyle(.tertiary)
+                .frame(width: 32, height: 54)
+                .contentShape(Rectangle())
+                .draggable(item.id)
+                .accessibilityLabel("Arraste para reordenar \(item.title)")
             Button {
                 if isPlaying { togglePlayback() }
                 else { Task { isDownloaded ? await play(item) : item.content_type.hasPrefix("video/") ? await stream(item) : await cache.download(item, allowsCellular: syncMode == "manual", overrideManualRemoval: true) } }
@@ -406,7 +408,23 @@ struct ContentView: View {
             mediaAction(item, download)
         }
         .buttonStyle(.borderless)
+        .dropDestination(for: String.self) { ids, _ in
+            guard let sourceID = ids.first else { return false }
+            reorder(sourceID, before: item)
+            return true
+        }
         .listRowBackground(playingItem?.id == item.id ? BjornDesign.accent.opacity(0.12) : Color.clear)
+    }
+
+    private func reorder(_ sourceID: String, before destination: MediaItem) {
+        guard sourceID != destination.id,
+              let source = cache.items.first(where: { $0.id == sourceID }),
+              source.folder_id == destination.folder_id else { return }
+        var contents = cache.items.filter { $0.folder_id == destination.folder_id }
+        contents.removeAll { $0.id == sourceID }
+        guard let index = contents.firstIndex(where: { $0.id == destination.id }) else { return }
+        contents.insert(source, at: index)
+        Task { await cache.reorder(contents.map(\.id), folderID: destination.folder_id) }
     }
 
     @ViewBuilder
