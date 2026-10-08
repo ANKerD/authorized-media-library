@@ -120,7 +120,6 @@ struct ContentView: View {
                 }
             }
             .listStyle(.plain)
-            .environment(\.editMode, .constant(.active))
             .task(id: "\(apiBase)|\(cloudBase)|\(cloudNodeID)|\(cloudToken)") {
                 while !Task.isCancelled {
                     if await cache.load(base: apiBase, cloudBase: cloudBase, cloudNodeID: cloudNodeID, cloudToken: cloudToken, quotaMB: quotaMB, syncOnWiFi: syncMode == "wifi") { return }
@@ -375,6 +374,10 @@ struct ContentView: View {
                 .accessibilityLabel("Abrir \(folder.name)")
         }
         .buttonStyle(.borderless)
+        .padding(.horizontal, 8)
+        .listRowInsets(EdgeInsets())
+        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+        .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
     }
 
     private func folderContents(in folder: Folder) -> [MediaItem] {
@@ -408,6 +411,10 @@ struct ContentView: View {
             mediaAction(item, download)
         }
         .buttonStyle(.borderless)
+        .padding(.horizontal, 8)
+        .listRowInsets(EdgeInsets())
+        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+        .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
         .dropDestination(for: String.self) { ids, _ in
             guard let sourceID = ids.first else { return false }
             reorder(sourceID, before: item)
