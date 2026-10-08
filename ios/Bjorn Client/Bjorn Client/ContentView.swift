@@ -203,9 +203,24 @@ struct ContentView: View {
                 if let player, let item = playingItem { playerSection(player, item) }
                 if !folderPath.isEmpty { breadcrumb }
                 let folderID = folderPath.last?.id
-                ForEach(cache.folders.filter { $0.parent_id == folderID }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) { folder in folderRow(folder) }
-                let contents = cache.items.filter { $0.folder_id == folderID }
-                if !contents.isEmpty {
+                let folders = cache.folders.filter { $0.parent_id == folderID && (cache.connection != .offline || !folderContents(in: $0).isEmpty) }
+                let contents = cache.visibleItems.filter { $0.folder_id == folderID }
+                if cache.isLoading && cache.items.isEmpty {
+                    ContentUnavailableView("Carregando biblioteca", systemImage: "arrow.triangle.2.circlepath", description: Text("Conectando ao Bjorn Server…"))
+                } else if cache.connection == .offline && folders.isEmpty && contents.isEmpty {
+                    ContentUnavailableView("Sem conexão", systemImage: "wifi.slash", description: Text("Não foi possível conectar ao Bjorn Server e não há arquivos salvos neste dispositivo."))
+                } else {
+                    if cache.connection == .offline {
+                        Label("Offline — mostrando arquivos salvos neste dispositivo", systemImage: "wifi.slash")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    } else if cache.isLoading {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text("Atualizando biblioteca…").font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                    ForEach(folders.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) { folder in folderRow(folder) }
                     ForEach(contents) { mediaRow($0) }
                 }
             }
@@ -530,7 +545,7 @@ struct ContentView: View {
             let childIDs = cache.folders.filter { $0.parent_id == parentID }.map(\.id)
             folderIDs.formUnion(childIDs); pending.append(contentsOf: childIDs)
         }
-        return cache.items.filter { $0.folder_id.map(folderIDs.contains) ?? false }
+        return cache.visibleItems.filter { $0.folder_id.map(folderIDs.contains) ?? false }
     }
 
     private func mediaRow(_ item: MediaItem) -> some View {

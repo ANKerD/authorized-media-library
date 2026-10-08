@@ -73,6 +73,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     @Published var folders: [Folder] = []
     @Published var downloads: [String: DownloadStatus] = [:]
     @Published var status = ""
+    @Published private(set) var isLoading = true
     @Published private(set) var connection: LibraryConnection = .unknown
     @Published private(set) var queuedDownloads: [MediaItem] = []
     private var apiBase = ""
@@ -89,6 +90,8 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     private let fm = FileManager.default
     private var files: [CachedFile] = []
     private let metadataKey = "authorized-media-cache"
+    private let itemsKey = "authorized-media-library-items"
+    private let foldersKey = "authorized-media-library-folders"
     private let manuallyRemovedKey = "authorized-media-manually-removed"
     private let progressKey = "authorized-media-progress"
     private let desiredDownloadsKey = "authorized-media-desired-downloads"
@@ -100,6 +103,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     private let maxConcurrentDownloads = 6
 
     var activeDownloads: [MediaItem] { items.filter { downloads[$0.id]?.state == .downloading } }
+    var visibleItems: [MediaItem] { connection == .offline ? items.filter { localURL(for: $0) != nil } : items }
 
     override init() {
         deviceID = UserDefaults.standard.string(forKey: "authorized-media-device-id") ?? UUID().uuidString
@@ -118,6 +122,8 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         cellular.allowsCellularAccess = true
         cellularSession = URLSession(configuration: cellular, delegate: self, delegateQueue: nil)
         files = (try? JSONDecoder().decode([CachedFile].self, from: UserDefaults.standard.data(forKey: metadataKey) ?? Data())) ?? []
+        items = (try? JSONDecoder().decode([MediaItem].self, from: UserDefaults.standard.data(forKey: itemsKey) ?? Data())) ?? []
+        folders = (try? JSONDecoder().decode([Folder].self, from: UserDefaults.standard.data(forKey: foldersKey) ?? Data())) ?? []
         manuallyRemoved = Set(UserDefaults.standard.stringArray(forKey: manuallyRemovedKey) ?? [])
         desiredDownloads = Set(UserDefaults.standard.stringArray(forKey: desiredDownloadsKey) ?? [])
         removeExpiredDownloads()
@@ -126,6 +132,8 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     func load(base: String, cloudBase: String, cloudNodeID: String, cloudToken: String, quotaMB: Int, syncOnWiFi: Bool, syncOnCellular: Bool) async -> Bool {
+        isLoading = true
+        defer { isLoading = false }
         apiBase = base.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         self.cloudBase = cloudBase.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         self.cloudNodeID = cloudNodeID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -158,6 +166,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             let library = LibraryResponse(server_id: "", media: catalogues.flatMap(\.media), folders: catalogues.flatMap(\.folders))
             let removed = reconcileServerRemovals(keeping: Set(library.media.map(\.id)))
             items = library.media; folders = library.folders
+            saveLibrary()
             removeExpiredDownloads()
             connection = usingCloudTunnel ? .web : .local
             status = "\(items.count) itens disponíveis"
@@ -459,6 +468,10 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         files.removeAll { $0.id == id }; downloads[id] = DownloadStatus(state: .notDownloaded)
     }
     private func saveMetadata() { UserDefaults.standard.set(try? JSONEncoder().encode(files), forKey: metadataKey) }
+    private func saveLibrary() {
+        UserDefaults.standard.set(try? JSONEncoder().encode(items), forKey: itemsKey)
+        UserDefaults.standard.set(try? JSONEncoder().encode(folders), forKey: foldersKey)
+    }
     private func saveManualRemovals() { UserDefaults.standard.set(Array(manuallyRemoved), forKey: manuallyRemovedKey) }
     private func saveDesiredDownloads() { UserDefaults.standard.set(Array(desiredDownloads), forKey: desiredDownloadsKey) }
 }
