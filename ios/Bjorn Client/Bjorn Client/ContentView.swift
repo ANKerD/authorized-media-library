@@ -47,6 +47,7 @@ struct ContentView: View {
     @State private var endObserver: NSObjectProtocol?
     @State private var speed = 1.0
     @State private var showsSpeedPicker = false
+    @State private var showsSpeedValue = false
     @State private var showsPlaylist = false
     @State private var playbackPosition = 0.0
     @State private var playbackDuration = 0.0
@@ -200,9 +201,11 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("0.5").font(.body.monospacedDigit()).foregroundStyle(.secondary)
-                Slider(value: Binding(get: { speed }, set: { setSpeed($0, player) }), in: 0.5...4, step: 0.1)
-                Text("\(speed, specifier: "%.1f")x").font(.body.monospacedDigit()).frame(width: 40)
+                Slider(value: Binding(get: { speed }, set: { setSpeed($0, player) }), in: 0.5...4, step: 0.1, onEditingChanged: { showsSpeedValue = $0 })
+                    .popover(isPresented: $showsSpeedValue, arrowEdge: .bottom) { Text("\(speed, specifier: "%.1f")x").font(.title3.monospacedDigit()).padding() }
+                Text("4x").font(.body.monospacedDigit()).frame(width: 40)
             }
+            .padding(.bottom, 8)
             HStack {
                 ForEach([1.0, 1.5, 2.0, 3.0, 4.0], id: \.self) { rate in
                     Button("\(rate, specifier: "%.2g")x") { setSpeed(rate, player) }
