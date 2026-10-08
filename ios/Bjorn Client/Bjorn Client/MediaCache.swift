@@ -160,7 +160,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             items = library.media; folders = library.folders
             removeExpiredDownloads()
             connection = usingCloudTunnel ? .web : .local
-            status = "\(items.count) itens disponíveis em \(catalogues.count) biblioteca\(catalogues.count == 1 ? "" : "s")"
+            status = "\(items.count) itens disponíveis"
             if removed { await saveDesiredDownloadsToServer() }
             if let serverDownloads = await fetchDesiredDownloads() {
                 if serverDownloads.configured { desiredDownloads = Set(serverDownloads.media_ids) }
