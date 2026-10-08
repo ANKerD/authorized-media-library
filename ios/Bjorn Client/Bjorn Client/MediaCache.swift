@@ -43,7 +43,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     private var manuallyRemoved: Set<String> = []
 
     override init() {
-        ownerID = UserDefaults.standard.string(forKey: "owner-id") ?? UUID().uuidString
+        ownerID = UserDefaults.standard.string(forKey: "owner-id") ?? "bjorn-library"
         UserDefaults.standard.set(ownerID, forKey: "owner-id")
         super.init()
         let wifi = URLSessionConfiguration.background(withIdentifier: "com.example.authorized-media-library.wifi")
