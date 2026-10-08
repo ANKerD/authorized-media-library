@@ -114,7 +114,12 @@ struct ContentView: View {
                         .disabled(syncMode == "manual" && !allowMobileBulk)
                 }
                 Section("Armazenamento") {
-                    Stepper(quotaMB == 0 ? "Cota local: Sem limite" : "Cota local: \(quotaMB) MB", value: $quotaMB, in: 0...20_480, step: 100)
+                    Picker("Cota local", selection: quotaGB) {
+                        Text("Sem limite").tag(0)
+                        ForEach(1...900, id: \.self) { Text("\($0) GB").tag($0) }
+                    }
+                    .pickerStyle(.wheel)
+                    .frame(height: 160)
                     TextField("Servidor manual (opcional)", text: $apiBase).textInputAutocapitalization(.never).keyboardType(.URL)
                 }
                 Section("Acesso remoto") {
@@ -127,6 +132,13 @@ struct ContentView: View {
             }
             .navigationTitle("Configurações")
         }
+    }
+
+    private var quotaGB: Binding<Int> {
+        Binding(
+            get: { quotaMB == 0 ? 0 : min(900, max(1, quotaMB / 1_024)) },
+            set: { quotaMB = $0 * 1_024 }
+        )
     }
 
     @ViewBuilder
