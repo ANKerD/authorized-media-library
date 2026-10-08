@@ -8,7 +8,7 @@ from hashlib import sha256
 from typing import AsyncIterator
 from urllib.parse import parse_qs, urlparse
 
-from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -41,10 +41,10 @@ class Tunnel:
         finally:
             for queue in self.responses.values(): await queue.put(None)
 
-    async def open(self, path: str, method: str = "GET", body: dict | None = None):
-        request_id, queue = str(uuid.uuid4()), asyncio.Queue()
+    async def open(self, path: str, method: str = "GET", body: dict | None = None, range_header: str | None = None):
+        request_id, queue = str(uuid.uuid4()), asyncio.Queue(maxsize=8)
         self.responses[request_id] = queue
-        await self.websocket.send_text(json.dumps({"type": "request", "id": request_id, "path": path, "method": method, "body": body}))
+        await self.websocket.send_text(json.dumps({"type": "request", "id": request_id, "path": path, "method": method, "body": body, "range": range_header, "tunnel": True}))
         event = await asyncio.wait_for(queue.get(), timeout=15)
         if not isinstance(event, dict) or event.get("type") != "response":
             self.responses.pop(request_id, None)
@@ -109,16 +109,16 @@ async def connect_tunnel(websocket: WebSocket, node_id: str = Query(min_length=1
 
 
 @app.get("/api/tunnel/{node_id}/{path:path}")
-async def proxy_tunnel(node_id: str, path: str, token: str = Query(min_length=1)):
+async def proxy_tunnel(node_id: str, path: str, token: str = Query(min_length=1), range: str | None = Header(default=None)):
     authorize(token)
     tunnel = tunnels.get(node_id)
     if not tunnel: raise HTTPException(503, "Bjorn Server offline")
-    event, body = await tunnel.open("/api/" + path)
-    if event["status"] != 200:
+    event, body = await tunnel.open("/" + path if path.startswith("api/") else "/api/" + path, range_header=range)
+    if event["status"] not in {200, 206}:
         tunnel.responses.pop(event["id"], None)
         raise HTTPException(event["status"], "mídia não encontrada")
-    headers = {key: value for key, value in event.get("headers", {}).items() if key.lower() in {"content-length", "accept-ranges"}}
-    return StreamingResponse(body, media_type=event.get("content_type", "application/octet-stream"), headers=headers)
+    headers = {key: value for key, value in event.get("headers", {}).items() if key.lower() in {"content-length", "accept-ranges", "content-range"}}
+    return StreamingResponse(body, status_code=event["status"], media_type=event.get("content_type", "application/octet-stream"), headers=headers)
 
 
 @app.put("/api/tunnel/{node_id}/{path:path}")
@@ -126,7 +126,7 @@ async def proxy_tunnel_order(node_id: str, path: str, payload: OrderInput, token
     authorize(token)
     tunnel = tunnels.get(node_id)
     if not tunnel: raise HTTPException(503, "Bjorn Server offline")
-    event, body = await tunnel.open("/api/" + path, method="PUT", body=payload.model_dump())
+    event, body = await tunnel.open("/" + path if path.startswith("api/") else "/api/" + path, method="PUT", body=payload.model_dump())
     async for _ in body: pass
     if event["status"] != 200: raise HTTPException(event["status"], "não foi possível ordenar a biblioteca")
     return {"ok": True}

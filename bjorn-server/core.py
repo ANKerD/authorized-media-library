@@ -54,8 +54,8 @@ class CloudTunnel:
     async def forward(self, websocket, request):
         request_id = request["id"]
         try:
-            status, content_type, length, body = await self.handler(request)
-            await websocket.send(json.dumps({"type": "response", "id": request_id, "status": status, "content_type": content_type, "headers": {"content-length": str(length)} if length else {}}))
+            status, content_type, length, body, headers = await self.handler(request)
+            await websocket.send(json.dumps({"type": "response", "id": request_id, "status": status, "content_type": content_type, "headers": {**headers, **({"content-length": str(length)} if length else {})}}))
             async for chunk in body: await websocket.send(uuid.UUID(request_id).bytes + chunk)
         except HTTPException as error:
             await websocket.send(json.dumps({"type": "response", "id": request_id, "status": error.status_code, "content_type": "text/plain", "headers": {}}))
@@ -116,26 +116,46 @@ def create_app(settings: Settings) -> FastAPI:
     async def bytes_body(data: bytes):
         yield data
 
-    async def file_body(path: Path):
+    async def file_body(path: Path, start=0, length=None):
         with path.open("rb") as file:
-            while chunk := await asyncio.to_thread(file.read, 64 * 1024): yield chunk
+            file.seek(start)
+            while length is None or length > 0:
+                chunk = await asyncio.to_thread(file.read, min(64 * 1024, length) if length else 64 * 1024)
+                if not chunk: break
+                if length is not None: length -= len(chunk)
+                yield chunk
 
     async def tunnel_request(request):
         path = request["path"]
         if path == "/api/library/order" and request.get("method") == "PUT":
             update_order(OrderInput(**request.get("body", {})))
-            return 200, "application/json", 0, bytes_body(b"")
+            return 200, "application/json", 0, bytes_body(b""), {}
         if path == "/api/library":
             media, folders = catalog()
             data = json.dumps({"media": [{key: value for key, value in item.items() if key not in {"path", "folder", "hidden"}} for item in media if not item["hidden"]], "folders": folders}).encode()
-            return 200, "application/json", len(data), bytes_body(data)
+            return 200, "application/json", len(data), bytes_body(data), {}
         prefix = "/api/media/"
         if not path.startswith(prefix): raise HTTPException(404, "not found")
         media_id = path.removeprefix(prefix)
         items, _ = catalog()
         match = next((item for item in items if item["id"] == media_id), None)
         if not match: raise HTTPException(404, "media not found")
-        return 200, match["content_type"], match["path"].stat().st_size, file_body(match["path"])
+        size, start, end = match["path"].stat().st_size, 0, None
+        if value := request.get("range"):
+            try:
+                unit, bounds = value.split("=", 1); first, _, last = bounds.partition("-")
+                if unit != "bytes": raise ValueError
+                if first:
+                    start, end = int(first), int(last) if last else size - 1
+                else:
+                    start, end = max(0, size - int(last)), size - 1
+                if request.get("tunnel"): end = min(end, start + 8 * 1024 * 1024 - 1)
+                if start > end or end >= size: raise ValueError
+            except ValueError: raise HTTPException(416, "invalid range")
+        length = (end - start + 1) if end is not None else size
+        headers = {"accept-ranges": "bytes"}
+        if end is not None: headers["content-range"] = f"bytes {start}-{end}/{size}"
+        return (206 if end is not None else 200), match["content_type"], length if length <= 32 * 1024 * 1024 else 0, file_body(match["path"], start, length), headers
 
     @app.on_event("startup")
     async def advertise():
