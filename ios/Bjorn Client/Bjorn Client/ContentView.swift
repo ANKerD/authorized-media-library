@@ -383,10 +383,10 @@ struct ContentView: View {
         case .downloading, .queued:
             ProgressView().accessibilityLabel("Baixando")
         case .notDownloaded, .failed:
-            Image(systemName: "arrow.down.to.line")
+            Image(systemName: "arrow.down.circle.fill")
                 .font(.title2)
                 .foregroundStyle(.secondary)
-                .overlay { Image(systemName: "slash.forward").font(.caption.bold()).foregroundStyle(.secondary) }
+                .overlay { Image(systemName: "slash.forward").font(.title2.bold()).foregroundStyle(Color(uiColor: .systemBackground)) }
                 .accessibilityLabel("Não baixado")
         }
     }
