@@ -222,10 +222,19 @@ struct ContentView: View {
                 }
                 .onEnded { _ in
                     isScrubbing = false
-                    player.seek(to: CMTime(seconds: playbackPosition, preferredTimescale: 600))
+                    seek(player, at: playbackPosition)
                 })
+            .simultaneousGesture(SpatialTapGesture().onEnded { value in
+                guard geometry.size.width > 0 else { return }
+                seek(player, at: min(max(0, Double(value.location.x / geometry.size.width) * playbackDuration), playbackDuration))
+            })
         }
         .frame(height: 24)
+    }
+
+    private func seek(_ player: AVPlayer, at seconds: Double) {
+        playbackPosition = seconds
+        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
     }
 
     private func timeLabel(_ seconds: Double) -> String {
