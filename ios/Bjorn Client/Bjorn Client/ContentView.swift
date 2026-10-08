@@ -394,9 +394,9 @@ struct ContentView: View {
         let isDownloaded = cache.localURL(for: item) != nil
         let isPlaying = playingItem?.id == item.id
         return HStack(spacing: 12) {
-            Image(systemName: "line.3.horizontal")
+            Image(systemName: "ellipsis.vertical")
                 .foregroundStyle(.tertiary)
-                .frame(width: 32, height: 54)
+                .frame(width: 24, height: 54)
                 .contentShape(Rectangle())
                 .draggable(item.id)
                 .accessibilityLabel("Arraste para reordenar \(item.title)")
