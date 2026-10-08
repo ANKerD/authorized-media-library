@@ -143,12 +143,9 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     func markCompleted(_ item: MediaItem) {
         guard let index = files.firstIndex(where: { $0.id == item.id }) else { return }
         files[index].completedAt = .now; files[index].accessedAt = .now
-        if let previous = items.filter({ $0.folder_id == item.folder_id && $0.sort_key.localizedStandardCompare(item.sort_key) == .orderedAscending }).last {
-            removeCachedFile(previous.id)
-        }
         saveMetadata()
         Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 86_400_000_000_000)
+            try? await Task.sleep(nanoseconds: 43_200_000_000_000)
             self?.removeExpiredDownloads()
         }
     }
@@ -254,7 +251,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         throw CocoaError(.fileWriteOutOfSpace)
     }
     private func removeExpiredDownloads() {
-        let deadline = Date.now.addingTimeInterval(-86_400)
+        let deadline = Date.now.addingTimeInterval(-43_200)
         for file in files where file.completedAt.map({ $0 <= deadline }) ?? false { removeCachedFile(file.id) }
         saveMetadata()
     }
