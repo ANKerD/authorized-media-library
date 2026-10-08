@@ -200,11 +200,14 @@ struct ContentView: View {
             .listStyle(.plain)
             .task(id: "\(apiBase)|\(cloudBase)|\(cloudNodeID)|\(cloudToken)") {
                 while !Task.isCancelled {
-                    if await cache.load(base: apiBase, cloudBase: cloudBase, cloudNodeID: cloudNodeID, cloudToken: cloudToken, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular) { return }
-                    try? await Task.sleep(nanoseconds: 5_000_000_000)
+                    let loaded = await cache.load(base: apiBase, cloudBase: cloudBase, cloudNodeID: cloudNodeID, cloudToken: cloudToken, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular)
+                    try? await Task.sleep(nanoseconds: loaded ? 30_000_000_000 : 5_000_000_000)
                 }
             }
-            .onChange(of: scenePhase) { phase in if phase != .active { savePosition() } }
+            .onChange(of: scenePhase) { phase in
+                if phase != .active { savePosition() }
+                else { Task { await cache.load(base: apiBase, cloudBase: cloudBase, cloudNodeID: cloudNodeID, cloudToken: cloudToken, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular) } }
+            }
             .onChange(of: syncOnWiFi) { enabled in if enabled { cache.syncDesiredDownloads(allowsCellular: syncOnCellular) } }
             .onChange(of: syncOnCellular) { enabled in if enabled { cache.syncDesiredDownloads(allowsCellular: true) } }
         }

@@ -122,10 +122,12 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             guard let url = endpointURL("/api/library") else { throw URLError(.badURL) }
             let (data, _) = try await URLSession.shared.data(from: url)
             let library = try JSONDecoder().decode(LibraryResponse.self, from: data)
+            let removed = reconcileServerRemovals(keeping: Set(library.media.map(\.id)))
             items = library.media; folders = library.folders
             removeExpiredDownloads()
             connection = usingCloudTunnel ? .web : .local
             status = "\(items.count) itens disponíveis"
+            if removed { await saveDesiredDownloadsToServer() }
             if let serverDownloads = await fetchDesiredDownloads() {
                 if serverDownloads.configured { desiredDownloads = Set(serverDownloads.media_ids) }
                 else { desiredDownloads.formUnion(files.map(\.id)); await saveDesiredDownloadsToServer() }
@@ -255,7 +257,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         catch { Task { @MainActor in downloads[id] = DownloadStatus(state: .failed); status = "Não foi possível salvar o download" }; return }
         Task { @MainActor in
             do {
-                guard !manuallyRemoved.contains(id) else { try? fm.removeItem(at: stagedURL); downloads[id] = DownloadStatus(state: .notDownloaded); return }
+                guard desiredDownloads.contains(id), !manuallyRemoved.contains(id) else { try? fm.removeItem(at: stagedURL); downloads[id] = DownloadStatus(state: .notDownloaded); return }
                 let size = try stagedURL.resourceValues(forKeys: [.fileSizeKey]).fileSize.map(Int64.init) ?? 0
                 try makeRoom(for: size)
                 var destination = try cacheDirectory().appendingPathComponent(cacheFilename(for: id))
@@ -395,6 +397,28 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         let deadline = Date.now.addingTimeInterval(-43_200)
         for file in files where file.completedAt.map({ $0 <= deadline }) ?? false { removeCachedFile(file.id) }
         saveMetadata()
+    }
+    private func reconcileServerRemovals(keeping ids: Set<String>) -> Bool {
+        let stale = Set(files.map(\.id))
+            .union(desiredDownloads)
+            .union(downloadQueue.map(\.item.id))
+            .union(activeDownloadIDs)
+            .union(downloads.keys)
+            .subtracting(ids)
+        guard !stale.isEmpty else { return false }
+        downloadQueue.removeAll { stale.contains($0.item.id) }
+        queuedDownloads = downloadQueue.map(\.item)
+        activeDownloadIDs.subtract(stale)
+        [wifiSession, cellularSession].forEach { session in session?.getAllTasks { tasks in tasks.filter { $0.taskDescription.map(stale.contains) == true }.forEach { $0.cancel() } } }
+        for id in stale {
+            if let file = files.first(where: { $0.id == id }) { try? fm.removeItem(atPath: file.path) }
+            downloads.removeValue(forKey: id)
+        }
+        files.removeAll { stale.contains($0.id) }
+        desiredDownloads.subtract(stale)
+        manuallyRemoved.subtract(stale)
+        saveMetadata(); saveDesiredDownloads(); saveManualRemovals()
+        return true
     }
     private func removeCachedFile(_ id: String) {
         if let file = files.first(where: { $0.id == id }) { try? fm.removeItem(atPath: file.path) }
