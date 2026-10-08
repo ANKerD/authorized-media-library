@@ -325,6 +325,7 @@ struct ContentView: View {
     private func seek(_ player: AVPlayer, at seconds: Double) {
         playbackPosition = seconds
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
+        if let item = playingItem { Task { await cache.savePlaybackPosition(for: item, seconds: seconds) } }
     }
 
     private func timeLabel(_ seconds: Double) -> String {
@@ -506,7 +507,7 @@ struct ContentView: View {
         let playerItem = preloadedID == item.id ? preloadedItem : nil
         preloadedItem = nil; preloadedID = nil
         let player = AVPlayer(playerItem: playerItem ?? AVPlayerItem(url: url))
-        let position = (try? await cache.resumePosition(for: item)) ?? 0
+        let position = await cache.resumePosition(for: item)
         cache.markPlayed(item)
         self.player = player; playingItem = item; playbackPosition = position; playbackDuration = 0; lastSavedPosition = position
         preloadNext(after: item)
@@ -524,6 +525,7 @@ struct ContentView: View {
         }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: player.currentItem, queue: .main) { [cache] _ in
             Task { @MainActor in
+                await cache.savePlaybackPosition(for: item, seconds: 0)
                 cache.markCompleted(item)
                 if let next = nextDownloadedItem(after: item) { await play(next) }
             }

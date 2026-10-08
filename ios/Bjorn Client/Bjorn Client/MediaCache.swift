@@ -22,6 +22,8 @@ struct DownloadStatus {
 
 private struct LibraryResponse: Codable { let media: [MediaItem]; let folders: [Folder] }
 private struct OrderRequest: Encodable { let folder_id: String?; let media_ids: [String] }
+private struct PlaybackProgress: Codable { let seconds: Double }
+private struct PlaybackProgressInput: Encodable { let owner_id: String; let seconds: Double }
 private struct CachedFile: Codable { let id: String; let path: String; var accessedAt: Date; var completedAt: Date?; let size: Int64 }
 
 private final class LocalServerDiscovery: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
@@ -181,14 +183,32 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         localURL(for: item).map { _ in DownloadStatus(state: .downloaded) } ?? downloads[item.id] ?? DownloadStatus(state: .notDownloaded)
     }
 
-    func resumePosition(for item: MediaItem) async throws -> Double {
-        UserDefaults.standard.dictionary(forKey: progressKey)?[item.id] as? Double ?? 0
+    func resumePosition(for item: MediaItem) async -> Double {
+        let local = UserDefaults.standard.dictionary(forKey: progressKey)?[item.id] as? Double ?? 0
+        guard let url = progressURL(for: item) else { return local }
+        do {
+            var components = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+            components.queryItems = [URLQueryItem(name: "owner_id", value: cloudNodeID)]
+            let (data, response) = try await URLSession.shared.data(from: components.url!)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return local }
+            let seconds = try JSONDecoder().decode(PlaybackProgress.self, from: data).seconds
+            var progress = UserDefaults.standard.dictionary(forKey: progressKey) ?? [:]
+            progress[item.id] = seconds; UserDefaults.standard.set(progress, forKey: progressKey)
+            return seconds
+        } catch { return local }
     }
 
     func savePlaybackPosition(for item: MediaItem, seconds: Double) async {
         guard seconds.isFinite, seconds >= 0 else { return }
         var progress = UserDefaults.standard.dictionary(forKey: progressKey) ?? [:]
         progress[item.id] = seconds; UserDefaults.standard.set(progress, forKey: progressKey)
+        guard let url = progressURL(for: item) else { return }
+        do {
+            var request = URLRequest(url: url)
+            request.httpMethod = "PUT"; request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONEncoder().encode(PlaybackProgressInput(owner_id: cloudNodeID, seconds: seconds))
+            guard (try await URLSession.shared.data(for: request).1 as? HTTPURLResponse)?.statusCode == 200 else { return }
+        } catch { return }
     }
 
     func urlSession(_: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
@@ -245,6 +265,11 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         guard var components = URLComponents(string: homeBase + path) else { return nil }
         if usingCloudTunnel { components.queryItems = [URLQueryItem(name: "token", value: cloudToken)] }
         return components.url
+    }
+
+    private func progressURL(for item: MediaItem) -> URL? {
+        guard cloudBase.hasPrefix("https://"), !cloudNodeID.isEmpty else { return nil }
+        return URL(string: cloudBase + "/api/media/\(item.id)/progress")
     }
 
     private func restoreDownloadStatus(from session: URLSession) {
