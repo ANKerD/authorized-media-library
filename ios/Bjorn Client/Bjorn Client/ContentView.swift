@@ -32,6 +32,9 @@ private struct VideoPreview: View {
 struct ContentView: View {
     @StateObject private var cache = MediaCache()
     @AppStorage("api-base") private var apiBase = ""
+    @AppStorage("cloud-base") private var cloudBase = ""
+    @AppStorage("cloud-node-id") private var cloudNodeID = ""
+    @AppStorage("cloud-token") private var cloudToken = ""
     @AppStorage("quota-mb") private var quotaMB = 0
     @AppStorage("sync-mode") private var syncMode = "wifi"
     @AppStorage("allow-mobile-bulk") private var allowMobileBulk = false
@@ -74,9 +77,9 @@ struct ContentView: View {
             }
             .listStyle(.plain)
             .navigationTitle("Bjorn Client")
-            .task(id: apiBase) {
+            .task(id: "\(apiBase)|\(cloudBase)|\(cloudNodeID)|\(cloudToken)") {
                 while !Task.isCancelled {
-                    if await cache.load(base: apiBase, quotaMB: quotaMB, syncOnWiFi: syncMode == "wifi") || !apiBase.isEmpty { return }
+                    if await cache.load(base: apiBase, cloudBase: cloudBase, cloudNodeID: cloudNodeID, cloudToken: cloudToken, quotaMB: quotaMB, syncOnWiFi: syncMode == "wifi") { return }
                     try? await Task.sleep(nanoseconds: 5_000_000_000)
                 }
             }
@@ -97,7 +100,12 @@ struct ContentView: View {
                 Section("Armazenamento") {
                     Stepper(quotaMB == 0 ? "Cota local: Sem limite" : "Cota local: \(quotaMB) MB", value: $quotaMB, in: 0...20_480, step: 100)
                     TextField("Servidor manual (opcional)", text: $apiBase).textInputAutocapitalization(.never).keyboardType(.URL)
-                    Button("Atualizar biblioteca") { Task { await cache.load(base: apiBase, quotaMB: quotaMB, syncOnWiFi: syncMode == "wifi") } }
+                }
+                Section("Acesso remoto") {
+                    TextField("URL do Cloud Run", text: $cloudBase).textInputAutocapitalization(.never).keyboardType(.URL)
+                    TextField("ID da biblioteca", text: $cloudNodeID).textInputAutocapitalization(.never)
+                    SecureField("Chave do túnel", text: $cloudToken).textInputAutocapitalization(.never)
+                    Button("Atualizar biblioteca") { Task { await cache.load(base: apiBase, cloudBase: cloudBase, cloudNodeID: cloudNodeID, cloudToken: cloudToken, quotaMB: quotaMB, syncOnWiFi: syncMode == "wifi") } }
                 }
                 if !cache.status.isEmpty { Section { Text(cache.status).foregroundStyle(.secondary) } }
             }

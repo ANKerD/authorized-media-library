@@ -1,12 +1,16 @@
+import asyncio
+import json
 import mimetypes
 import os
 import socket
+import uuid
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
+from websockets.asyncio.client import connect
 from zeroconf import ServiceInfo
 from zeroconf.asyncio import AsyncZeroconf
 
@@ -16,10 +20,42 @@ class Settings:
     root: Path
     library_name: str
     port: int
+    control_plane_url: str = ""
+    tunnel_id: str = ""
+    tunnel_secret: str = ""
 
     @classmethod
     def from_env(cls):
-        return cls(Path(os.environ["MEDIA_ROOT"]).expanduser().resolve(), os.environ.get("LIBRARY_NAME", "Bjorn"), int(os.environ.get("PORT", "8081")))
+        return cls(Path(os.environ["MEDIA_ROOT"]).expanduser().resolve(), os.environ.get("LIBRARY_NAME", "Bjorn"), int(os.environ.get("PORT", "8081")), os.environ.get("CONTROL_PLANE_URL", "").rstrip("/"), os.environ.get("BJORN_TUNNEL_ID", ""), os.environ.get("BJORN_TUNNEL_SECRET", ""))
+
+
+class CloudTunnel:
+    def __init__(self, settings: Settings, handler): self.settings, self.handler = settings, handler
+
+    async def run(self):
+        url = self.settings.control_plane_url.replace("https://", "wss://").replace("http://", "ws://") + f"/api/tunnel/connect?node_id={self.settings.tunnel_id}"
+        while True:
+            try:
+                async with connect(url, additional_headers={"x-bjorn-tunnel-secret": self.settings.tunnel_secret}, max_size=None, ping_interval=20) as websocket:
+                    async for raw in websocket:
+                        if isinstance(raw, bytes): continue
+                        request = json.loads(raw)
+                        if request.get("type") == "request": asyncio.create_task(self.forward(websocket, request))
+            except asyncio.CancelledError: raise
+            except Exception: await asyncio.sleep(3)
+
+    async def forward(self, websocket, request):
+        request_id = request["id"]
+        try:
+            status, content_type, length, body = await self.handler(request["path"])
+            await websocket.send(json.dumps({"type": "response", "id": request_id, "status": status, "content_type": content_type, "headers": {"content-length": str(length)} if length else {}}))
+            async for chunk in body: await websocket.send(uuid.UUID(request_id).bytes + chunk)
+        except HTTPException as error:
+            await websocket.send(json.dumps({"type": "response", "id": request_id, "status": error.status_code, "content_type": "text/plain", "headers": {}}))
+        except Exception:
+            await websocket.send(json.dumps({"type": "response", "id": request_id, "status": 500, "content_type": "text/plain", "headers": {}}))
+        finally:
+            await websocket.send(json.dumps({"type": "end", "id": request_id}))
 
 
 def create_app(settings: Settings) -> FastAPI:
@@ -43,6 +79,26 @@ def create_app(settings: Settings) -> FastAPI:
             if item["content_type"].startswith(("audio/", "video/")): item["thumbnail_id"] = thumbnails.get(item["folder"])
         return media, sorted(folders.values(), key=lambda item: item["name"].lower())
 
+    async def bytes_body(data: bytes):
+        yield data
+
+    async def file_body(path: Path):
+        with path.open("rb") as file:
+            while chunk := await asyncio.to_thread(file.read, 64 * 1024): yield chunk
+
+    async def tunnel_request(path: str):
+        if path == "/api/library":
+            media, folders = catalog()
+            data = json.dumps({"media": [{key: value for key, value in item.items() if key not in {"path", "folder", "hidden"}} for item in media if not item["hidden"]], "folders": folders}).encode()
+            return 200, "application/json", len(data), bytes_body(data)
+        prefix = "/api/media/"
+        if not path.startswith(prefix): raise HTTPException(404, "not found")
+        media_id = path.removeprefix(prefix)
+        items, _ = catalog()
+        match = next((item for item in items if item["id"] == media_id), None)
+        if not match: raise HTTPException(404, "media not found")
+        return 200, match["content_type"], match["path"].stat().st_size, file_body(match["path"])
+
     @app.on_event("startup")
     async def advertise():
         service_type = "_bjorn._tcp.local."
@@ -50,9 +106,15 @@ def create_app(settings: Settings) -> FastAPI:
         service = ServiceInfo(service_type, f"{settings.library_name}.{service_type}", port=settings.port, properties={"name": settings.library_name}, server=f"{host}.local.", parsed_addresses=addresses())
         app.state.zeroconf, app.state.service = AsyncZeroconf(), service
         await app.state.zeroconf.async_register_service(service, allow_name_change=True)
+        if settings.control_plane_url and settings.tunnel_id and settings.tunnel_secret:
+            app.state.tunnel_task = asyncio.create_task(CloudTunnel(settings, tunnel_request).run())
 
     @app.on_event("shutdown")
     async def stop_advertising():
+        if tunnel_task := getattr(app.state, "tunnel_task", None):
+            tunnel_task.cancel()
+            try: await tunnel_task
+            except asyncio.CancelledError: pass
         await app.state.zeroconf.async_unregister_service(app.state.service)
         await app.state.zeroconf.async_close()
 

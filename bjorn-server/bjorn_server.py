@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -12,11 +13,16 @@ class BjornServer(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("Bjorn Server")
-        self.geometry("640x430")
+        self.geometry("640x560")
         self.resizable(False, False)
         self.process = None
-        self.root_path = tk.StringVar()
-        self.library_name = tk.StringVar(value="Bjorn")
+        self.config_path = Path.home() / "Library" / "Application Support" / "Bjorn Server" / "settings.json"
+        saved = self.load_settings()
+        self.root_path = tk.StringVar(value=saved.get("root_path", ""))
+        self.library_name = tk.StringVar(value=saved.get("library_name", "Bjorn"))
+        self.control_plane_url = tk.StringVar(value=os.environ.get("CONTROL_PLANE_URL", saved.get("control_plane_url", "")))
+        self.tunnel_id = tk.StringVar(value=os.environ.get("BJORN_TUNNEL_ID", saved.get("tunnel_id", "")))
+        self.tunnel_secret = tk.StringVar(value=os.environ.get("BJORN_TUNNEL_SECRET", self.load_secret(saved.get("tunnel_id", ""))))
         self.youtube_url = tk.StringVar()
         self.status = tk.StringVar(value="Parado")
         self._build()
@@ -26,24 +32,42 @@ class BjornServer(tk.Tk):
         style = ttk.Style(self); style.configure("Title.TLabel", font=("Helvetica Neue", 22, "bold")); style.configure("Status.TLabel", foreground="#526071")
         frame = ttk.Frame(self, padding=24); frame.pack(fill="both", expand=True)
         ttk.Label(frame, text="Bjorn Server", style="Title.TLabel").grid(row=0, column=0, sticky="w")
-        ttk.Label(frame, text="Sua biblioteca pessoal, servida direto deste Mac.", style="Status.TLabel").grid(row=1, column=0, columnspan=3, sticky="w", pady=(2, 22))
+        ttk.Label(frame, text="Direto na rede local; Cloud Run é o fallback remoto.", style="Status.TLabel").grid(row=1, column=0, columnspan=3, sticky="w", pady=(2, 22))
         self._field(frame, "Pasta de mídia", self.root_path, 2, choose=True)
         self._field(frame, "Nome da biblioteca", self.library_name, 3)
-        self._field(frame, "YouTube", self.youtube_url, 4)
+        self._field(frame, "URL do Cloud Run", self.control_plane_url, 4)
+        self._field(frame, "ID da biblioteca", self.tunnel_id, 5)
+        self._field(frame, "Chave do túnel", self.tunnel_secret, 6, secret=True)
+        self._field(frame, "YouTube", self.youtube_url, 7)
         self.download_button = ttk.Button(frame, text="Baixar vídeo ou playlist", command=self.download)
-        self.download_button.grid(row=5, column=1, sticky="w", pady=(6, 0))
-        ttk.Label(frame, textvariable=self.status, style="Status.TLabel").grid(row=6, column=0, columnspan=3, sticky="w", pady=(22, 10))
+        self.download_button.grid(row=8, column=1, sticky="w", pady=(6, 0))
+        ttk.Label(frame, textvariable=self.status, style="Status.TLabel").grid(row=9, column=0, columnspan=3, sticky="w", pady=(22, 10))
         self.start_button = ttk.Button(frame, text="Iniciar servidor", command=self.start)
-        self.start_button.grid(row=7, column=0, sticky="w")
+        self.start_button.grid(row=10, column=0, sticky="w")
         self.stop_button = ttk.Button(frame, text="Parar", command=self.stop, state="disabled")
-        self.stop_button.grid(row=7, column=1, sticky="w", padx=(8, 0))
-        ttk.Label(frame, text="O Bjorn Client encontra este Mac automaticamente na mesma rede.", style="Status.TLabel").grid(row=8, column=0, columnspan=3, sticky="w", pady=(18, 0))
+        self.stop_button.grid(row=10, column=1, sticky="w", padx=(8, 0))
+        ttk.Label(frame, text="O Bjorn Client usa Bonjour na LAN e o túnel fora dela.", style="Status.TLabel").grid(row=11, column=0, columnspan=3, sticky="w", pady=(18, 0))
         frame.columnconfigure(1, weight=1)
 
-    def _field(self, frame, label, variable, row, choose=False):
+    def _field(self, frame, label, variable, row, choose=False, secret=False):
         ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", pady=6)
-        ttk.Entry(frame, textvariable=variable, width=52).grid(row=row, column=1, sticky="ew", pady=6)
+        ttk.Entry(frame, textvariable=variable, width=52, show="•" if secret else "").grid(row=row, column=1, sticky="ew", pady=6)
         if choose: ttk.Button(frame, text="Escolher", command=self.choose_folder).grid(row=row, column=2, padx=(8, 0))
+
+    def load_settings(self):
+        try: return json.loads(self.config_path.read_text())
+        except Exception: return {}
+
+    def load_secret(self, account):
+        if not account: return ""
+        result = subprocess.run(["security", "find-generic-password", "-s", "Bjorn Server Tunnel", "-a", account, "-w"], capture_output=True, text=True)
+        return result.stdout.strip() if not result.returncode else ""
+
+    def save_settings(self):
+        self.config_path.parent.mkdir(parents=True, exist_ok=True)
+        self.config_path.write_text(json.dumps({"root_path": self.root_path.get(), "library_name": self.library_name.get(), "control_plane_url": self.control_plane_url.get(), "tunnel_id": self.tunnel_id.get()}))
+        os.chmod(self.config_path, 0o600)
+        if self.tunnel_secret.get(): subprocess.run(["security", "add-generic-password", "-U", "-s", "Bjorn Server Tunnel", "-a", self.tunnel_id.get(), "-w", self.tunnel_secret.get()], check=True)
 
     def choose_folder(self):
         folder = filedialog.askdirectory(title="Escolha a pasta da biblioteca")
@@ -73,10 +97,14 @@ class BjornServer(tk.Tk):
             root = Path(self.root_path.get()).expanduser().resolve()
             name = self.library_name.get().strip()
             if not root.is_dir() or not name: raise ValueError("Preencha uma pasta existente e o nome da biblioteca.")
+            remote = [self.control_plane_url.get().strip(), self.tunnel_id.get().strip(), self.tunnel_secret.get().strip()]
+            if any(remote) and not all(remote): raise ValueError("Para o fallback remoto, preencha URL do Cloud Run, ID da biblioteca e chave do túnel.")
+            self.save_settings()
             python = self.runtime()
             environment = os.environ | {"MEDIA_ROOT": str(root), "LIBRARY_NAME": name, "PORT": "8081"}
+            if all(remote): environment |= {"CONTROL_PLANE_URL": remote[0], "BJORN_TUNNEL_ID": remote[1], "BJORN_TUNNEL_SECRET": remote[2]}
             self.process = subprocess.Popen([str(python), "-m", "uvicorn", "core:app_from_env", "--factory", "--host", "0.0.0.0", "--port", "8081", "--log-level", "warning"], cwd=Path(__file__).parent, env=environment)
-            self.status.set("Iniciando e anunciando na rede local…")
+            self.status.set("Iniciando Bonjour e túnel remoto…" if all(remote) else "Iniciando e anunciando na rede local…")
             self.start_button.configure(state="disabled"); self.stop_button.configure(state="normal")
             self.after(800, self.started)
         except Exception as error: messagebox.showerror("Bjorn Server", str(error))
@@ -86,7 +114,7 @@ class BjornServer(tk.Tk):
         python = folder / ".venv" / "bin" / "python"
         if not python.exists():
             subprocess.run([sys.executable, "-m", "venv", str(folder / ".venv")], check=True)
-        if subprocess.run([str(python), "-c", "import yt_dlp, zeroconf"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+        if subprocess.run([str(python), "-c", "import yt_dlp, zeroconf, websockets"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
             subprocess.run([str(python), "-m", "pip", "install", "-r", "requirements.txt"], cwd=folder, check=True)
         return python
 
@@ -96,7 +124,7 @@ class BjornServer(tk.Tk):
                 self.status.set("Não foi possível iniciar o servidor")
                 return
             urllib.request.urlopen("http://127.0.0.1:8081/api/health", timeout=1)
-            self.status.set("Online — detectável automaticamente pelo Bjorn Client")
+            self.status.set("Online — Bonjour local e túnel Cloud Run ativos" if self.control_plane_url.get().strip() else "Online — detectável automaticamente pelo Bjorn Client")
         except Exception: self.after(800, self.started)
 
     def stop(self):

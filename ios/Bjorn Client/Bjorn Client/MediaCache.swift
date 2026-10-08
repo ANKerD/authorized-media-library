@@ -56,6 +56,10 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     @Published var status = ""
     private var apiBase = ""
     private var homeBase = ""
+    private var cloudBase = ""
+    private var cloudNodeID = ""
+    private var cloudToken = ""
+    private var usingCloudTunnel = false
     private var quotaBytes: Int64?
     private var wifiSession: URLSession!
     private var cellularSession: URLSession!
@@ -87,12 +91,15 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         restoreDownloadStatus(from: wifiSession); restoreDownloadStatus(from: cellularSession)
     }
 
-    func load(base: String, quotaMB: Int, syncOnWiFi: Bool) async -> Bool {
+    func load(base: String, cloudBase: String, cloudNodeID: String, cloudToken: String, quotaMB: Int, syncOnWiFi: Bool) async -> Bool {
         apiBase = base.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        self.cloudBase = cloudBase.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        self.cloudNodeID = cloudNodeID.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.cloudToken = cloudToken
         quotaBytes = quotaMB > 0 ? Int64(quotaMB) * 1_024 * 1_024 : nil
         do {
             homeBase = try await homeEndpoint()
-            guard let url = URL(string: homeBase + "/api/library") else { throw URLError(.badURL) }
+            guard let url = endpointURL("/api/library") else { throw URLError(.badURL) }
             let (data, _) = try await URLSession.shared.data(from: url)
             let library = try JSONDecoder().decode(LibraryResponse.self, from: data)
             items = library.media.sorted { $0.sort_key.localizedStandardCompare($1.sort_key) == .orderedAscending }; folders = library.folders
@@ -125,8 +132,8 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         return URL(fileURLWithPath: file.path)
     }
 
-    func thumbnailURL(for item: MediaItem) -> URL? { item.thumbnail_id.flatMap { URL(string: homeBase + "/api/media/\($0)") } }
-    func previewURL(for item: MediaItem) -> URL? { localURL(for: item) ?? URL(string: homeBase + "/api/media/\(item.id)") }
+    func thumbnailURL(for item: MediaItem) -> URL? { item.thumbnail_id.flatMap { endpointURL("/api/media/\($0)") } }
+    func previewURL(for item: MediaItem) -> URL? { localURL(for: item) ?? endpointURL("/api/media/\(item.id)") }
 
     func markPlayed(_ item: MediaItem) {
         guard let index = files.firstIndex(where: { $0.id == item.id }) else { return }
@@ -202,13 +209,24 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     private func mediaURL(for item: MediaItem) throws -> URL {
-        guard let url = URL(string: homeBase + "/api/media/\(item.id)") else { throw URLError(.badURL) }
+        guard let url = endpointURL("/api/media/\(item.id)") else { throw URLError(.badURL) }
         return url
     }
 
     private func homeEndpoint() async throws -> String {
-        if (apiBase.hasPrefix("http://") || apiBase.hasPrefix("https://")), !apiBase.contains(".a.run.app") { return apiBase }
-        return try await LocalServerDiscovery().endpoint()
+        if apiBase.hasPrefix("http://") || apiBase.hasPrefix("https://") { usingCloudTunnel = false; return apiBase }
+        do { usingCloudTunnel = false; return try await LocalServerDiscovery().endpoint() }
+        catch {
+            guard cloudBase.hasPrefix("https://"), !cloudNodeID.isEmpty, !cloudToken.isEmpty else { throw error }
+            usingCloudTunnel = true
+            return cloudBase + "/api/tunnel/" + cloudNodeID
+        }
+    }
+
+    private func endpointURL(_ path: String) -> URL? {
+        guard var components = URLComponents(string: homeBase + path) else { return nil }
+        if usingCloudTunnel { components.queryItems = [URLQueryItem(name: "token", value: cloudToken)] }
+        return components.url
     }
 
     private func restoreDownloadStatus(from session: URLSession) {

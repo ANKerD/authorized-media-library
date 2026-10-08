@@ -1,15 +1,15 @@
 # Biblioteca pessoal de mídia
 
-Os arquivos ficam exclusivamente no computador que executa o servidor doméstico. O Bjorn Server anuncia a biblioteca automaticamente na rede local por Bonjour/mDNS; não há Cloud Run, Cloud Storage, IP fixo ou tráfego de mídia fora da LAN.
+Os arquivos ficam exclusivamente no computador que executa o Bjorn Server. Na mesma rede, o iPhone encontra-o por Bonjour/mDNS e transfere diretamente. Fora da rede, o servidor abre um túnel WebSocket persistente de saída para o Cloud Run; o iPhone usa o Cloud Run como relay, sem IP fixo nem porta exposta no Mac.
 
 ## Arquitetura
 
 ```text
-iPhone ── Bonjour/mDNS ──> servidor doméstico / pasta de mídia
-   └──── download direto ───────────────────────> arquivos locais
+mesma rede: iPhone ── Bonjour/mDNS ──> Bjorn Server ──> pasta de mídia
+outra rede: iPhone ── Cloud Run relay ── WebSocket persistente ──> Bjorn Server ──> pasta de mídia
 ```
 
-O app descobre o servidor ao abrir e baixa diretamente dele. Se o computador estiver desligado ou o iPhone estiver em outra rede, a sincronização fica indisponível e os arquivos já baixados continuam disponíveis no iPhone.
+O app tenta a rede local primeiro e só usa o relay quando ela não está disponível. Se o computador estiver desligado, os arquivos já baixados continuam disponíveis no iPhone.
 
 ## Bjorn Server
 
@@ -20,10 +20,22 @@ cd bjorn-server
 /usr/bin/python3 bjorn_server.py
 ```
 
-Na primeira inicialização, o app cria seu ambiente Python local e instala o motor do servidor. Escolha a pasta de mídias e inicie: o Bjorn Server executa em `0.0.0.0:8081` e anuncia-se automaticamente ao iPhone na mesma rede. Esta primeira versão é segura para LAN confiável: não exponha a porta do Mac diretamente à internet. Para uso fora de casa, configure antes uma VPN privada; encaminhamento de porta público não faz parte desta implementação.
+Na primeira inicialização, o app cria seu ambiente Python local e instala o motor do servidor. Escolha a pasta de mídias e inicie: o Bjorn Server executa em `0.0.0.0:8081` e anuncia-se automaticamente ao iPhone na mesma rede. Não exponha a porta do Mac: o acesso remoto usa uma conexão de saída autenticada.
+
+### Fallback remoto pelo Cloud Run
+
+O relay requer uma configuração única de pareamento. Gere um ID e uma chave, mantenha a mesma chave no Cloud Run, no Bjorn Server e no iPhone:
+
+```bash
+export BJORN_TUNNEL_ID="$(uuidgen | tr '[:upper:]' '[:lower:]')"
+export BJORN_TUNNEL_SECRET="$(openssl rand -hex 32)"
+gcloud run deploy authorized-media-library --image=SEU_IMAGE --region=southamerica-east1 --allow-unauthenticated --min-instances=1 --max-instances=1 --timeout=3600 --set-env-vars="BJORN_TUNNEL_SECRET=$BJORN_TUNNEL_SECRET"
+```
+
+No Bjorn Server, preencha **URL do Cloud Run**, **ID da biblioteca** e **Chave do túnel** antes de iniciar. A chave fica no Keychain do macOS; as demais configurações ficam em `~/Library/Application Support/Bjorn Server`. No iPhone, preencha os mesmos três campos em **Configurações → Acesso remoto**. O servidor reconecta automaticamente após uma queda ou reciclagem do Cloud Run.
 
 No Bjorn Server, informe uma URL de vídeo, Short ou playlist pública/não listada do YouTube no campo **YouTube** e escolha **Baixar vídeo ou playlist**. O app pede confirmação e executa `yt-dlp` localmente; os arquivos ficam na pasta de mídia escolhida e entram na biblioteca automaticamente.
 
 ## Bjorn Client (iOS)
 
-Não é preciso preencher nada em **Configurações**: o app encontra o Bjorn Server automaticamente por Bonjour. O campo de servidor manual é só uma alternativa para VPNs ou redes que bloqueiam multicast. O aplicativo baixa arquivos de vídeo e áudio diretamente. Para HTTP na rede local, o alvo iOS declara uso de rede local e uma exceção ATS apropriada; prefira HTTPS atrás de uma VPN quando possível. O diretório [`ios/`](ios/README.md) descreve as limitações de tarefas em background.
+Não é preciso preencher nada em **Configurações** para a rede local: o app encontra o Bjorn Server automaticamente por Bonjour. O campo de servidor manual é uma alternativa para VPNs ou redes que bloqueiam multicast. Em outra rede, preencha o pareamento de **Acesso remoto**. O aplicativo baixa arquivos de vídeo e áudio diretamente na LAN, ou através do relay autenticado. O diretório [`ios/`](ios/README.md) descreve as limitações de tarefas em background.

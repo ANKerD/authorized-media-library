@@ -1,10 +1,16 @@
 import asyncio
+import hmac
+import json
+import os
+import uuid
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
+from typing import AsyncIterator
 from urllib.parse import parse_qs, urlparse
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from google.cloud import firestore
 from pydantic import BaseModel, Field
@@ -13,6 +19,52 @@ from yt_dlp import YoutubeDL
 db = firestore.Client()
 app = FastAPI(title="Bjorn Control Plane")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+TUNNEL_SECRET = os.environ.get("BJORN_TUNNEL_SECRET", "")
+
+
+class Tunnel:
+    def __init__(self, websocket: WebSocket):
+        self.websocket = websocket
+        self.responses: dict[str, asyncio.Queue[dict | bytes | None]] = {}
+
+    async def receive(self):
+        try:
+            while True:
+                message = await self.websocket.receive()
+                if message["type"] == "websocket.disconnect": break
+                if text := message.get("text"):
+                    event = json.loads(text)
+                    if queue := self.responses.get(event.get("id", "")):
+                        await queue.put(None if event.get("type") == "end" else event)
+                elif data := message.get("bytes"):
+                    if queue := self.responses.get(str(uuid.UUID(bytes=data[:16]))): await queue.put(data[16:])
+        finally:
+            for queue in self.responses.values(): await queue.put(None)
+
+    async def open(self, path: str):
+        request_id, queue = str(uuid.uuid4()), asyncio.Queue()
+        self.responses[request_id] = queue
+        await self.websocket.send_text(json.dumps({"type": "request", "id": request_id, "path": path}))
+        event = await asyncio.wait_for(queue.get(), timeout=15)
+        if not isinstance(event, dict) or event.get("type") != "response":
+            self.responses.pop(request_id, None)
+            raise HTTPException(502, "Bjorn Server não respondeu")
+
+        async def body() -> AsyncIterator[bytes]:
+            try:
+                while (chunk := await queue.get()) is not None:
+                    if isinstance(chunk, bytes): yield chunk
+            finally:
+                self.responses.pop(request_id, None)
+
+        return event, body()
+
+
+tunnels: dict[str, Tunnel] = {}
+
+
+def authorize(secret: str):
+    if not TUNNEL_SECRET or not hmac.compare_digest(secret, TUNNEL_SECRET): raise HTTPException(401, "túnel não autorizado")
 
 
 class NodeInput(BaseModel):
@@ -32,6 +84,36 @@ def key(*parts: str) -> str:
 @app.get("/api/health")
 def health():
     return {"ok": True}
+
+
+@app.websocket("/api/tunnel/connect")
+async def connect_tunnel(websocket: WebSocket, node_id: str = Query(min_length=16, max_length=128)):
+    if not TUNNEL_SECRET or not hmac.compare_digest(websocket.headers.get("x-bjorn-tunnel-secret", ""), TUNNEL_SECRET):
+        await websocket.close(code=1008)
+        return
+    await websocket.accept()
+    previous = tunnels.get(node_id)
+    if previous: await previous.websocket.close(code=1012)
+    tunnel = tunnels[node_id] = Tunnel(websocket)
+    try:
+        await tunnel.receive()
+    except WebSocketDisconnect:
+        pass
+    finally:
+        if tunnels.get(node_id) is tunnel: tunnels.pop(node_id, None)
+
+
+@app.get("/api/tunnel/{node_id}/{path:path}")
+async def proxy_tunnel(node_id: str, path: str, token: str = Query(min_length=1)):
+    authorize(token)
+    tunnel = tunnels.get(node_id)
+    if not tunnel: raise HTTPException(503, "Bjorn Server offline")
+    event, body = await tunnel.open("/api/" + path)
+    if event["status"] != 200:
+        tunnel.responses.pop(event["id"], None)
+        raise HTTPException(event["status"], "mídia não encontrada")
+    headers = {key: value for key, value in event.get("headers", {}).items() if key.lower() in {"content-length", "accept-ranges"}}
+    return StreamingResponse(body, media_type=event.get("content_type", "application/octet-stream"), headers=headers)
 
 
 @app.put("/api/nodes")
