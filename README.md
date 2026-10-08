@@ -26,6 +26,8 @@ Na primeira inicialização, o app cria seu ambiente Python local e instala o mo
 
 Na página do plano de controle, cole a URL de um vídeo, Short ou playlist pública/não listada do YouTube para obter e copiar links estáveis. A consulta não baixa vídeos nem retorna URLs temporárias de reprodução.
 
+No Bjorn Server, informe a mesma URL no campo **YouTube** e escolha **Baixar vídeo ou playlist**. O app pede confirmação e executa `yt-dlp` localmente; os arquivos ficam na pasta de mídia escolhida e entram na biblioteca automaticamente.
+
 ## Cloud Run (plano de controle)
 
 ```bash
