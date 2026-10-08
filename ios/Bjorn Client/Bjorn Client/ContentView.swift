@@ -93,15 +93,6 @@ struct ContentView: View {
                 if !contents.isEmpty { Section(folderPath.isEmpty ? "Sem pasta" : "Arquivos") { ForEach(contents) { mediaRow($0) } } }
             }
             .listStyle(.plain)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { Task { await cache.download(cache.items, allowsCellular: syncMode == "manual") } } label: {
-                        Image(systemName: "arrow.down.to.line")
-                    }
-                    .accessibilityLabel("Baixar todos")
-                    .disabled(syncMode == "manual" && !allowMobileBulk)
-                }
-            }
             .task(id: "\(apiBase)|\(cloudBase)|\(cloudNodeID)|\(cloudToken)") {
                 while !Task.isCancelled {
                     if await cache.load(base: apiBase, cloudBase: cloudBase, cloudNodeID: cloudNodeID, cloudToken: cloudToken, quotaMB: quotaMB, syncOnWiFi: syncMode == "wifi") { return }
@@ -300,13 +291,13 @@ struct ContentView: View {
             Button { folderPath.append(folder) } label: { Label(folder.name, systemImage: "folder.fill").foregroundStyle(.primary) }
                 .buttonStyle(.plain)
             Spacer()
-            Button { Task { await cache.download(contents, allowsCellular: syncMode == "manual") } } label: { Image(systemName: "arrow.down.to.line").frame(width: 40, height: 40) }
-                .accessibilityLabel("Baixar \(folder.name) e subpastas")
-                .disabled(contents.isEmpty || (syncMode == "manual" && !allowMobileBulk))
             if contents.contains(where: { cache.localURL(for: $0) != nil }) {
                 Button(role: .destructive) { removalFolder = folder } label: { Image(systemName: "trash") }
                     .accessibilityLabel("Remover downloads de \(folder.name) e subpastas")
             }
+            Button { Task { await cache.download(contents, allowsCellular: syncMode == "manual") } } label: { Image(systemName: "arrow.down.to.line").frame(width: 40, height: 40) }
+                .accessibilityLabel("Baixar \(folder.name) e subpastas")
+                .disabled(contents.isEmpty || (syncMode == "manual" && !allowMobileBulk))
             Image(systemName: "chevron.right").foregroundStyle(.tertiary)
         }
         .buttonStyle(.borderless)
