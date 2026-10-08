@@ -43,11 +43,18 @@ struct ContentView: View {
     @State private var speed = 1.0
     @State private var removalItem: MediaItem?
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     var body: some View {
-        TabView {
-            library.tabItem { Label("Biblioteca", systemImage: "folder") }
-            settings.tabItem { Label("Configurações", systemImage: "gearshape") }
+        Group {
+            if verticalSizeClass == .compact, let player, playingItem?.content_type.hasPrefix("video/") == true {
+                VideoPlayer(player: player).ignoresSafeArea()
+            } else {
+                TabView {
+                    library.tabItem { Label("Biblioteca", systemImage: "folder") }
+                    settings.tabItem { Label("Configurações", systemImage: "gearshape") }
+                }
+            }
         }
         .confirmationDialog("Remover download?", item: $removalItem, titleVisibility: .visible) { item in
             Button("Remover", role: .destructive) { cache.removeDownload(item) }
@@ -57,7 +64,7 @@ struct ContentView: View {
     private var library: some View {
         NavigationStack {
             List {
-                if let player { Section("Reprodução") { if let item = playingItem, item.content_type.hasPrefix("audio/") { if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill() } placeholder: { ProgressView() }.frame(maxWidth: .infinity, minHeight: 100).clipShape(RoundedRectangle(cornerRadius: 12)) } else { Label(item.title, systemImage: "waveform").frame(maxWidth: .infinity, minHeight: 100) } } else { VideoPlayer(player: player).frame(height: 220) }; Stepper("Velocidade: \(speed, specifier: "%.1f")x", value: $speed, in: 1...4, step: 0.1).onChange(of: speed) { rate in player.playImmediately(atRate: Float(rate)) } } }
+                if let player { Section("Reprodução") { if let item = playingItem, item.content_type.hasPrefix("audio/") { if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill() } placeholder: { ProgressView() }.frame(maxWidth: .infinity, minHeight: 100).clipShape(RoundedRectangle(cornerRadius: 12)) } else { Label(item.title, systemImage: "waveform").frame(maxWidth: .infinity, minHeight: 100) } } else { VideoPlayer(player: player).aspectRatio(16 / 9, contentMode: .fit) }; Stepper("Velocidade: \(speed, specifier: "%.1f")x", value: $speed, in: 1...4, step: 0.1).onChange(of: speed) { rate in player.playImmediately(atRate: Float(rate)) } } }
                 ForEach(cache.folders) { folder in folderSection(folder) }
                 let uncategorized = cache.items.filter { $0.folder_id == nil }
                 if !uncategorized.isEmpty { Section("Sem pasta") { ForEach(uncategorized) { mediaRow($0) } } }
@@ -124,8 +131,10 @@ struct ContentView: View {
             }
             Spacer()
             if cache.localURL(for: item) != nil {
-                Button("Reproduzir") { Task { await play(item) } }
-                Button("Remover", role: .destructive) { removalItem = item }
+                VStack(alignment: .trailing) {
+                    Button("Reproduzir") { Task { await play(item) } }
+                    Button("Remover", role: .destructive) { removalItem = item }
+                }
             } else if download.state == .downloading || download.state == .queued {
                 Text(download.expected > 0 ? "\(Int(Double(download.downloaded) / Double(download.expected) * 100))%" : "…").font(.caption.monospacedDigit())
             } else {
