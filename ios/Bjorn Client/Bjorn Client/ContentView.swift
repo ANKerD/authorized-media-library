@@ -67,6 +67,7 @@ struct ContentView: View {
     @State private var confirmsCellularSync = false
     @State private var showsQuotaPicker = false
     @State private var selectedQuotaGB = 0
+    @State private var showsDownloadQueue = false
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -79,6 +80,7 @@ struct ContentView: View {
                         library.tabItem { Label("Biblioteca", systemImage: "folder") }
                         settings.tabItem { Label("Configurações", systemImage: "gearshape") }
                     }
+                    .safeAreaInset(edge: .bottom, spacing: 0) { downloadQueueBar }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -113,6 +115,74 @@ struct ContentView: View {
         .sheet(isPresented: $showsSpeedPicker) { if let player { speedPicker(player) } }
         .sheet(isPresented: $showsPlaylist) { playlistPicker }
         .sheet(isPresented: $showsQuotaPicker) { quotaPicker }
+        .sheet(isPresented: $showsDownloadQueue) { downloadQueue }
+    }
+
+    @ViewBuilder
+    private var downloadQueueBar: some View {
+        let active = cache.activeDownloads
+        if !active.isEmpty || !cache.queuedDownloads.isEmpty {
+            Button { showsDownloadQueue = true } label: {
+                VStack(spacing: 6) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.down.circle")
+                        Text(active.first?.title ?? "Downloads na fila").lineLimit(1)
+                        Spacer()
+                        Text("\(active.count) em andamento · \(cache.queuedDownloads.count) na fila")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    if let current = active.first {
+                        let status = cache.downloadStatus(for: current)
+                        ProgressView(value: Double(status.downloaded), total: Double(max(status.expected, 1)))
+                            .progressViewStyle(.linear)
+                            .tint(BjornDesign.accent)
+                    }
+                }
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary)
+                .padding(.horizontal)
+                .padding(.vertical, 10)
+                .background(.thinMaterial)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Abrir fila de downloads")
+        }
+    }
+
+    private var downloadQueue: some View {
+        NavigationStack {
+            List {
+                if !cache.activeDownloads.isEmpty {
+                    Section("Baixando agora") {
+                        ForEach(cache.activeDownloads) { item in
+                            let status = cache.downloadStatus(for: item)
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(item.title).font(.body.weight(.medium)).lineLimit(1)
+                                ProgressView(value: Double(status.downloaded), total: Double(max(status.expected, 1)))
+                                    .progressViewStyle(.linear)
+                                    .tint(BjornDesign.accent)
+                            }
+                        }
+                    }
+                }
+                if !cache.queuedDownloads.isEmpty {
+                    Section("A seguir") {
+                        ForEach(cache.queuedDownloads) { item in
+                            HStack(spacing: 12) {
+                                Text(item.title).lineLimit(1)
+                                Spacer()
+                                Button("Priorizar") { cache.prioritize(item) }
+                                    .buttonStyle(.bordered)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Downloads")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("OK") { showsDownloadQueue = false } } }
+        }
+        .presentationDetents([.medium, .large])
     }
 
     private var library: some View {
