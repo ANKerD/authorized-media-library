@@ -52,6 +52,7 @@ struct ContentView: View {
     @State private var isScrubbing = false
     @State private var lastSavedPosition = 0.0
     @State private var removalItem: MediaItem?
+    @State private var removalFolder: Folder?
     @State private var folderPath: [Folder] = []
     @Environment(\.scenePhase) private var scenePhase
 
@@ -73,6 +74,9 @@ struct ContentView: View {
         .confirmationDialog("Remover download?", item: $removalItem, titleVisibility: .visible) { item in
             Button("Remover", role: .destructive) { cache.removeDownload(item) }
         } message: { item in Text("\(item.title) não será sincronizado automaticamente novamente.") }
+        .confirmationDialog("Remover downloads da pasta?", item: $removalFolder, titleVisibility: .visible) { folder in
+            Button("Remover", role: .destructive) { folderContents(in: folder).forEach(cache.removeDownload) }
+        } message: { folder in Text("Os downloads em \(folder.name) e suas subpastas serão removidos deste dispositivo.") }
         .sheet(isPresented: $showsSpeedPicker) { if let player { speedPicker(player) } }
     }
 
@@ -275,14 +279,30 @@ struct ContentView: View {
     }
 
     private func folderRow(_ folder: Folder) -> some View {
-        Button { folderPath.append(folder) } label: {
-            HStack {
-                Label(folder.name, systemImage: "folder.fill").foregroundStyle(.primary)
-                Spacer()
-                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+        let contents = folderContents(in: folder)
+        return HStack(spacing: 12) {
+            Button { folderPath.append(folder) } label: { Label(folder.name, systemImage: "folder.fill").foregroundStyle(.primary) }
+                .buttonStyle(.plain)
+            Spacer()
+            Button { Task { await cache.download(contents, allowsCellular: syncMode == "manual") } } label: { Image(systemName: "arrow.down.to.line") }
+                .accessibilityLabel("Baixar \(folder.name) e subpastas")
+                .disabled(contents.isEmpty || (syncMode == "manual" && !allowMobileBulk))
+            if contents.contains(where: { cache.localURL(for: $0) != nil }) {
+                Button(role: .destructive) { removalFolder = folder } label: { Image(systemName: "trash") }
+                    .accessibilityLabel("Remover downloads de \(folder.name) e subpastas")
             }
+            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.borderless)
+    }
+
+    private func folderContents(in folder: Folder) -> [MediaItem] {
+        var folderIDs = Set([folder.id]), pending = [folder.id]
+        while let parentID = pending.popLast() {
+            let childIDs = cache.folders.filter { $0.parent_id == parentID }.map(\.id)
+            folderIDs.formUnion(childIDs); pending.append(contentsOf: childIDs)
+        }
+        return cache.items.filter { $0.folder_id.map(folderIDs.contains) ?? false }
     }
 
     private func mediaRow(_ item: MediaItem) -> some View {
