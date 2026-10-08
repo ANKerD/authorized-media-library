@@ -152,14 +152,7 @@ struct ContentView: View {
                 Text(item.title).font(.title3.weight(.semibold)).lineLimit(2)
                 Text(item.content_type.hasPrefix("video/") ? "Vídeo offline" : "Áudio offline").font(.subheadline).foregroundStyle(.secondary)
             }
-            HStack(spacing: 24) {
-                speedButton()
-                Button { player.seek(to: .zero); player.playImmediately(atRate: Float(speed)) } label: {
-                    BjornActionLabel(title: "Reiniciar", icon: "backward.end.fill")
-                }
-            }
-            .accessibilityElement(children: .contain)
-            .buttonStyle(.borderless)
+            speedControls(player)
         }
     }
 
@@ -177,6 +170,23 @@ struct ContentView: View {
     private func speedButton() -> some View {
         Button { showsSpeedPicker = true } label: {
             BjornActionLabel(title: "\(String(format: "%.1f", speed))x", icon: "gauge.with.dots.needle.50percent")
+        }
+    }
+
+    private func speedControls(_ player: AVPlayer) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Velocidade").font(.subheadline).foregroundStyle(.secondary)
+                Slider(value: Binding(get: { speed }, set: { setSpeed($0, player) }), in: 0.5...4, step: 0.1)
+                Text("\(speed, specifier: "%.1f")x").font(.body.monospacedDigit()).frame(width: 40)
+            }
+            HStack(spacing: 8) {
+                ForEach([1.0, 1.5, 2.0, 3.0], id: \.self) { rate in
+                    Button("\(rate, specifier: "%.2g")x") { setSpeed(rate, player) }
+                        .buttonStyle(.bordered)
+                        .tint(rate == speed ? BjornDesign.accent : .secondary)
+                }
+            }
         }
     }
 
