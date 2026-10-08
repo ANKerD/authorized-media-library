@@ -58,6 +58,7 @@ struct ContentView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .tint(BjornDesign.accent)
         .confirmationDialog("Remover download?", item: $removalItem, titleVisibility: .visible) { item in
             Button("Remover", role: .destructive) { cache.removeDownload(item) }
         } message: { item in Text("\(item.title) não será sincronizado automaticamente novamente.") }
@@ -108,25 +109,26 @@ struct ContentView: View {
     private func playerSection(_ player: AVPlayer, _ item: MediaItem) -> some View {
         Section {
             if item.content_type.hasPrefix("audio/") {
-                if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill() } placeholder: { ProgressView() }.frame(maxWidth: .infinity, minHeight: 180).clipShape(RoundedRectangle(cornerRadius: 16)) }
+                if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill() } placeholder: { ProgressView() }.frame(maxWidth: .infinity, minHeight: 180).clipShape(RoundedRectangle(cornerRadius: BjornDesign.cardCornerRadius)) }
                 else { Label(item.title, systemImage: "waveform").frame(maxWidth: .infinity, minHeight: 180) }
             } else {
                 VideoPlayer(player: player).aspectRatio(16 / 9, contentMode: .fit).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text(item.title).font(.headline).lineLimit(2)
-                Text(item.content_type.hasPrefix("video/") ? "Vídeo offline" : "Áudio offline").font(.caption).foregroundStyle(.secondary)
+                Text(item.title).font(.title3.weight(.semibold)).lineLimit(2)
+                Text(item.content_type.hasPrefix("video/") ? "Vídeo offline" : "Áudio offline").font(.subheadline).foregroundStyle(.secondary)
             }
-            HStack(spacing: 28) {
+            HStack(spacing: 24) {
                 Menu {
                     ForEach([0.5, 1, 1.25, 1.5, 2, 3, 4], id: \.self) { rate in Button("\(rate, specifier: "%.2g")x") { speed = rate; player.playImmediately(atRate: Float(rate)) } }
                 } label: {
-                    VStack(spacing: 6) { Image(systemName: "gauge.with.dots.needle.50percent").frame(width: 42, height: 42).background(.quaternary, in: Circle()); Text("\(speed, specifier: "%.1f")x").font(.caption.monospacedDigit()) }
+                    BjornActionLabel(title: "\(String(format: "%.1f", speed))x", icon: "gauge.with.dots.needle.50percent")
                 }
                 Button { player.seek(to: .zero); player.playImmediately(atRate: Float(speed)) } label: {
-                    VStack(spacing: 6) { Image(systemName: "backward.end.fill").frame(width: 42, height: 42).background(.quaternary, in: Circle()); Text("Reiniciar").font(.caption) }
+                    BjornActionLabel(title: "Reiniciar", icon: "backward.end.fill")
                 }
             }
+            .accessibilityElement(children: .contain)
             .buttonStyle(.borderless)
         }
     }
@@ -139,7 +141,7 @@ struct ContentView: View {
             ForEach(contents) { mediaRow($0) }
         } header: {
             HStack {
-                Text(folder.name).lineLimit(1).truncationMode(.tail)
+                Text(folder.name).textCase(nil).lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 8)
                 Button("Baixar") { Task { await cache.download(contents, allowsCellular: syncMode == "manual") } }
                     .disabled(syncMode == "manual" && !allowMobileBulk)
@@ -151,12 +153,12 @@ struct ContentView: View {
         let download = cache.downloadStatus(for: item)
         return HStack(spacing: 12) {
             if item.content_type.hasPrefix("video/") {
-                if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill() } placeholder: { ProgressView() }.frame(width: 96, height: 54).clipShape(RoundedRectangle(cornerRadius: 8)) }
-                else if let preview = cache.previewURL(for: item) { VideoPreview(url: preview).frame(width: 96, height: 54).clipShape(RoundedRectangle(cornerRadius: 8)) }
+                if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill() } placeholder: { ProgressView() }.frame(width: 96, height: 54).clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
+                else if let preview = cache.previewURL(for: item) { VideoPreview(url: preview).frame(width: 96, height: 54).clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.title).lineLimit(1)
-                Text(downloadLabel(download)).font(.caption).foregroundStyle(.secondary)
+                Text(item.title).font(.body.weight(.medium)).lineLimit(1)
+                Text(downloadLabel(download)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 if download.state == .downloading { ProgressView(value: download.expected > 0 ? Double(download.downloaded) / Double(download.expected) : nil) }
             }
             Spacer()
