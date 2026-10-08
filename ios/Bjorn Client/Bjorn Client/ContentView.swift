@@ -40,6 +40,8 @@ struct ContentView: View {
     @AppStorage("allow-mobile-bulk") private var allowMobileBulk = false
     @State private var player: AVPlayer?
     @State private var playingItem: MediaItem?
+    @State private var preloadedItem: AVPlayerItem?
+    @State private var preloadedID: String?
     @State private var timeObserver: Any?
     @State private var stateObserver: NSKeyValueObservation?
     @State private var endObserver: NSObjectProtocol?
@@ -260,6 +262,7 @@ struct ContentView: View {
             }
         }
         .buttonStyle(.borderless)
+        .listRowBackground(playingItem?.id == item.id ? BjornDesign.accent.opacity(0.12) : Color.clear)
     }
 
     @ViewBuilder
@@ -289,14 +292,18 @@ struct ContentView: View {
     private func play(_ item: MediaItem) async {
         guard let url = cache.localURL(for: item) else { return }
         if item.content_type.hasPrefix("audio/") { try? AVAudioSession.sharedInstance().setCategory(.playback); try? AVAudioSession.sharedInstance().setActive(true) }
+        player?.pause()
         savePosition()
         if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         timeObserver = nil; stateObserver = nil; endObserver = nil
-        let player = AVPlayer(url: url)
+        let playerItem = preloadedID == item.id ? preloadedItem : nil
+        preloadedItem = nil; preloadedID = nil
+        let player = AVPlayer(playerItem: playerItem ?? AVPlayerItem(url: url))
         let position = (try? await cache.resumePosition(for: item)) ?? 0
         cache.markPlayed(item)
         self.player = player; playingItem = item; playbackPosition = position; playbackDuration = 0; lastSavedPosition = position
+        preloadNext(after: item)
         player.seek(to: CMTime(seconds: position, preferredTimescale: 600)) { _ in player.playImmediately(atRate: Float(speed)) }
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [cache] time in
             let seconds = time.seconds
@@ -310,8 +317,23 @@ struct ContentView: View {
             Task { await cache.savePlaybackPosition(for: item, seconds: seconds) }
         }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: player.currentItem, queue: .main) { [cache] _ in
-            Task { @MainActor in cache.markCompleted(item) }
+            Task { @MainActor in
+                cache.markCompleted(item)
+                if let next = nextDownloadedItem(after: item) { await play(next) }
+            }
         }
+    }
+
+    private func nextDownloadedItem(after item: MediaItem) -> MediaItem? {
+        guard let index = cache.items.firstIndex(where: { $0.id == item.id }) else { return nil }
+        return cache.items.dropFirst(index + 1).first { cache.localURL(for: $0) != nil }
+    }
+
+    private func preloadNext(after item: MediaItem) {
+        guard let next = nextDownloadedItem(after: item), let url = cache.localURL(for: next) else { return }
+        let asset = AVURLAsset(url: url)
+        preloadedID = next.id; preloadedItem = AVPlayerItem(asset: asset)
+        Task { _ = try? await asset.load(.isPlayable) }
     }
 
     private func savePosition() {
