@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import Combine
+import Network
 
 struct MediaItem: Codable, Identifiable {
     let id: String
@@ -34,6 +35,22 @@ private struct CachedFile: Codable { let id: String; let server_id: String?; let
 
 private struct DiscoveredServer { let id: String; let endpoint: String }
 
+private final class LocalNetworkPermission {
+    static let shared = LocalNetworkPermission()
+    private var browser: NWBrowser?
+
+    func request() {
+        guard browser == nil else { return }
+        let browser = NWBrowser(for: .bonjour(type: "_bjorn._tcp", domain: "local."), using: .tcp)
+        self.browser = browser
+        browser.start(queue: .main)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            self?.browser?.cancel()
+            self?.browser = nil
+        }
+    }
+}
+
 private final class LocalServerDiscovery: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
     private let browser = NetServiceBrowser()
     private var continuation: CheckedContinuation<[DiscoveredServer], Never>?
@@ -42,7 +59,8 @@ private final class LocalServerDiscovery: NSObject, NetServiceBrowserDelegate, N
     private var endpoints: [String: String] = [:]
 
     func servers() async -> [DiscoveredServer] {
-        await withTaskCancellationHandler {
+        LocalNetworkPermission.shared.request()
+        return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 self.continuation = continuation; browser.delegate = self
                 browser.searchForServices(ofType: "_bjorn._tcp.", inDomain: "local.")
