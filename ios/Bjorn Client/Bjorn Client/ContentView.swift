@@ -62,9 +62,15 @@ private struct VideoPreview: View {
     }
 }
 
+private enum NoticeStyle: Equatable {
+    case neutral, error, success
+    var color: Color { switch self { case .neutral: .black.opacity(0.88); case .error: .red; case .success: .green } }
+}
+
 private struct ConnectionNotice: Equatable {
     let message: String
     let icon: String
+    var style: NoticeStyle = .neutral
 }
 
 private enum AudioVisualizerStyle: String, CaseIterable, Identifiable {
@@ -160,6 +166,7 @@ struct ContentView: View {
     @State private var connectionNotice: ConnectionNotice?
     @State private var lastConnection: LibraryConnection = .unknown
     @State private var noticeID = UUID()
+    @State private var completedInitialLoad = false
     @State private var confirmsCellularSync = false
     @State private var showsQuotaPicker = false
     @State private var selectedQuotaGB = 0
@@ -169,7 +176,8 @@ struct ContentView: View {
 
     private var effectiveCloudToken: String { cloudToken.isEmpty ? Self.bundledTunnelToken : cloudToken }
     private var topNotice: ConnectionNotice? {
-        connectionNotice ?? (cache.isLoading && !cache.items.isEmpty ? .init(message: "Atualizando biblioteca…", icon: "arrow.triangle.2.circlepath") : nil)
+        if cache.connection == .offline { return .init(message: "Você está offline", icon: "wifi.slash", style: .error) }
+        return connectionNotice ?? (completedInitialLoad ? nil : .init(message: "Atualizando biblioteca…", icon: "arrow.triangle.2.circlepath"))
     }
 
     var body: some View {
@@ -198,7 +206,7 @@ struct ContentView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
-                    .background(.black.opacity(0.88), in: Capsule())
+                    .background(topNotice.style.color, in: Capsule())
                     .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
                     .padding(.top, 10)
                     .allowsHitTesting(false)
@@ -316,11 +324,6 @@ struct ContentView: View {
                 } else if cache.connection == .offline && folders.isEmpty && contents.isEmpty {
                     ContentUnavailableView("Sem conexão", systemImage: "wifi.slash", description: Text("Não foi possível conectar ao Bjorn Server e não há arquivos salvos neste dispositivo."))
                 } else {
-                    if cache.connection == .offline {
-                        Label("Offline — mostrando arquivos salvos neste dispositivo", systemImage: "wifi.slash")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
                     ForEach(folders.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) { folder in folderRow(folder) }
                     ForEach(contents) { mediaRow($0) }
                 }
@@ -328,8 +331,13 @@ struct ContentView: View {
             .listStyle(.plain)
             .task(id: "\(apiBase)|\(cloudURLs)|\(effectiveCloudToken)") {
                 while !Task.isCancelled {
+                    let isInitialLoad = !completedInitialLoad
                     let loaded = await cache.load(base: apiBase, cloudURLs: cloudURLs, cloudToken: effectiveCloudToken, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular)
-                    try? await Task.sleep(nanoseconds: loaded ? 5_000_000_000 : 5_000_000_000)
+                    if isInitialLoad {
+                        completedInitialLoad = true
+                        if loaded { showTransientNotice(.init(message: "Biblioteca atualizada", icon: "checkmark.circle", style: .success)) }
+                    }
+                    try? await Task.sleep(nanoseconds: 15_000_000_000)
                 }
             }
             .onChange(of: scenePhase) { phase in
@@ -486,12 +494,15 @@ struct ContentView: View {
         switch (previous, connection) {
         case (.local, .web): notice = .init(message: "Mudou para acesso pela web", icon: "globe")
         case (.web, .local): notice = .init(message: "Mudou para a rede local", icon: "wifi")
-        case (_, .local): notice = .init(message: "Online na rede local", icon: "wifi")
-        case (_, .web): notice = .init(message: "Online pela web", icon: "globe")
-        case (_, .offline): notice = .init(message: "Você está offline", icon: "wifi.slash")
+        case (.offline, .local), (.offline, .web): notice = .init(message: "Online novamente", icon: "wifi", style: .success)
+        case (_, .local), (_, .web), (_, .offline): notice = nil
         case (_, .unknown): notice = nil
         }
         guard let notice else { return }
+        showTransientNotice(notice)
+    }
+
+    private func showTransientNotice(_ notice: ConnectionNotice) {
         connectionNotice = notice
         let id = UUID(); noticeID = id
         Task {
