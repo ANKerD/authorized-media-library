@@ -1,6 +1,6 @@
 import SwiftUI
 
 @main
-struct BjornClientApp: App {
+struct BjornMobileApp: App {
     var body: some Scene { WindowGroup { ContentView() } }
 }

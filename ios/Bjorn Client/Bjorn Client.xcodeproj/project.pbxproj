@@ -7,7 +7,7 @@
 	objects = {
 
 /* Begin PBXFileReference section */
-		9448744A3077232D008A4955 /* Bjorn Client.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Bjorn Client.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		9448744A3077232D008A4955 /* Bjorn Mobile.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Bjorn Mobile.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -51,7 +51,7 @@
 		9448744B3077232D008A4955 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				9448744A3077232D008A4955 /* Bjorn Client.app */,
+				9448744A3077232D008A4955 /* Bjorn Mobile.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -59,9 +59,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		944874493077232D008A4955 /* Bjorn Client */ = {
+		944874493077232D008A4955 /* Bjorn Mobile */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 944874553077232F008A4955 /* Build configuration list for PBXNativeTarget "Bjorn Client" */;
+			buildConfigurationList = 944874553077232F008A4955 /* Build configuration list for PBXNativeTarget "Bjorn Mobile" */;
 			buildPhases = (
 				944874463077232D008A4955 /* Sources */,
 				944874473077232D008A4955 /* Frameworks */,
@@ -72,9 +72,9 @@
 			fileSystemSynchronizedGroups = (
 				9448744C3077232D008A4955 /* Bjorn Client */,
 			);
-			name = "Bjorn Client";
-			productName = "Bjorn Client";
-			productReference = 9448744A3077232D008A4955 /* Bjorn Client.app */;
+			name = "Bjorn Mobile";
+			productName = "Bjorn Mobile";
+			productReference = 9448744A3077232D008A4955 /* Bjorn Mobile.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -106,7 +106,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				944874493077232D008A4955 /* Bjorn Client */,
+				944874493077232D008A4955 /* Bjorn Mobile */,
 			);
 		};
 /* End PBXProject section */
@@ -324,7 +324,7 @@
 			);
 			defaultConfigurationName = Release;
 		};
-		944874553077232F008A4955 /* Build configuration list for PBXNativeTarget "Bjorn Client" */ = {
+		944874553077232F008A4955 /* Build configuration list for PBXNativeTarget "Bjorn Mobile" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				944874563077232F008A4955 /* Debug configuration for PBXNativeTarget "Bjorn Client" */,
