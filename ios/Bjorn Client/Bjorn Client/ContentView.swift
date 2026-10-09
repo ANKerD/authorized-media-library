@@ -820,7 +820,7 @@ struct ContentView: View {
     private func play(_ item: MediaItem, url: URL? = nil) async {
         guard let url = url ?? cache.playbackURL(for: item) else { return }
         #if !os(macOS)
-        try? AVAudioSession.sharedInstance().setCategory(.playback)
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         try? AVAudioSession.sharedInstance().setActive(true)
         #endif
         player?.pause()
@@ -831,6 +831,7 @@ struct ContentView: View {
         let playerItem = preloadedID == item.id ? preloadedItem : nil
         preloadedItem = nil; preloadedID = nil
         let player = AVPlayer(playerItem: playerItem ?? AVPlayerItem(url: url))
+        player.isMuted = false; player.volume = 1
         player.automaticallyWaitsToMinimizeStalling = false
         let position = await cache.resumePosition(for: item)
         cache.markPlayed(item)
