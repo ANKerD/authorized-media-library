@@ -62,6 +62,51 @@ private struct VideoPreview: View {
     }
 }
 
+#if os(macOS)
+private struct VideoSurface: NSViewRepresentable {
+    let player: AVPlayer
+
+    func makeNSView(context: Context) -> PlayerLayerView { PlayerLayerView(player: player) }
+    func updateNSView(_ view: PlayerLayerView, context: Context) { view.player = player }
+
+    final class PlayerLayerView: NSView {
+        var player: AVPlayer { didSet { (layer as? AVPlayerLayer)?.player = player } }
+
+        init(player: AVPlayer) {
+            self.player = player
+            super.init(frame: .zero)
+            wantsLayer = true
+            let playerLayer = AVPlayerLayer(player: player)
+            playerLayer.videoGravity = .resizeAspect
+            layer = playerLayer
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    }
+}
+#else
+private struct VideoSurface: UIViewRepresentable {
+    let player: AVPlayer
+
+    func makeUIView(context: Context) -> PlayerLayerView { PlayerLayerView(player: player) }
+    func updateUIView(_ view: PlayerLayerView, context: Context) { view.player = player }
+
+    final class PlayerLayerView: UIView {
+        override class var layerClass: AnyClass { AVPlayerLayer.self }
+        var player: AVPlayer { didSet { (layer as? AVPlayerLayer)?.player = player } }
+
+        init(player: AVPlayer) {
+            self.player = player
+            super.init(frame: .zero)
+            (layer as? AVPlayerLayer)?.player = player
+            (layer as? AVPlayerLayer)?.videoGravity = .resizeAspect
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    }
+}
+#endif
+
 private enum AudioVisualizerStyle: String, CaseIterable, Identifiable {
     case aurora, orbit, spectrum
     var id: String { rawValue }
@@ -144,6 +189,8 @@ struct ContentView: View {
     @State private var showsSpeedPicker = false
     @State private var showsSpeedValue = false
     @State private var showsPlaylist = false
+    @State private var showsLandscapeControls = true
+    @State private var landscapeControlsID = UUID()
     @State private var playbackPosition = 0.0
     @State private var playbackDuration = 0.0
     @State private var isBuffering = false
@@ -462,14 +509,68 @@ struct ContentView: View {
 
     private func landscapePlayer(_ player: AVPlayer) -> some View {
         ZStack {
-            VideoPlayer(player: player).ignoresSafeArea()
-            VStack {
-                HStack(spacing: 12) { Spacer(); playlistButton(); speedButton() }.padding()
-                Spacer()
-                #if targetEnvironment(simulator)
-                if playbackDuration > 0 { playbackTimeline(player).padding() }
-                #endif
+            Color.black.ignoresSafeArea()
+            VideoSurface(player: player).ignoresSafeArea()
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture { toggleLandscapeControls() }
+            if isBuffering { ProgressView().controlSize(.large).tint(.white) }
+            if showsLandscapeControls {
+                VStack(spacing: 16) {
+                    HStack(spacing: 12) { Spacer(); playlistButton(); speedButton() }
+                    Spacer()
+                    Button { togglePlayback(); showLandscapeControls() } label: {
+                        Image(systemName: player.timeControlStatus == .playing ? "pause.fill" : "play.fill")
+                            .font(.system(size: 30, weight: .medium))
+                            .frame(width: 64, height: 64)
+                            .background(.black.opacity(0.45), in: Circle())
+                    }
+                    .foregroundStyle(.white)
+                    .accessibilityLabel(player.timeControlStatus == .playing ? "Pausar" : "Reproduzir")
+                    Spacer()
+                    if playbackDuration > 0 {
+                        HStack(spacing: 8) {
+                            Text(timeLabel(playbackPosition)).font(.caption.monospacedDigit())
+                            playbackTimeline(player, onEditingChanged: { editing in
+                                if editing { keepLandscapeControlsVisible() }
+                                else { showLandscapeControls() }
+                            })
+                            .tint(.white)
+                            Text(timeLabel(playbackDuration)).font(.caption.monospacedDigit())
+                        }
+                    }
+                }
+                .padding()
+                .foregroundStyle(.white)
+                .transition(.opacity)
             }
+        }
+        .onAppear { showLandscapeControls() }
+        .animation(.easeInOut(duration: 0.2), value: showsLandscapeControls)
+    }
+
+    private func toggleLandscapeControls() {
+        if showsLandscapeControls {
+            landscapeControlsID = UUID()
+            withAnimation { showsLandscapeControls = false }
+        } else {
+            showLandscapeControls()
+        }
+    }
+
+    private func keepLandscapeControlsVisible() {
+        landscapeControlsID = UUID()
+        withAnimation { showsLandscapeControls = true }
+    }
+
+    private func showLandscapeControls() {
+        let id = UUID()
+        landscapeControlsID = id
+        withAnimation { showsLandscapeControls = true }
+        Task {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard landscapeControlsID == id, !isScrubbing else { return }
+            withAnimation { showsLandscapeControls = false }
         }
     }
 
@@ -561,10 +662,11 @@ struct ContentView: View {
         if player.timeControlStatus == .playing { player.rate = Float(speed) }
     }
 
-    private func playbackTimeline(_ player: AVPlayer) -> some View {
+    private func playbackTimeline(_ player: AVPlayer, onEditingChanged: ((Bool) -> Void)? = nil) -> some View {
         GeometryReader { geometry in
             Slider(value: $playbackPosition, in: 0...playbackDuration, onEditingChanged: { editing in
                 isScrubbing = editing
+                onEditingChanged?(editing)
                 if !editing { player.seek(to: CMTime(seconds: playbackPosition, preferredTimescale: 600)) }
             })
             .accessibilityLabel("Posição da reprodução")
