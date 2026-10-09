@@ -667,7 +667,7 @@ struct ContentView: View {
                 HStack(spacing: 12) {
                     Image(systemName: "folder.fill")
                         .font(.title2)
-                        .frame(width: 96, height: 54, alignment: .leading)
+                        .frame(width: 44, height: 44, alignment: .leading)
                     Text(folder.name)
                         .font(.body.weight(.medium))
                         .lineLimit(nil)
@@ -760,9 +760,9 @@ struct ContentView: View {
 
     @ViewBuilder
     private func mediaDetails(_ item: MediaItem, _ download: DownloadStatus) -> some View {
-        if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill() } placeholder: { Color.secondary.opacity(0.1) }.frame(width: 96, height: 54).clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
-        else if item.content_type.hasPrefix("video/"), let preview = cache.previewURL(for: item) { VideoPreview(url: preview).frame(width: 96, height: 54).clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
-        else { Image(systemName: item.content_type.hasPrefix("audio/") ? "waveform" : "film").foregroundStyle(.secondary).frame(width: 96, height: 54).background(.quaternary, in: RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
+        if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill() } placeholder: { Color.secondary.opacity(0.1) }.frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
+        else if item.content_type.hasPrefix("video/"), let preview = cache.previewURL(for: item) { VideoPreview(url: preview).frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
+        else { Image(systemName: item.content_type.hasPrefix("audio/") ? "waveform" : "film").foregroundStyle(.secondary).frame(width: 44, height: 44).background(.quaternary, in: RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
         VStack(alignment: .leading, spacing: 3) {
             Text(item.title)
                 .font(.body.weight(.medium))
