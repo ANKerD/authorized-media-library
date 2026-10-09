@@ -182,12 +182,13 @@ struct ContentView: View {
                         library.tabItem { Label("Biblioteca", systemImage: "folder") }
                         settings.tabItem { Label("Configurações", systemImage: "gearshape") }
                     }
+                    .padding(.top, connectionNotice == nil ? 0 : 56)
                     .safeAreaInset(edge: .bottom, spacing: 0) { downloadQueueBar }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .overlay(alignment: .bottom) {
+        .overlay(alignment: .top) {
             if let connectionNotice {
                 Label(connectionNotice.message, systemImage: connectionNotice.icon)
                     .font(.subheadline.weight(.medium))
@@ -196,9 +197,9 @@ struct ContentView: View {
                     .padding(.vertical, 10)
                     .background(.black.opacity(0.88), in: Capsule())
                     .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
-                    .padding(.bottom, 24)
+                    .padding(.top, 10)
                     .allowsHitTesting(false)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
         .animation(.easeInOut(duration: 0.2), value: connectionNotice)
