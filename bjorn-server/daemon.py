@@ -45,6 +45,10 @@ class LibraryPathInput(BaseModel):
     path: str = "."
 
 
+class AccessInput(BaseModel):
+    path: str
+
+
 class BjornDaemon:
     def __init__(self):
         self.lock = threading.RLock()
@@ -130,6 +134,15 @@ class BjornDaemon:
         root = Path(self.settings().get("root_path", "")).expanduser().resolve()
         if not root.is_dir(): raise ValueError("Escolha uma pasta de mídia válida na UI do Bjorn Server.")
         return root
+
+    def has_access(self, raw: str):
+        path = Path(raw).expanduser().resolve()
+        if not path.is_dir(): raise ValueError("Escolha uma pasta de mídia existente.")
+        try:
+            next(path.iterdir(), None)
+            return {"granted": True}
+        except PermissionError:
+            return {"granted": False}
 
     def relative_path(self, raw: str, allow_root=False) -> Path:
         path = Path(raw.strip())
@@ -286,6 +299,12 @@ def download(payload: DownloadInput):
 @app.get("/api/admin/chrome-profiles")
 def chrome_profiles():
     return {"profiles": daemon.chrome_profiles()}
+
+
+@app.post("/api/admin/access")
+def access(payload: AccessInput):
+    try: return daemon.has_access(payload.path)
+    except ValueError as error: raise HTTPException(422, str(error))
 
 
 @app.post("/api/admin/folders")

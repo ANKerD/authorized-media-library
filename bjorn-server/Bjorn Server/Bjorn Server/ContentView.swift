@@ -58,6 +58,7 @@ private struct LibraryState: Decodable {
     let items: [LibraryItem]
     let tree: [FolderNode]
 }
+private struct DiskAccess: Decodable { let granted: Bool }
 
 @MainActor
 private final class ServerModel: ObservableObject {
@@ -70,6 +71,7 @@ private final class ServerModel: ObservableObject {
     @Published var folderTree: [FolderNode] = []
     @Published var selectedFolder = "."
     @Published var libraryError: String?
+    @Published var diskAccess: Bool?
     @Published var isRunning = false
     @Published var isWorking = false
     @Published var error: String?
@@ -93,6 +95,7 @@ private final class ServerModel: ObservableObject {
             status = state.download_status.isEmpty ? (state.running ? "Biblioteca online" : "Biblioteca parada") : state.download_status
             let profiles: ChromeProfiles = try await request("chrome-profiles")
             chromeProfiles = profiles.profiles
+            await checkDiskAccess()
             await refreshLibrary()
         } catch {
             status = "Daemon não instalado ou iniciando"
@@ -119,7 +122,14 @@ private final class ServerModel: ObservableObject {
         }
     }
 
-    func saveAndStart() async { await work("Salvando biblioteca…") { let _: Status = try await request("config", method: "PUT", body: try JSONEncoder().encode(configuration)) } }
+    func saveAndStart() async {
+        await checkDiskAccess()
+        guard diskAccess != false else {
+            error = "Conceda Acesso Total ao Disco ao runtime do Bjorn Server antes de iniciar a biblioteca."
+            return
+        }
+        await work("Salvando biblioteca…") { let _: Status = try await request("config", method: "PUT", body: try JSONEncoder().encode(configuration)) }
+    }
     func stop() async { await work("Parando biblioteca…") { let _: Status = try await request("stop", method: "POST") } }
     func restart() async { await work("Reiniciando daemon…") { let _: Restart = try await request("restart", method: "POST"); try await Task.sleep(for: .seconds(1)) } }
     func download() async { await work("Enviando para a fila…") { let _: Status = try await request("download", method: "POST", body: try JSONEncoder().encode(["url": youtubeURL])) } }
@@ -144,6 +154,14 @@ private final class ServerModel: ObservableObject {
             folderTree = library.tree
             libraryError = nil
         } catch { libraryError = error.localizedDescription }
+    }
+
+    func checkDiskAccess() async {
+        guard !configuration.root_path.isEmpty else { diskAccess = nil; return }
+        do {
+            let access: DiskAccess = try await request("access", method: "POST", body: try JSONEncoder().encode(["path": configuration.root_path]))
+            diskAccess = access.granted
+        } catch { diskAccess = nil }
     }
 
     private struct Restart: Decodable { let ok: Bool }
@@ -214,6 +232,8 @@ struct ContentView: View {
                     .foregroundStyle(model.isRunning ? .green : .secondary)
             }
 
+            diskAccessStep
+
             Form {
                 LabeledContent("Pasta de mídia") {
                     HStack {
@@ -282,6 +302,27 @@ struct ContentView: View {
                 Button("Tentar novamente") { model.youtubeURL = download.url; Task { await model.download() } }
             }
             Spacer()
+        }
+    }
+
+    private var diskAccessStep: some View {
+        GroupBox("1. Permita o acesso aos arquivos") {
+            HStack(spacing: 12) {
+                Image(systemName: model.diskAccess == true ? "checkmark.shield.fill" : "lock.shield")
+                    .font(.title2)
+                    .foregroundStyle(model.diskAccess == true ? .green : .orange)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(model.diskAccess == true ? "Acesso ao disco confirmado" : "Acesso Total ao Disco é necessário")
+                        .fontWeight(.semibold)
+                    Text(model.diskAccess == true ? "O daemon consegue ler a pasta selecionada." : "O macOS exige que você confirme esta permissão na tela do sistema antes de iniciar o daemon.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Abrir permissões") { openDiskAccess() }
+                Button { Task { await model.checkDiskAccess() } } label: { Image(systemName: "arrow.clockwise") }
+                    .help("Verificar acesso")
+            }
+            .padding(.vertical, 4)
         }
     }
 
@@ -370,6 +411,13 @@ struct ContentView: View {
     private func chooseFolder() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false; panel.canChooseDirectories = true; panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK { model.configuration.root_path = panel.url?.path ?? model.configuration.root_path }
+        if panel.runModal() == .OK {
+            model.configuration.root_path = panel.url?.path ?? model.configuration.root_path
+            Task { await model.checkDiskAccess() }
+        }
+    }
+
+    private func openDiskAccess() {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
     }
 }
