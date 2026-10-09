@@ -62,17 +62,6 @@ private struct VideoPreview: View {
     }
 }
 
-private enum NoticeStyle: Equatable {
-    case neutral, error, success
-    var color: Color { switch self { case .neutral: .black.opacity(0.88); case .error: .red; case .success: .green } }
-}
-
-private struct ConnectionNotice: Equatable {
-    let message: String
-    let icon: String
-    var style: NoticeStyle = .neutral
-}
-
 private enum AudioVisualizerStyle: String, CaseIterable, Identifiable {
     case aurora, orbit, spectrum
     var id: String { rawValue }
@@ -163,10 +152,6 @@ struct ContentView: View {
     @State private var removalItem: MediaItem?
     @State private var removalFolder: Folder?
     @State private var folderPath: [Folder] = []
-    @State private var connectionNotice: ConnectionNotice?
-    @State private var lastConnection: LibraryConnection = .unknown
-    @State private var noticeID = UUID()
-    @State private var completedInitialLoad = false
     @State private var confirmsCellularSync = false
     @State private var showsQuotaPicker = false
     @State private var selectedQuotaGB = 0
@@ -175,11 +160,6 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     private var effectiveCloudToken: String { cloudToken.isEmpty ? Self.bundledTunnelToken : cloudToken }
-    private var topNotice: ConnectionNotice? {
-        if cache.connection == .offline { return .init(message: "Você está offline", icon: "wifi.slash", style: .error) }
-        return connectionNotice ?? (completedInitialLoad ? nil : .init(message: "Atualizando biblioteca…", icon: "arrow.triangle.2.circlepath"))
-    }
-
     var body: some View {
 #if TRUST_ANCHOR
         ContentUnavailableView("Pronto", systemImage: "checkmark.shield", description: Text("Este app mantém o perfil de desenvolvedor ativo neste iPhone."))
@@ -193,29 +173,12 @@ struct ContentView: View {
                         library.tabItem { Label("Biblioteca", systemImage: "folder") }
                         settings.tabItem { Label("Configurações", systemImage: "gearshape") }
                     }
-                    .padding(.top, 56)
                     .safeAreaInset(edge: .bottom, spacing: 0) { downloadQueueBar }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .overlay(alignment: .top) {
-            if let topNotice {
-                Label(topNotice.message, systemImage: topNotice.icon)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(topNotice.style.color, in: Capsule())
-                    .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
-                    .padding(.top, 10)
-                    .allowsHitTesting(false)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
-        }
-        .animation(.easeInOut(duration: 0.2), value: topNotice)
         .tint(BjornDesign.accent)
-        .onChange(of: cache.connection) { showConnectionNotice($0) }
         .onChange(of: cache.downloads) { _ in
             guard let id = playWhenReadyID, let item = cache.items.first(where: { $0.id == id }) else { return }
             switch cache.downloadStatus(for: item).state {
@@ -338,12 +301,7 @@ struct ContentView: View {
             }
             .task(id: "\(apiBase)|\(cloudURLs)|\(effectiveCloudToken)") {
                 while !Task.isCancelled {
-                    let isInitialLoad = !completedInitialLoad
-                    let loaded = await cache.load(base: apiBase, cloudURLs: cloudURLs, cloudToken: effectiveCloudToken, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular)
-                    if isInitialLoad {
-                        completedInitialLoad = true
-                        if loaded { showTransientNotice(.init(message: "Biblioteca atualizada", icon: "checkmark.circle", style: .success)) }
-                    }
+                    await cache.load(base: apiBase, cloudURLs: cloudURLs, cloudToken: effectiveCloudToken, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular)
                     try? await Task.sleep(nanoseconds: 15_000_000_000)
                 }
             }
@@ -499,31 +457,6 @@ struct ContentView: View {
                 Text(item.title).font(.title3.weight(.semibold)).lineLimit(2)
             }
             speedControls(player)
-        }
-    }
-
-    private func showConnectionNotice(_ connection: LibraryConnection) {
-        let previous = lastConnection
-        lastConnection = connection
-        let notice: ConnectionNotice?
-        switch (previous, connection) {
-        case (.local, .web): notice = .init(message: "Mudou para acesso pela web", icon: "globe")
-        case (.web, .local): notice = .init(message: "Mudou para a rede local", icon: "wifi")
-        case (.offline, .local), (.offline, .web): notice = .init(message: "Online novamente", icon: "wifi", style: .success)
-        case (_, .local), (_, .web), (_, .offline): notice = nil
-        case (_, .unknown): notice = nil
-        }
-        guard let notice else { return }
-        showTransientNotice(notice)
-    }
-
-    private func showTransientNotice(_ notice: ConnectionNotice) {
-        connectionNotice = notice
-        let id = UUID(); noticeID = id
-        Task {
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            guard noticeID == id else { return }
-            connectionNotice = nil
         }
     }
 
