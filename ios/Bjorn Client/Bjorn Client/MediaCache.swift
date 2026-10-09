@@ -172,10 +172,14 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             }
             if !cloudToken.isEmpty {
                 for cloudBase in cloudBases {
-                    for id in await availableTunnelIDs(at: cloudBase) where nextRoutes[id] == nil {
-                    let base = cloudBase + "/api/tunnel/" + id
-                    if let library = try? await fetchLibrary(at: base, usesTunnel: true) {
-                        catalogues.append(library); nextRoutes[library.server_id] = .init(base: base, usesTunnel: true, controlBase: cloudBase)
+                    for id in await availableTunnelIDs(at: cloudBase) {
+                        if let route = nextRoutes[id] {
+                            nextRoutes[id] = .init(base: route.base, usesTunnel: false, controlBase: cloudBase)
+                            continue
+                        }
+                        let base = cloudBase + "/api/tunnel/" + id
+                        if let library = try? await fetchLibrary(at: base, usesTunnel: true) {
+                            catalogues.append(library); nextRoutes[library.server_id] = .init(base: base, usesTunnel: true, controlBase: cloudBase)
                     }
                     }
                 }
