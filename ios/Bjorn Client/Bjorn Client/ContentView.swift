@@ -35,6 +35,63 @@ private struct ConnectionNotice: Equatable {
     let icon: String
 }
 
+private enum AudioVisualizerStyle: String, CaseIterable, Identifiable {
+    case aurora, orbit, spectrum
+    var id: String { rawValue }
+    var title: String { switch self { case .aurora: "Aurora"; case .orbit: "Órbita"; case .spectrum: "Espectro" } }
+    var icon: String { switch self { case .aurora: "wave.3.right"; case .orbit: "circle.hexagongrid"; case .spectrum: "chart.bar.xaxis" } }
+}
+
+private struct AudioVisualizer: View {
+    let style: AudioVisualizerStyle
+    let isPlaying: Bool
+    let position: Double
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: !isPlaying)) { timeline in
+            Canvas { context, size in
+                let time = position + (isPlaying ? timeline.date.timeIntervalSinceReferenceDate : 0)
+                let frame = CGRect(origin: .zero, size: size)
+                context.fill(Path(frame), with: .linearGradient(Gradient(colors: [.black, .indigo.opacity(0.85), .cyan.opacity(0.5)]), startPoint: .zero, endPoint: CGPoint(x: size.width, y: size.height)))
+                switch style {
+                case .aurora:
+                    for band in 0..<5 {
+                        var path = Path(); let offset = Double(band) * 0.8
+                        path.move(to: CGPoint(x: 0, y: size.height))
+                        for x in stride(from: 0.0, through: size.width, by: 8) {
+                            let y = size.height * 0.55 + sin(x / 42 + time * 2 + offset) * (20 + CGFloat(band) * 9) + cos(x / 19 - time + offset) * 12
+                            path.addLine(to: CGPoint(x: x, y: y))
+                        }
+                        path.addLine(to: CGPoint(x: size.width, y: size.height)); path.closeSubpath()
+                        context.fill(path, with: .color([Color.cyan, .mint, .purple, .pink, .blue][band].opacity(0.24)))
+                    }
+                case .orbit:
+                    let center = CGPoint(x: size.width / 2, y: size.height / 2)
+                    for ring in 1...5 {
+                        let radius = min(size.width, size.height) * CGFloat(ring) / 11
+                        context.stroke(Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)), with: .color(.cyan.opacity(0.18)), lineWidth: 1)
+                    }
+                    for point in 0..<28 {
+                        let angle = Double(point) / 28 * .pi * 2 + time * (point.isMultiple(of: 2) ? 0.9 : -0.65)
+                        let radius = min(size.width, size.height) * (0.18 + 0.24 * (0.5 + 0.5 * sin(time * 2 + Double(point))))
+                        let dot = CGPoint(x: center.x + cos(angle) * radius, y: center.y + sin(angle) * radius)
+                        context.fill(Path(ellipseIn: CGRect(x: dot.x - 3, y: dot.y - 3, width: 6, height: 6)), with: .color(.mint.opacity(0.8)))
+                    }
+                case .spectrum:
+                    for bar in 0..<36 {
+                        let height = size.height * (0.12 + 0.7 * abs(sin(time * 2.6 + Double(bar) * 0.43)))
+                        let width = size.width / 52
+                        let x = size.width * CGFloat(bar + 8) / 52
+                        let rect = CGRect(x: x, y: (size.height - height) / 2, width: width, height: height)
+                        context.fill(Path(roundedRect: rect, cornerRadius: width / 2), with: .color(Color(hue: Double(bar) / 45 + 0.48, saturation: 0.8, brightness: 1).opacity(0.85)))
+                    }
+                }
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 struct ContentView: View {
     private static let bundledTunnelToken: String = {
         let token = Bundle.main.object(forInfoDictionaryKey: "BjornTunnelToken") as? String ?? ""
@@ -56,6 +113,7 @@ struct ContentView: View {
     @State private var stateObserver: NSKeyValueObservation?
     @State private var endObserver: NSObjectProtocol?
     @State private var speed = 1.0
+    @AppStorage("audio-visualizer") private var audioVisualizer = AudioVisualizerStyle.aurora.rawValue
     @State private var showsSpeedPicker = false
     @State private var showsSpeedValue = false
     @State private var showsPlaylist = false
@@ -328,12 +386,24 @@ struct ContentView: View {
         Section {
             if item.content_type.hasPrefix("audio/") {
                 Button { togglePlayback() } label: {
-                    if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill() } placeholder: { Color.secondary.opacity(0.1) }.frame(maxWidth: .infinity, minHeight: 180).clipShape(RoundedRectangle(cornerRadius: BjornDesign.cardCornerRadius)) }
-                    else { Label(item.title, systemImage: "waveform").frame(maxWidth: .infinity, minHeight: 180) }
+                    ZStack {
+                        if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill().blur(radius: 16).opacity(0.35) } placeholder: { Color.black } }
+                        AudioVisualizer(style: AudioVisualizerStyle(rawValue: audioVisualizer) ?? .aurora, isPlaying: player.timeControlStatus == .playing, position: playbackPosition)
+                        Image(systemName: player.timeControlStatus == .playing ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 52)).symbolRenderingMode(.hierarchical).foregroundStyle(.white)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 180)
+                    .clipShape(RoundedRectangle(cornerRadius: BjornDesign.cardCornerRadius))
                 }
                 .buttonStyle(.plain)
                 .contentShape(Rectangle())
                 .accessibilityLabel(player.timeControlStatus == .playing ? "Pausar" : "Reproduzir")
+                Menu {
+                    Picker("Visualizador", selection: $audioVisualizer) {
+                        ForEach(AudioVisualizerStyle.allCases) { style in Label(style.title, systemImage: style.icon).tag(style.rawValue) }
+                    }
+                } label: {
+                    Label("Visualizador", systemImage: (AudioVisualizerStyle(rawValue: audioVisualizer) ?? .aurora).icon)
+                }
                 if playbackDuration > 0 { playbackTimeline(player) }
             } else {
                 ZStack(alignment: .bottom) {
