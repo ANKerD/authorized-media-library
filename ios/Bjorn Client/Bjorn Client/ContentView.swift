@@ -998,8 +998,9 @@ struct ContentView: View {
         }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: player.currentItem, queue: .main) { [cache] _ in
             Task { @MainActor in
-                await cache.savePlaybackPosition(for: item, seconds: 0)
-                cache.markCompleted(item)
+                let duration = player.currentItem?.duration.seconds ?? 0
+                await cache.savePlaybackPosition(for: item, seconds: duration, duration: duration)
+                cache.markCompleted(item, duration: duration)
                 if let next = nextPlayableItem(after: item) { await playOrStream(next) }
             }
         }

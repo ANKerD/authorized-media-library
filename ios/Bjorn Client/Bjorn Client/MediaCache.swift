@@ -159,6 +159,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             guard let seconds = seconds as? Double, let duration = durations[id] as? Double, duration > 0 else { return nil }
             return (id, min(seconds / duration, 1))
         })
+        for file in files where file.completedAt != nil { watchedProgress[file.id] = 1 }
         removeExpiredDownloads()
         for file in files where fm.fileExists(atPath: file.path) { downloads[file.id] = DownloadStatus(state: .downloaded, downloaded: file.size, expected: file.size) }
         restoreDownloadStatus(from: wifiSession); restoreDownloadStatus(from: cellularSession)
@@ -280,7 +281,15 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         files[index].accessedAt = .now; saveMetadata()
     }
 
-    func markCompleted(_ item: MediaItem) {
+    func markCompleted(_ item: MediaItem, duration: Double? = nil) {
+        if let duration, duration.isFinite, duration > 0 {
+            var progress = UserDefaults.standard.dictionary(forKey: progressKey) ?? [:]
+            progress[item.id] = max(progress[item.id] as? Double ?? 0, duration)
+            UserDefaults.standard.set(progress, forKey: progressKey)
+            var durations = UserDefaults.standard.dictionary(forKey: playbackDurationKey) ?? [:]
+            durations[item.id] = duration
+            UserDefaults.standard.set(durations, forKey: playbackDurationKey)
+        }
         watchedProgress[item.id] = 1
         guard let index = files.firstIndex(where: { $0.id == item.id }) else { return }
         files[index].completedAt = .now; files[index].accessedAt = .now
