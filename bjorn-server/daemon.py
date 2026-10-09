@@ -223,11 +223,15 @@ class BjornDaemon:
         self.download_state = {"state": "prefetching", "url": url, "audio_only": audio_only, "message": self.download_status, "progress": 0, "logs": []}
         threading.Thread(target=self._download, args=(root, url, audio_only), daemon=True).start()
 
+    def ffmpeg_path(self):
+        return shutil.which("ffmpeg") or next((str(path) for path in (Path("/opt/homebrew/bin/ffmpeg"), Path("/usr/local/bin/ffmpeg")) if path.is_file()), None)
+
     def yt_dlp_command(self, profile: str, audio_only=False):
+        ffmpeg = self.ffmpeg_path()
         if audio_only:
-            if not shutil.which("ffmpeg"): raise ValueError("O download apenas de áudio requer o ffmpeg instalado.")
-            command = [PYTHON, "-m", "yt_dlp", "--no-warnings", "--format", "bestaudio[ext=m4a]/bestaudio", "--extract-audio", "--audio-format", "m4a"]
-        elif shutil.which("ffmpeg"):
+            if not ffmpeg: raise ValueError("O download apenas de áudio requer o ffmpeg instalado.")
+            command = [PYTHON, "-m", "yt_dlp", "--no-warnings", "--ffmpeg-location", ffmpeg, "--format", "bestaudio[ext=m4a]/bestaudio", "--extract-audio", "--audio-format", "m4a"]
+        elif ffmpeg:
             command = [PYTHON, "-m", "yt_dlp", "--no-warnings", "--format", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]", "--merge-output-format", "mp4"]
         else:
             command = [PYTHON, "-m", "yt_dlp", "--no-warnings", "--format", "best[ext=mp4][vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]"]
