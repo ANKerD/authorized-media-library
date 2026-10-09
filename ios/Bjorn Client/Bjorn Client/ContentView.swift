@@ -408,10 +408,24 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("0.5").font(.body.monospacedDigit()).foregroundStyle(.secondary)
-                Slider(value: Binding(get: { speed }, set: { setSpeed($0, player) }), in: 0.5...4, step: 0.05, onEditingChanged: { showsSpeedValue = $0 })
-                    .overlay(alignment: .top) {
-                        if showsSpeedValue { Text("\(speed, specifier: "%.1f")x").font(.caption.monospacedDigit()).padding(.horizontal, 8).padding(.vertical, 4).background(.thinMaterial, in: Capsule()).offset(y: -32).allowsHitTesting(false) }
+                GeometryReader { geometry in
+                    ZStack(alignment: .leading) {
+                        Slider(value: Binding(get: { speed }, set: { setSpeed($0, player) }), in: 0.5...4, step: 0.05, onEditingChanged: { editing in
+                            withAnimation(.easeOut(duration: 0.18)) { showsSpeedValue = editing }
+                        })
+                        if showsSpeedValue {
+                            Text("\(speed, specifier: "%.1f")x")
+                                .font(.caption.monospacedDigit())
+                                .frame(width: 44)
+                                .padding(.vertical, 4)
+                                .background(.thinMaterial, in: Capsule())
+                                .offset(x: ((speed - 0.5) / 3.5) * (geometry.size.width - 28) - 8, y: -32)
+                                .transition(.opacity)
+                                .allowsHitTesting(false)
+                        }
                     }
+                }
+                .frame(height: 24)
                 Text("4x").font(.body.monospacedDigit()).frame(width: 40)
             }
             .padding(.bottom, 8)
