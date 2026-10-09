@@ -24,7 +24,11 @@ Na primeira inicialização, o app cria seu ambiente Python local e instala o mo
 
 ### Fallback remoto pelo Cloud Run
 
-O relay requer uma configuração única de pareamento. Gere um ID e uma chave, mantenha a mesma chave no Cloud Run, no Bjorn Server e no iPhone:
+O relay é automático para um Bjorn Client provisionado: o app tenta Bonjour primeiro e consulta o Cloud Run quando a descoberta local falha. O Mac só abre uma conexão WebSocket **de saída**; não exponha a porta `8081` na internet.
+
+#### Configuração inicial do relay
+
+O relay requer uma chave compartilhada. Gere-a uma vez, configure-a no Cloud Run e guarde-a no Keychain do Mac — nunca no repositório:
 
 ```bash
 export BJORN_TUNNEL_ID="$(uuidgen | tr '[:upper:]' '[:lower:]')"
@@ -32,10 +36,49 @@ export BJORN_TUNNEL_SECRET="$(openssl rand -hex 32)"
 gcloud run deploy authorized-media-library --image=SEU_IMAGE --region=southamerica-east1 --allow-unauthenticated --min-instances=1 --max-instances=1 --timeout=3600 --set-env-vars="BJORN_TUNNEL_SECRET=$BJORN_TUNNEL_SECRET"
 ```
 
-No Bjorn Server, preencha **URL do Cloud Run**, **ID do servidor** e **Chave do túnel** antes de iniciar. A chave fica no Keychain do macOS; as demais configurações ficam em `~/Library/Application Support/Bjorn Server`. No iPhone, informe uma ou mais URLs do Cloud Run e a chave: os servidores online são descobertos automaticamente. O servidor reconecta automaticamente após uma queda ou reciclagem do Cloud Run.
+#### Configuração do Bjorn Server
+
+Abra o Bjorn Server e preencha **URL do Cloud Run**, **ID do servidor** e **Chave do túnel** antes de iniciar. O app salva a URL, ID e pasta em `~/Library/Application Support/Bjorn Server/settings.json` (sem a chave); a chave fica no Keychain do macOS. Em reinicializações futuras basta abrir o Bjorn Server e escolher **Iniciar servidor**. O túnel reconecta automaticamente após uma queda ou reciclagem do Cloud Run.
+
+Para configurar uma instalação sem abrir a tela novamente, use o mesmo ID para o Keychain e para as variáveis do processo:
+
+```bash
+security add-generic-password -U -s 'Bjorn Server Tunnel' -a "$BJORN_TUNNEL_ID" -w "$BJORN_TUNNEL_SECRET"
+cd bjorn-server
+CONTROL_PLANE_URL='https://SEU-RELAY.run.app' \
+BJORN_TUNNEL_ID="$BJORN_TUNNEL_ID" \
+BJORN_TUNNEL_SECRET="$(security find-generic-password -s 'Bjorn Server Tunnel' -a "$BJORN_TUNNEL_ID" -w)" \
+MEDIA_ROOT='/caminho/para/midias' \
+python3 bjorn_server.py
+```
+
+#### Provisionamento automático do Bjorn Client
+
+O URL oficial do relay já vem como padrão no cliente. Para não pedir chave ao usuário, injete a chave apenas no build pessoal; `Info.plist` usa `$(BJORN_TUNNEL_TOKEN)`, portanto nenhum segredo é versionado:
+
+```bash
+export BJORN_TUNNEL_TOKEN="$(security find-generic-password -s 'Bjorn Server Tunnel' -a "$BJORN_TUNNEL_ID" -w)"
+xcodebuild -project 'ios/Bjorn Client/Bjorn Client.xcodeproj' \
+  -scheme 'Bjorn Client' -configuration Debug \
+  -destination 'platform=iOS,name=SEU_IPHONE' \
+  BJORN_TUNNEL_TOKEN="$BJORN_TUNNEL_TOKEN" build
+```
+
+Não distribua esse `.app` ou IPA: esse build contém a credencial do relay. Para um cliente não provisionado, mantenha a URL e a chave na tela **Acesso remoto**. Uma vez conectado, ele descobre automaticamente todos os servidores online daquele relay.
+
+#### Verificação
+
+Com o Bjorn Server iniciado, confirme que o Cloud Run enxerga o túnel e consegue buscar a biblioteca. O retorno deve conter o seu ID e uma resposta JSON da biblioteca:
+
+```bash
+curl --get --data-urlencode "token=$(security find-generic-password -s 'Bjorn Server Tunnel' -a "$BJORN_TUNNEL_ID" -w)" \
+  'https://SEU-RELAY.run.app/api/tunnels'
+curl --get --data-urlencode "token=$(security find-generic-password -s 'Bjorn Server Tunnel' -a "$BJORN_TUNNEL_ID" -w)" \
+  "https://SEU-RELAY.run.app/api/tunnel/$BJORN_TUNNEL_ID/api/library"
+```
 
 No Bjorn Server, informe uma URL de vídeo, Short ou playlist pública/não listada do YouTube no campo **YouTube** e escolha **Baixar vídeo ou playlist**. O app pede confirmação e executa `yt-dlp` localmente; os arquivos ficam na pasta de mídia escolhida e entram na biblioteca automaticamente.
 
 ## Bjorn Client (iOS)
 
-Não é preciso preencher nada em **Configurações** para a rede local: o app encontra o Bjorn Server automaticamente por Bonjour. O campo de servidor manual é uma alternativa para VPNs ou redes que bloqueiam multicast. Em outra rede, informe as URLs do Cloud Run e a chave do túnel. O aplicativo baixa arquivos de vídeo e áudio diretamente na LAN, ou através do relay autenticado. O diretório [`ios/`](ios/README.md) descreve as limitações de tarefas em background.
+Não é preciso preencher nada em **Configurações** para a rede local: o app encontra o Bjorn Server automaticamente por Bonjour. O campo de servidor manual é uma alternativa para VPNs ou redes que bloqueiam multicast. Um build provisionado também usa o Cloud Run automaticamente quando Bonjour não encontra um servidor; builds sem chave continuam podendo configurar **Acesso remoto** manualmente. O aplicativo baixa arquivos de vídeo e áudio diretamente na LAN, ou através do relay autenticado. O diretório [`ios/`](ios/README.md) descreve as limitações de tarefas em background.
