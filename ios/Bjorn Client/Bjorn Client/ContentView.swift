@@ -329,6 +329,13 @@ struct ContentView: View {
                 }
             }
             .listStyle(.plain)
+            .toolbar {
+                #if os(macOS)
+                ToolbarItem { connectionStatusIcon }
+                #else
+                ToolbarItem(placement: .topBarTrailing) { connectionStatusIcon }
+                #endif
+            }
             .task(id: "\(apiBase)|\(cloudURLs)|\(effectiveCloudToken)") {
                 while !Task.isCancelled {
                     let isInitialLoad = !completedInitialLoad
@@ -347,6 +354,14 @@ struct ContentView: View {
             .onChange(of: syncOnWiFi) { enabled in if enabled { cache.syncDesiredDownloads(allowsCellular: syncOnCellular) } }
             .onChange(of: syncOnCellular) { enabled in if enabled { cache.syncDesiredDownloads(allowsCellular: true) } }
         }
+    }
+
+    private var connectionStatusIcon: some View {
+        let offline = cache.connection == .offline
+        Image(systemName: offline ? "wifi.slash" : "wifi")
+            .foregroundStyle(offline ? .red : cache.connection == .unknown ? .secondary : .green)
+            .symbolRenderingMode(.hierarchical)
+            .accessibilityLabel(offline ? "Sem conexão" : "Conectado")
     }
 
     private var settings: some View {
