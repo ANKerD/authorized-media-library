@@ -721,6 +721,12 @@ struct ContentView: View {
     private func folderRow(_ folder: Folder) -> some View {
         let contents = folderContents(in: folder)
         let downloadedCount = contents.count { cache.localURL(for: $0) != nil }
+        let allContentsScheduled = !contents.isEmpty && contents.allSatisfy {
+            switch cache.downloadStatus(for: $0).state {
+            case .queued, .downloading, .downloaded: true
+            case .notDownloaded, .failed: false
+            }
+        }
         return HStack(spacing: 8) {
             Button { folderPath.append(folder) } label: {
                 HStack(spacing: 12) {
@@ -743,7 +749,7 @@ struct ContentView: View {
                     .font(.title3.weight(.light))
                     .frame(width: 44, height: 44)
             }
-            if downloadedCount < contents.count {
+            if !allContentsScheduled {
                 Button { Task { await cache.download(contents, allowsCellular: true) } } label: { Image(systemName: "arrow.down.to.line").frame(width: 44, height: 44) }
                     .accessibilityLabel("Baixar \(folder.name) e subpastas")
                     .disabled(contents.isEmpty)
@@ -751,7 +757,7 @@ struct ContentView: View {
             }
             Menu {
                 Button { folderPath.append(folder) } label: { Label("Abrir", systemImage: "folder") }
-                if downloadedCount < contents.count { Button { Task { await cache.download(contents, allowsCellular: true) } } label: { Label("Baixar tudo", systemImage: "arrow.down.to.line") }.disabled(contents.isEmpty) }
+                if !allContentsScheduled { Button { Task { await cache.download(contents, allowsCellular: true) } } label: { Label("Baixar tudo", systemImage: "arrow.down.to.line") } }
                 if downloadedCount > 0 { Button(role: .destructive) { removalFolder = folder } label: { Label("Remover downloads", systemImage: "trash") } }
             } label: { Image(systemName: "ellipsis.vertical").foregroundStyle(.tertiary).frame(width: 44, height: 44) }
                 .accessibilityLabel("Opções de \(folder.name)")
