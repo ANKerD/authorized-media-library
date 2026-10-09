@@ -37,7 +37,7 @@ private struct ConnectionNotice: Equatable {
 struct ContentView: View {
     @StateObject private var cache = MediaCache()
     @AppStorage("api-base") private var apiBase = ""
-    @AppStorage("cloud-base") private var cloudBase = ""
+    @AppStorage("cloud-base") private var cloudBase = "https://authorized-media-library-kxk5khqb4q-rj.a.run.app"
     @AppStorage("cloud-node-id") private var cloudNodeID = ""
     @AppStorage("cloud-token") private var cloudToken = ""
     @AppStorage("quota-mb") private var quotaMB = 0
