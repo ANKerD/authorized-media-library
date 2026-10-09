@@ -656,7 +656,7 @@ struct ContentView: View {
     private func seek(_ player: AVPlayer, at seconds: Double) {
         playbackPosition = seconds
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
-        if let item = playingItem { Task { await cache.savePlaybackPosition(for: item, seconds: seconds) } }
+        if let item = playingItem { Task { await cache.savePlaybackPosition(for: item, seconds: seconds, duration: playbackDuration) } }
     }
 
     private func timeLabel(_ seconds: Double) -> String {
@@ -817,6 +817,18 @@ struct ContentView: View {
                     .progressViewStyle(.linear)
                     .tint(BjornDesign.accent)
                     .accessibilityLabel(download.expected > 0 ? "Baixando \(Int(Double(download.downloaded) / Double(download.expected) * 100))%" : "Baixando")
+            } else if cache.watchedProgress(for: item) >= 0.9 {
+                Text("Visto")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(.secondary.opacity(0.12), in: Capsule())
+            } else if cache.watchedProgress(for: item) > 0 {
+                ProgressView(value: cache.watchedProgress(for: item))
+                    .progressViewStyle(.linear)
+                    .tint(.secondary)
+                    .accessibilityLabel("Assistido \(Int(cache.watchedProgress(for: item) * 100))%")
             }
             if playWhenReadyID == item.id { Text("Reproduzir assim que baixar").font(.caption).foregroundStyle(.secondary) }
         }
@@ -900,13 +912,13 @@ struct ContentView: View {
             guard seconds.isFinite else { return }
             if !isScrubbing { playbackPosition = seconds; playbackDuration = duration.isFinite ? duration : 0 }
             updateNowPlaying(item, player: player)
-            if seconds - lastSavedPosition >= 10 { lastSavedPosition = seconds; Task { await cache.savePlaybackPosition(for: item, seconds: seconds) } }
+            if seconds - lastSavedPosition >= 10 { lastSavedPosition = seconds; Task { await cache.savePlaybackPosition(for: item, seconds: seconds, duration: duration) } }
         }
         stateObserver = player.observe(\.timeControlStatus, options: [.new]) { [cache, weak player] _, change in
             guard let player else { return }
             Task { @MainActor in
                 isBuffering = change.newValue == .waitingToPlayAtSpecifiedRate
-                if change.newValue == .paused { await cache.savePlaybackPosition(for: item, seconds: player.currentTime().seconds) }
+                if change.newValue == .paused { await cache.savePlaybackPosition(for: item, seconds: player.currentTime().seconds, duration: player.currentItem?.duration.seconds) }
                 updateNowPlaying(item, player: player)
             }
         }
@@ -933,7 +945,7 @@ struct ContentView: View {
 
     private func savePosition() {
         guard let player, let item = playingItem else { return }
-        Task { await cache.savePlaybackPosition(for: item, seconds: player.currentTime().seconds) }
+        Task { await cache.savePlaybackPosition(for: item, seconds: player.currentTime().seconds, duration: player.currentItem?.duration.seconds) }
     }
 
     private func configureRemoteCommands() {

@@ -98,6 +98,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     @Published var items: [MediaItem] = []
     @Published var folders: [Folder] = []
     @Published var downloads: [String: DownloadStatus] = [:]
+    @Published private(set) var watchedProgress: [String: Double] = [:]
     @Published var status = ""
     @Published private(set) var isLoading = true
     @Published private(set) var connection: LibraryConnection = .unknown
@@ -118,6 +119,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     private let foldersKey = "authorized-media-library-folders"
     private let manuallyRemovedKey = "authorized-media-manually-removed"
     private let progressKey = "authorized-media-progress"
+    private let playbackDurationKey = "authorized-media-playback-durations"
     private let desiredDownloadsKey = "authorized-media-desired-downloads"
     private let deviceID: String
     private var manuallyRemoved: Set<String> = []
@@ -150,6 +152,12 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         folders = (try? JSONDecoder().decode([Folder].self, from: UserDefaults.standard.data(forKey: foldersKey) ?? Data())) ?? []
         manuallyRemoved = Set(UserDefaults.standard.stringArray(forKey: manuallyRemovedKey) ?? [])
         desiredDownloads = Set(UserDefaults.standard.stringArray(forKey: desiredDownloadsKey) ?? [])
+        let positions = UserDefaults.standard.dictionary(forKey: progressKey) ?? [:]
+        let durations = UserDefaults.standard.dictionary(forKey: playbackDurationKey) ?? [:]
+        watchedProgress = Dictionary(uniqueKeysWithValues: positions.compactMap { id, seconds in
+            guard let seconds = seconds as? Double, let duration = durations[id] as? Double, duration > 0 else { return nil }
+            return (id, min(seconds / duration, 1))
+        })
         removeExpiredDownloads()
         for file in files where fm.fileExists(atPath: file.path) { downloads[file.id] = DownloadStatus(state: .downloaded, downloaded: file.size, expected: file.size) }
         restoreDownloadStatus(from: wifiSession); restoreDownloadStatus(from: cellularSession)
@@ -272,6 +280,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     func markCompleted(_ item: MediaItem) {
+        watchedProgress[item.id] = 1
         guard let index = files.firstIndex(where: { $0.id == item.id }) else { return }
         files[index].completedAt = .now; files[index].accessedAt = .now
         saveMetadata()
@@ -312,15 +321,23 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             let seconds = max(local, try JSONDecoder().decode(PlaybackProgress.self, from: data).seconds)
             var progress = UserDefaults.standard.dictionary(forKey: progressKey) ?? [:]
             progress[item.id] = seconds; UserDefaults.standard.set(progress, forKey: progressKey)
+            if let duration = UserDefaults.standard.dictionary(forKey: playbackDurationKey)?[item.id] as? Double, duration > 0 {
+                watchedProgress[item.id] = min(seconds / duration, 1)
+            }
             return seconds
         } catch { return local }
     }
 
-    func savePlaybackPosition(for item: MediaItem, seconds: Double) async {
+    func savePlaybackPosition(for item: MediaItem, seconds: Double, duration: Double? = nil) async {
         guard seconds.isFinite, seconds >= 0 else { return }
         var progress = UserDefaults.standard.dictionary(forKey: progressKey) ?? [:]
         let value = max(progress[item.id] as? Double ?? 0, seconds)
         progress[item.id] = value; UserDefaults.standard.set(progress, forKey: progressKey)
+        if let duration, duration.isFinite, duration > 0 {
+            var durations = UserDefaults.standard.dictionary(forKey: playbackDurationKey) ?? [:]
+            durations[item.id] = duration; UserDefaults.standard.set(durations, forKey: playbackDurationKey)
+            watchedProgress[item.id] = min(value / duration, 1)
+        }
         guard let url = progressURL(for: item) else { return }
         do {
             var request = URLRequest(url: url)
@@ -329,6 +346,8 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             guard (try await URLSession.shared.data(for: request).1 as? HTTPURLResponse)?.statusCode == 200 else { return }
         } catch { return }
     }
+
+    func watchedProgress(for item: MediaItem) -> Double { watchedProgress[item.id] ?? 0 }
 
     func urlSession(_: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         guard let id = downloadTask.taskDescription else { return }
