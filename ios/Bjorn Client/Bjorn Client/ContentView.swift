@@ -2,15 +2,40 @@ import SwiftUI
 import AVKit
 import AVFoundation
 import MediaPlayer
+#if os(macOS)
+import AppKit
+private typealias PlatformImage = NSImage
+#else
+import UIKit
+private typealias PlatformImage = UIImage
+#endif
+
+private extension Image {
+    init(platformImage: PlatformImage) {
+        #if os(macOS)
+        self.init(nsImage: platformImage)
+        #else
+        self.init(uiImage: platformImage)
+        #endif
+    }
+}
+
+private var platformBackground: Color {
+    #if os(macOS)
+    Color(nsColor: .windowBackgroundColor)
+    #else
+    Color(uiColor: .systemBackground)
+    #endif
+}
 
 private struct VideoPreview: View {
     let url: URL
-    @State private var image: UIImage?
+    @State private var image: PlatformImage?
     @State private var generator: AVAssetImageGenerator?
 
     var body: some View {
         Group {
-            if let image { Image(uiImage: image).resizable().scaledToFill().contrast(1.35) }
+            if let image { Image(platformImage: image).resizable().scaledToFill().contrast(1.35) }
             else { Rectangle().fill(.quaternary).overlay { Image(systemName: "film").foregroundStyle(.secondary) } }
         }
         .onAppear { generate() }
@@ -25,7 +50,14 @@ private struct VideoPreview: View {
         self.generator = generator
         generator.generateCGImageAsynchronously(for: CMTime(seconds: 3, preferredTimescale: 600)) { image, _, _ in
             guard let image else { return }
-            DispatchQueue.main.async { self.image = UIImage(cgImage: image); self.generator = nil }
+            DispatchQueue.main.async {
+                #if os(macOS)
+                self.image = NSImage(cgImage: image, size: .zero)
+                #else
+                self.image = UIImage(cgImage: image)
+                #endif
+                self.generator = nil
+            }
         }
     }
 }
@@ -324,17 +356,29 @@ struct ContentView: View {
                     } label: {
                         LabeledContent("Cota local", value: quotaGB.wrappedValue == 0 ? "Sem limite" : "\(quotaGB.wrappedValue) GB")
                     }
+                    #if os(macOS)
+                    TextField("Servidor manual (opcional)", text: $apiBase)
+                    #else
                     TextField("Servidor manual (opcional)", text: $apiBase).textInputAutocapitalization(.never).keyboardType(.URL)
+                    #endif
                 }
                 Section("Acesso remoto") {
+                    #if os(macOS)
+                    TextEditor(text: $cloudURLs).frame(minHeight: 72)
+                    #else
                     TextEditor(text: $cloudURLs)
                         .frame(minHeight: 72)
                         .textInputAutocapitalization(.never)
                         .keyboardType(.URL)
+                    #endif
                     Text("URLs do Cloud Run, uma por linha. Os servidores online são descobertos automaticamente.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                    #if os(macOS)
+                    SecureField("Chave do túnel", text: $cloudToken)
+                    #else
                     SecureField("Chave do túnel", text: $cloudToken).textInputAutocapitalization(.never)
+                    #endif
                     Button("Atualizar biblioteca") { Task { await cache.load(base: apiBase, cloudURLs: cloudURLs, cloudToken: effectiveCloudToken, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular) } }
                 }
                 if !cache.status.isEmpty { Section { Text(cache.status).foregroundStyle(.secondary) } }
@@ -357,11 +401,19 @@ struct ContentView: View {
                     Text("Sem limite").tag(0)
                     ForEach(1...900, id: \.self) { Text("\($0) GB").tag($0) }
                 }
+                #if os(macOS)
+                .pickerStyle(.menu)
+                #else
                 .pickerStyle(.wheel)
                 .frame(height: 180)
+                #endif
                 Section("Valor exato") {
+                    #if os(macOS)
+                    TextField("GB", value: $selectedQuotaGB, format: .number)
+                    #else
                     TextField("GB", value: $selectedQuotaGB, format: .number)
                         .keyboardType(.numberPad)
+                    #endif
                     Text("Use 0 para não limitar o armazenamento.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -655,7 +707,7 @@ struct ContentView: View {
         return HStack(spacing: 12) {
             Button {
                 if isPlaying { togglePlayback() }
-                else { Task { isDownloaded ? await play(item) : await stream(item) } }
+                else { Task { await playOrStream(item) } }
             } label: { mediaDetails(item, download) }
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -729,7 +781,7 @@ struct ContentView: View {
                 downloadButton(item)
             case .failed:
                 Button { Task { await cache.download(item, allowsCellular: true, overrideManualRemoval: true) } } label: {
-                    Image(systemName: "arrow.down.to.line").overlay { Image(systemName: "slash.forward").font(.caption.bold()).foregroundStyle(Color(uiColor: .systemBackground)) }
+                    Image(systemName: "arrow.down.to.line").overlay { Image(systemName: "slash.forward").font(.caption.bold()).foregroundStyle(platformBackground) }
                 }
                 .accessibilityLabel("Tentar baixar \(item.title) novamente")
             }
@@ -754,6 +806,11 @@ struct ContentView: View {
         await cache.download(item, allowsCellular: true, overrideManualRemoval: true)
     }
 
+    private func playOrStream(_ item: MediaItem) async {
+        if cache.localURL(for: item) == nil { await stream(item) }
+        else { await play(item) }
+    }
+
     private func togglePlayback() {
         guard let player else { return }
         if player.timeControlStatus == .playing { player.pause(); savePosition() }
@@ -761,9 +818,11 @@ struct ContentView: View {
     }
 
     private func play(_ item: MediaItem, url: URL? = nil) async {
-        guard let url = url ?? cache.localURL(for: item) else { return }
+        guard let url = url ?? cache.playbackURL(for: item) else { return }
+        #if !os(macOS)
         try? AVAudioSession.sharedInstance().setCategory(.playback)
         try? AVAudioSession.sharedInstance().setActive(true)
+        #endif
         player?.pause()
         savePosition()
         if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
@@ -772,6 +831,7 @@ struct ContentView: View {
         let playerItem = preloadedID == item.id ? preloadedItem : nil
         preloadedItem = nil; preloadedID = nil
         let player = AVPlayer(playerItem: playerItem ?? AVPlayerItem(url: url))
+        player.automaticallyWaitsToMinimizeStalling = false
         let position = await cache.resumePosition(for: item)
         cache.markPlayed(item)
         self.player = player; playingItem = item; playbackPosition = position; playbackDuration = 0; lastSavedPosition = position
@@ -795,18 +855,18 @@ struct ContentView: View {
             Task { @MainActor in
                 await cache.savePlaybackPosition(for: item, seconds: 0)
                 cache.markCompleted(item)
-                if let next = nextDownloadedItem(after: item) { await play(next) }
+                if let next = nextPlayableItem(after: item) { await playOrStream(next) }
             }
         }
     }
 
-    private func nextDownloadedItem(after item: MediaItem) -> MediaItem? {
+    private func nextPlayableItem(after item: MediaItem) -> MediaItem? {
         guard let index = cache.items.firstIndex(where: { $0.id == item.id }) else { return nil }
-        return cache.items.dropFirst(index + 1).first { cache.localURL(for: $0) != nil }
+        return cache.items.dropFirst(index + 1).first { cache.playbackURL(for: $0) != nil }
     }
 
     private func preloadNext(after item: MediaItem) {
-        guard let next = nextDownloadedItem(after: item), let url = cache.localURL(for: next) else { return }
+        guard let next = nextPlayableItem(after: item), let url = cache.playbackURL(for: next) else { return }
         let asset = AVURLAsset(url: url)
         preloadedID = next.id; preloadedItem = AVPlayerItem(asset: asset)
         Task { _ = try? await asset.load(.isPlayable) }
@@ -831,13 +891,13 @@ struct ContentView: View {
         }
         commands.togglePlayPauseCommand.addTarget { _ in togglePlayback(); return .success }
         commands.nextTrackCommand.addTarget { _ in
-            guard let item = playingItem, let next = nextDownloadedItem(after: item) else { return .commandFailed }
-            Task { await play(next) }
+            guard let item = playingItem, let next = nextPlayableItem(after: item) else { return .commandFailed }
+            Task { await playOrStream(next) }
             return .success
         }
         commands.previousTrackCommand.addTarget { _ in
-            guard let item = playingItem, let index = cache.items.firstIndex(where: { $0.id == item.id }), let previous = cache.items[..<index].last(where: { cache.localURL(for: $0) != nil }) else { return .commandFailed }
-            Task { await play(previous) }
+            guard let item = playingItem, let index = cache.items.firstIndex(where: { $0.id == item.id }), let previous = cache.items[..<index].last(where: { cache.playbackURL(for: $0) != nil }) else { return .commandFailed }
+            Task { await playOrStream(previous) }
             return .success
         }
     }

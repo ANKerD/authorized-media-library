@@ -164,12 +164,14 @@ def create_app(settings: Settings) -> FastAPI:
         host = socket.gethostname().removesuffix(".local")
         service = ServiceInfo(service_type, f"{settings.library_name}.{service_type}", port=settings.port, properties={"name": settings.library_name, "node_id": node_id}, server=f"{host}.local.", parsed_addresses=addresses())
         app.state.zeroconf, app.state.service = AsyncZeroconf(), service
-        await app.state.zeroconf.async_register_service(service, allow_name_change=True)
+        app.state.register_task = asyncio.create_task(app.state.zeroconf.async_register_service(service, allow_name_change=True))
         if settings.control_plane_url and settings.server_id and settings.tunnel_secret:
             app.state.tunnel_task = asyncio.create_task(CloudTunnel(settings, tunnel_request).run())
 
     @app.on_event("shutdown")
     async def stop_advertising():
+        if register_task := getattr(app.state, "register_task", None):
+            register_task.cancel()
         if tunnel_task := getattr(app.state, "tunnel_task", None):
             tunnel_task.cancel()
             try: await tunnel_task
