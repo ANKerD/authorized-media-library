@@ -107,3 +107,4 @@ window.addEventListener("gamepadconnected", () => { notice.textContent = "Contro
 window.addEventListener("gamepaddisconnected", () => { notice.textContent = "Controle desconectado"; gamepad.buttons = []; gamepad.vertical = 0; });
 pollGamepad();
 (async () => { fillSettings(await window.bjorn.settings()); refresh(); })();
+setInterval(refresh, 5000);

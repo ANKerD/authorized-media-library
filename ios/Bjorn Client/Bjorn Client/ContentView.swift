@@ -329,7 +329,7 @@ struct ContentView: View {
             .task(id: "\(apiBase)|\(cloudURLs)|\(effectiveCloudToken)") {
                 while !Task.isCancelled {
                     let loaded = await cache.load(base: apiBase, cloudURLs: cloudURLs, cloudToken: effectiveCloudToken, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular)
-                    try? await Task.sleep(nanoseconds: loaded ? 30_000_000_000 : 5_000_000_000)
+                    try? await Task.sleep(nanoseconds: loaded ? 5_000_000_000 : 5_000_000_000)
                 }
             }
             .onChange(of: scenePhase) { phase in

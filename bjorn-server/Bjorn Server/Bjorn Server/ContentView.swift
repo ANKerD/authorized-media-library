@@ -320,6 +320,12 @@ struct ContentView: View {
             }
             Spacer()
         }
+        .task {
+            while !Task.isCancelled {
+                await model.refresh()
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
     }
 
     private var diskAccessStep: some View {

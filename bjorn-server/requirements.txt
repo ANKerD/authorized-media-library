@@ -3,3 +3,4 @@ uvicorn[standard]==0.34.2
 yt-dlp @ https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest/download/yt-dlp.tar.gz
 zeroconf==0.148.0
 websockets==15.0.1
+watchfiles==1.1.1

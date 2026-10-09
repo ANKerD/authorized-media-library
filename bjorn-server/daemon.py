@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
+from watchfiles import watch
 
 
 SERVER_DIR = Path(__file__).parent
@@ -55,6 +56,9 @@ class BjornDaemon:
         self.process: subprocess.Popen | None = None
         self.download_status = ""
         self.download_state = {"state": "idle", "url": "", "message": ""}
+        self.library_revision = 0
+        self.watch_stop = threading.Event()
+        self.watch_thread: threading.Thread | None = None
 
     def settings(self):
         try:
@@ -87,11 +91,23 @@ class BjornDaemon:
 
     def stop(self):
         with self.lock:
+            self.watch_stop.set()
+            self.watch_thread = None
             if self.process and self.process.poll() is None:
                 self.process.terminate()
                 try: self.process.wait(timeout=5)
                 except subprocess.TimeoutExpired: self.process.kill()
             self.process = None
+
+    def watch_library(self, root: Path):
+        for _ in watch(root, stop_event=self.watch_stop, debounce=250, ignore_permission_denied=True):
+            with self.lock:
+                self.library_revision += 1
+
+    def start_watcher(self, root: Path):
+        self.watch_stop = threading.Event()
+        self.watch_thread = threading.Thread(target=self.watch_library, args=(root,), daemon=True)
+        self.watch_thread.start()
 
     def start(self):
         with self.lock:
@@ -108,6 +124,7 @@ class BjornDaemon:
             if control_url := settings.get("control_plane_url", ""):
                 environment |= {"CONTROL_PLANE_URL": control_url, "BJORN_TUNNEL_SECRET": self.secret(server_id)}
             self.process = subprocess.Popen([PYTHON, "-m", "uvicorn", "core:app_from_env", "--factory", "--host", "0.0.0.0", "--port", "8081", "--log-level", "warning"], cwd=SERVER_DIR, env=environment)
+            self.start_watcher(root)
 
     def configure(self, value: ConfigInput):
         with self.lock:
@@ -122,7 +139,7 @@ class BjornDaemon:
 
     def status(self):
         settings = self.settings()
-        return {"running": bool(self.process and self.process.poll() is None), "pid": self.process.pid if self.process and self.process.poll() is None else None, "download_status": self.download_status, "download": self.download_state, "config": {key: settings.get(key, "") for key in ("root_path", "library_name", "server_id", "control_plane_url", "chrome_profile")}}
+        return {"running": bool(self.process and self.process.poll() is None), "pid": self.process.pid if self.process and self.process.poll() is None else None, "download_status": self.download_status, "download": self.download_state, "library_revision": self.library_revision, "config": {key: settings.get(key, "") for key in ("root_path", "library_name", "server_id", "control_plane_url", "chrome_profile")}}
 
     def chrome_profiles(self):
         chrome = Path.home() / "Library" / "Application Support" / "Google" / "Chrome"
@@ -206,7 +223,10 @@ class BjornDaemon:
         threading.Thread(target=self._download, args=(root, url), daemon=True).start()
 
     def yt_dlp_command(self, profile: str):
-        command = [PYTHON, "-m", "yt_dlp", "--no-warnings", "--format", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best"]
+        if shutil.which("ffmpeg"):
+            command = [PYTHON, "-m", "yt_dlp", "--no-warnings", "--format", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]", "--merge-output-format", "mp4"]
+        else:
+            command = [PYTHON, "-m", "yt_dlp", "--no-warnings", "--format", "best[ext=mp4][vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]"]
         if profile: command.extend(["--cookies-from-browser", f"chrome:{profile}", "--extractor-args", "youtube:player_client=default,web_embedded"])
         return command
 
