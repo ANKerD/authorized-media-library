@@ -41,6 +41,23 @@ private struct ChromeProfile: Decodable, Identifiable {
 
 private struct ChromeProfiles: Decodable { let profiles: [ChromeProfile] }
 private struct OperationResult: Decodable { let path: String }
+private struct LibraryItem: Decodable, Identifiable {
+    let name: String
+    let path: String
+    let kind: String
+    var id: String { path }
+    var isFolder: Bool { kind == "folder" }
+}
+private struct FolderNode: Decodable, Identifiable {
+    let name: String
+    let path: String
+    let children: [FolderNode]?
+    var id: String { path }
+}
+private struct LibraryState: Decodable {
+    let items: [LibraryItem]
+    let tree: [FolderNode]
+}
 
 @MainActor
 private final class ServerModel: ObservableObject {
@@ -49,9 +66,10 @@ private final class ServerModel: ObservableObject {
     @Published var status = "Procurando o daemon local…"
     @Published var download: DownloadState?
     @Published var chromeProfiles: [ChromeProfile] = []
-    @Published var folderPath = ""
-    @Published var moveSource = ""
-    @Published var moveDestination = ""
+    @Published var libraryItems: [LibraryItem] = []
+    @Published var folderTree: [FolderNode] = []
+    @Published var selectedFolder = "."
+    @Published var libraryError: String?
     @Published var isRunning = false
     @Published var isWorking = false
     @Published var error: String?
@@ -75,6 +93,7 @@ private final class ServerModel: ObservableObject {
             status = state.download_status.isEmpty ? (state.running ? "Biblioteca online" : "Biblioteca parada") : state.download_status
             let profiles: ChromeProfiles = try await request("chrome-profiles")
             chromeProfiles = profiles.profiles
+            await refreshLibrary()
         } catch {
             status = "Daemon não instalado ou iniciando"
         }
@@ -104,8 +123,28 @@ private final class ServerModel: ObservableObject {
     func stop() async { await work("Parando biblioteca…") { let _: Status = try await request("stop", method: "POST") } }
     func restart() async { await work("Reiniciando daemon…") { let _: Restart = try await request("restart", method: "POST"); try await Task.sleep(for: .seconds(1)) } }
     func download() async { await work("Enviando para a fila…") { let _: Status = try await request("download", method: "POST", body: try JSONEncoder().encode(["url": youtubeURL])) } }
-    func createFolder() async { await work("Criando pasta…") { let _: OperationResult = try await request("folders", method: "POST", body: try JSONEncoder().encode(["path": folderPath])) }; if error == nil { folderPath = "" } }
-    func moveItem() async { await work("Movendo item…") { let _: OperationResult = try await request("move", method: "POST", body: try JSONEncoder().encode(["source": moveSource, "destination_folder": moveDestination])) }; if error == nil { moveSource = "" } }
+    func createFolder(named name: String) async {
+        let path = selectedFolder == "." ? name : "\(selectedFolder)/\(name)"
+        await work("Criando pasta…") { let _: OperationResult = try await request("folders", method: "POST", body: try JSONEncoder().encode(["path": path])) }
+    }
+    func move(_ source: String, to destination: String) async {
+        let parent = source.split(separator: "/").dropLast().joined(separator: "/")
+        guard (parent.isEmpty ? "." : parent) != destination else { return }
+        await work("Movendo item…") { let _: OperationResult = try await request("move", method: "POST", body: try JSONEncoder().encode(["source": source, "destination_folder": destination])) }
+    }
+    func delete(_ item: LibraryItem) async {
+        await work("Apagando \(item.name)…") { let _: OperationResult = try await request("library", method: "DELETE", body: try JSONEncoder().encode(["path": item.path])) }
+        if selectedFolder == item.path { selectedFolder = "." }
+    }
+
+    func refreshLibrary() async {
+        do {
+            let library: LibraryState = try await request("library", method: "POST", body: try JSONEncoder().encode(["path": selectedFolder]))
+            libraryItems = library.items
+            folderTree = library.tree
+            libraryError = nil
+        } catch { libraryError = error.localizedDescription }
+    }
 
     private struct Restart: Decodable { let ok: Bool }
 
@@ -140,14 +179,27 @@ private final class ServerModel: ObservableObject {
 struct ContentView: View {
     @StateObject private var model = ServerModel()
     @State private var showsLibrary = false
+    @State private var isCreatingFolder = false
+    @State private var newFolderName = ""
+    @State private var selectedItemPath: String?
+    @State private var itemToDelete: LibraryItem?
 
     var body: some View {
         Group {
             if showsLibrary { libraryScreen } else { setupScreen }
         }
         .padding(28)
-        .frame(minWidth: 680)
+        .frame(minWidth: 860, minHeight: 620)
         .alert("Bjorn Server", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) { Button("OK", role: .cancel) {} } message: { Text(model.error ?? "") }
+        .alert("Nova pasta", isPresented: $isCreatingFolder) {
+            TextField("Nome", text: $newFolderName)
+            Button("Cancelar", role: .cancel) { newFolderName = "" }
+            Button("Criar") { Task { await model.createFolder(named: newFolderName); newFolderName = "" } }.disabled(newFolderName.isEmpty)
+        } message: { Text("Será criada em \(model.selectedFolder == "." ? "Biblioteca" : model.selectedFolder).") }
+        .confirmationDialog("Apagar \(itemToDelete?.name ?? "item")?", isPresented: Binding(get: { itemToDelete != nil }, set: { if !$0 { itemToDelete = nil } })) {
+            Button("Apagar", role: .destructive) { if let itemToDelete { Task { await model.delete(itemToDelete) }; selectedItemPath = nil; self.itemToDelete = nil } }
+        } message: { Text("Esta ação não pode ser desfeita.") }
+        .onChange(of: model.selectedFolder) { _, _ in selectedItemPath = nil; Task { await model.refreshLibrary() } }
     }
 
     private var setupScreen: some View {
@@ -223,22 +275,7 @@ struct ContentView: View {
             }
             .textFieldStyle(.roundedBorder)
 
-            GroupBox("Organizar biblioteca") {
-                VStack(spacing: 10) {
-                    HStack {
-                        TextField("Nova pasta ou subpasta (ex.: Clássicos/Mozart)", text: $model.folderPath)
-                        Button("Criar") { Task { await model.createFolder() } }.disabled(model.folderPath.isEmpty)
-                    }
-                    HStack {
-                        TextField("Item a mover (ex.: vídeo.mp4)", text: $model.moveSource)
-                        Text("para")
-                        TextField("Pasta destino (vazio = raiz)", text: $model.moveDestination)
-                        Button("Mover") { Task { await model.moveItem() } }.disabled(model.moveSource.isEmpty)
-                    }
-                }
-                .textFieldStyle(.roundedBorder)
-                .padding(.top, 4)
-            }
+            libraryBrowser
 
             statusLine
             if let download = model.download, download.state == "failed" {
@@ -274,6 +311,60 @@ struct ContentView: View {
             }
             .padding(.top, 4)
         }
+    }
+
+    private var libraryBrowser: some View {
+        NavigationSplitView {
+            List(selection: $model.selectedFolder) {
+                Label("Biblioteca", systemImage: "externaldrive")
+                    .tag(".")
+                    .dropDestination(for: String.self) { paths, _ in move(paths, to: ".") }
+                OutlineGroup(model.folderTree, children: \.children) { folder in
+                    Label(folder.name, systemImage: "folder")
+                        .tag(folder.path)
+                        .dropDestination(for: String.self) { paths, _ in move(paths, to: folder.path) }
+                }
+            }
+            .listStyle(.sidebar)
+            .navigationTitle("Biblioteca")
+        } detail: {
+            List(selection: $selectedItemPath) {
+                ForEach(model.libraryItems) { item in
+                    HStack(spacing: 10) {
+                        Image(systemName: item.isFolder ? "folder.fill" : "doc")
+                            .foregroundStyle(item.isFolder ? .yellow : .secondary)
+                        Text(item.name)
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
+                    .tag(item.path)
+                    .draggable(item.path)
+                    .dropDestination(for: String.self) { paths, _ in item.isFolder && move(paths, to: item.path) }
+                }
+            }
+            .overlay {
+                if let error = model.libraryError {
+                    VStack(spacing: 12) {
+                        ContentUnavailableView("Não foi possível abrir a biblioteca", systemImage: "exclamationmark.triangle", description: Text(error))
+                        Button("Abrir Privacidade e Segurança") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!) }
+                    }
+                } else if model.libraryItems.isEmpty {
+                    ContentUnavailableView("Pasta vazia", systemImage: "folder", description: Text("Arraste arquivos para cá ou crie uma pasta."))
+                }
+            }
+            .toolbar {
+                Button { isCreatingFolder = true } label: { Label("Nova pasta", systemImage: "folder.badge.plus") }
+                Button(role: .destructive) { itemToDelete = model.libraryItems.first { $0.path == selectedItemPath } } label: { Label("Apagar", systemImage: "trash") }
+                    .disabled(selectedItemPath == nil)
+            }
+        }
+        .frame(minHeight: 300)
+    }
+
+    private func move(_ paths: [String], to destination: String) -> Bool {
+        guard let source = paths.first else { return false }
+        Task { await model.move(source, to: destination) }
+        return true
     }
 
     private func chooseFolder() {

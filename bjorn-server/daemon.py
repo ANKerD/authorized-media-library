@@ -41,6 +41,10 @@ class MoveInput(BaseModel):
     destination_folder: str = "."
 
 
+class LibraryPathInput(BaseModel):
+    path: str = "."
+
+
 class BjornDaemon:
     def __init__(self):
         self.lock = threading.RLock()
@@ -152,6 +156,30 @@ class BjornDaemon:
         if target.exists(): raise ValueError("Já existe um item com esse nome no destino.")
         shutil.move(str(source_path), str(destination_path))
         return {"path": str(target.relative_to(root))}
+
+    def delete(self, raw: str):
+        root, path = self.root_path(), self.relative_path(raw)
+        target = (root / path).resolve()
+        if not target.is_relative_to(root) or not target.exists(): raise ValueError("Item não encontrado.")
+        if target.is_dir(): shutil.rmtree(target)
+        else: target.unlink()
+        return {"path": str(path)}
+
+    def library(self, raw: str):
+        root, path = self.root_path(), self.relative_path(raw, allow_root=True)
+        folder = (root / path).resolve()
+        if not folder.is_relative_to(root) or not folder.is_dir(): raise ValueError("Pasta não encontrada.")
+        def item(entry: Path):
+            return {"name": entry.name, "path": str(entry.relative_to(root)), "kind": "folder" if entry.is_dir() else "file"}
+        def branch(folder: Path):
+            children = [branch(entry) for entry in sorted(folder.iterdir(), key=lambda value: value.name.lower()) if entry.is_dir() and not entry.name.startswith(".")]
+            return {"name": folder.name, "path": str(folder.relative_to(root)), "children": children}
+        try:
+            entries = [item(entry) for entry in sorted(folder.iterdir(), key=lambda value: (not value.is_dir(), value.name.lower())) if not entry.name.startswith(".")]
+            tree = [branch(entry) for entry in sorted(root.iterdir(), key=lambda value: value.name.lower()) if entry.is_dir() and not entry.name.startswith(".")]
+        except PermissionError:
+            raise ValueError("O daemon não tem acesso a esta pasta. Em Privacidade e Segurança, conceda Acesso Total ao Disco ao Bjorn Server.")
+        return {"items": entries, "tree": tree}
 
     def download(self, url: str):
         settings = self.settings()
@@ -269,6 +297,18 @@ def create_folder(payload: FolderInput):
 @app.post("/api/admin/move")
 def move(payload: MoveInput):
     try: return daemon.move(payload.source, payload.destination_folder)
+    except ValueError as error: raise HTTPException(422, str(error))
+
+
+@app.post("/api/admin/library")
+def library(payload: LibraryPathInput):
+    try: return daemon.library(payload.path)
+    except ValueError as error: raise HTTPException(422, str(error))
+
+
+@app.delete("/api/admin/library")
+def delete(payload: LibraryPathInput):
+    try: return daemon.delete(payload.path)
     except ValueError as error: raise HTTPException(422, str(error))
 
 
