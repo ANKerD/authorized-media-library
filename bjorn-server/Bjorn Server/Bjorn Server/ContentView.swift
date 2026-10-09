@@ -5,7 +5,7 @@ private struct Configuration: Codable {
     var root_path = ""
     var library_name = "Bjorn"
     var server_id = "andisso"
-    var control_plane_url = ""
+    var control_plane_url = "https://authorized-media-library-970382168972.southamerica-east1.run.app"
     var tunnel_secret = ""
     var chrome_profile = ""
 }
@@ -86,7 +86,7 @@ private final class ServerModel: ObservableObject {
                 configuration.root_path = state.config.root_path
                 configuration.library_name = state.config.library_name
                 configuration.server_id = state.config.server_id
-                configuration.control_plane_url = state.config.control_plane_url
+                if !state.config.control_plane_url.isEmpty { configuration.control_plane_url = state.config.control_plane_url }
                 configuration.chrome_profile = state.config.chrome_profile ?? ""
             }
             download = state.download
