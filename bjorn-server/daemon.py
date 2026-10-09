@@ -228,13 +228,15 @@ class BjornDaemon:
 
     def yt_dlp_command(self, profile: str, audio_only=False):
         ffmpeg = self.ffmpeg_path()
+        yt_dlp = shutil.which("yt-dlp") or next((str(path) for path in (Path("/opt/homebrew/bin/yt-dlp"), Path("/usr/local/bin/yt-dlp")) if path.is_file()), None)
+        command = [yt_dlp] if yt_dlp else [PYTHON, "-m", "yt_dlp"]
         if audio_only:
             if not ffmpeg: raise ValueError("O download apenas de áudio requer o ffmpeg instalado.")
-            command = [PYTHON, "-m", "yt_dlp", "--no-warnings", "--ffmpeg-location", ffmpeg, "--format", "bestaudio[ext=m4a]/bestaudio", "--extract-audio", "--audio-format", "m4a"]
+            command += ["--no-warnings", "--ffmpeg-location", ffmpeg, "--format", "bestaudio[ext=m4a]/bestaudio", "--extract-audio", "--audio-format", "m4a"]
         elif ffmpeg:
-            command = [PYTHON, "-m", "yt_dlp", "--no-warnings", "--format", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]", "--merge-output-format", "mp4"]
+            command += ["--no-warnings", "--format", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]", "--merge-output-format", "mp4"]
         else:
-            command = [PYTHON, "-m", "yt_dlp", "--no-warnings", "--format", "best[ext=mp4][vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]"]
+            command += ["--no-warnings", "--format", "best[ext=mp4][vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]"]
         command.append("--force-overwrites")
         if profile: command.extend(["--cookies-from-browser", f"chrome:{profile}", "--extractor-args", "youtube:player_client=default,web_embedded"])
         return command
