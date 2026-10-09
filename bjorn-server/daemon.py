@@ -200,9 +200,9 @@ class BjornDaemon:
         parsed = urlparse(url)
         if not root.is_dir() or parsed.scheme != "https" or parsed.hostname not in YOUTUBE_HOSTS:
             raise ValueError("Escolha uma pasta de mídia e informe uma URL HTTPS do YouTube.")
-        if self.download_state["state"] == "downloading": raise ValueError("Já há um download em andamento.")
-        self.download_status = "Baixando do YouTube…"
-        self.download_state = {"state": "downloading", "url": url, "message": self.download_status, "progress": 0, "logs": []}
+        if self.download_state["state"] in {"prefetching", "downloading"}: raise ValueError("Já há um download em andamento.")
+        self.download_status = "Identificando conteúdo do YouTube…"
+        self.download_state = {"state": "prefetching", "url": url, "message": self.download_status, "progress": 0, "logs": []}
         threading.Thread(target=self._download, args=(root, url), daemon=True).start()
 
     def yt_dlp_command(self, profile: str):
@@ -210,7 +210,7 @@ class BjornDaemon:
         if profile: command.extend(["--cookies-from-browser", f"chrome:{profile}"])
         return command
 
-    def playlist_folder(self, root: Path, command: list[str], url: str) -> Optional[Path]:
+    def playlist_folder(self, root: Path, command: list[str], url: str):
         probe = subprocess.run(command + ["--flat-playlist", "--skip-download", "--dump-single-json", url], text=True, capture_output=True)
         try: info = json.loads(probe.stdout)
         except json.JSONDecodeError: return None
@@ -219,21 +219,24 @@ class BjornDaemon:
         folder = root / title
         if folder.exists() and not folder.is_dir(): raise ValueError("Já existe um arquivo com o nome da playlist.")
         folder.mkdir(exist_ok=True)
-        return folder
+        return {"folder": folder, "title": title, "count": len(info.get("entries") or [])}
 
     def _download(self, root: Path, url: str):
         profile = self.settings().get("chrome_profile", "")
         command = self.yt_dlp_command(profile)
-        try: folder = self.playlist_folder(root, command, url)
+        try: playlist = self.playlist_folder(root, command, url)
         except ValueError as error:
             self.download_status = str(error)
             self.download_state |= {"state": "failed", "message": self.download_status, "error": self.download_status}
             return
-        if folder:
+        if playlist:
+            folder, count = playlist["folder"], playlist["count"]
             command.extend(["--paths", str(folder), "--output", "%(playlist_index)03d - %(title)s.%(ext)s"])
-            self.download_state |= {"folder": folder.name, "message": f"Baixando playlist em {folder.name}…"}
+            self.download_state |= {"state": "downloading", "folder": folder.name, "playlist_title": playlist["title"], "playlist_count": count, "completed_count": 0, "message": f"{playlist['title']} — {count} vídeos na fila"}
         else:
+            folder = None
             command.extend(["--paths", str(root)])
+            self.download_state |= {"state": "downloading", "message": "Baixando vídeo…"}
         template = "download:bjorn-progress:%(progress._percent_str)s|%(info.playlist_index)s|%(info.playlist_count)s|%(info.title)s"
         process = subprocess.Popen(command + ["--yes-playlist", "--newline", "--no-color", "--progress-template", template, url], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         output = []
@@ -246,10 +249,12 @@ class BjornDaemon:
                     progress = float(match.group(1))
                     item_index = int(parts[1]) if parts[1].isdigit() else None
                     item_count = int(parts[2]) if parts[2].isdigit() else None
+                    completed = max(self.download_state.get("completed_count", 0), item_index if item_index and progress >= 100 else (item_index - 1 if item_index else 0))
+                    overall = (completed / item_count * 100) if item_count else progress
                     position = f"Arquivo {item_index} de {item_count} — " if item_index and item_count else ""
                     message = f"{position}{parts[3]} — {progress:.1f}%"
                     self.download_status = message
-                    self.download_state |= {"progress": progress, "message": message, "playlist_index": item_index, "playlist_count": item_count, "item_title": parts[3]}
+                    self.download_state |= {"progress": overall, "file_progress": progress, "completed_count": completed, "message": message, "playlist_index": item_index, "playlist_count": item_count, "item_title": parts[3]}
         if process.wait():
             error = next((line for line in reversed(output) if line), "Não foi possível baixar o vídeo ou playlist.")
             message = "O YouTube bloqueou o download. Escolha um perfil Chrome com uma conta secundária e tente novamente." if "Sign in to confirm you’re not a bot" in error else error

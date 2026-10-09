@@ -34,7 +34,10 @@ private struct DownloadState: Decodable {
     let folder: String?
     let playlist_index: Int?
     let playlist_count: Int?
+    let completed_count: Int?
+    let playlist_title: String?
     let item_title: String?
+    let file_progress: Double?
     let logs: [String]?
 }
 
@@ -344,18 +347,22 @@ struct ContentView: View {
                 HStack {
                     Image(systemName: download?.state == "downloading" ? "arrow.down.circle.fill" : "tray")
                         .foregroundStyle(download?.state == "failed" ? .red : .accentColor)
-                    Text(download?.state == "downloading" ? "Em andamento" : download?.state == "failed" ? "Falhou" : download?.state == "completed" ? "Concluído" : "Nenhum download na fila")
+                    Text(download?.state == "prefetching" ? "Identificando" : download?.state == "downloading" ? "Em andamento" : download?.state == "failed" ? "Falhou" : download?.state == "completed" ? "Concluído" : "Nenhum download na fila")
                     Spacer()
                     if let progress = download?.progress { Text("\(Int(progress))%").monospacedDigit().foregroundStyle(.secondary) }
                 }
                 if let download, !download.url.isEmpty {
                     Text(download.url).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                     if let folder = download.folder { Text("Destino: \(folder)").font(.footnote).foregroundStyle(.secondary) }
-                    if let index = download.playlist_index, let count = download.playlist_count {
-                        Text("Arquivo \(index) de \(count)").font(.footnote).foregroundStyle(.secondary)
+                    if let title = download.playlist_title { Text(title).fontWeight(.semibold) }
+                    if let count = download.playlist_count, count > 0 {
+                        let completed = download.completed_count ?? 0
+                        Text("\(completed) de \(count) vídeos baixados").font(.footnote).foregroundStyle(.secondary)
+                        ProgressView(value: Double(completed), total: Double(count))
                     }
                     if let title = download.item_title { Text(title).lineLimit(1).font(.footnote).foregroundStyle(.secondary) }
-                    if download.state == "downloading", let progress = download.progress { ProgressView(value: progress, total: 100) }
+                    if download.state == "downloading", let progress = download.file_progress, download.playlist_count != nil { Text("Arquivo atual: \(Int(progress))%").font(.footnote).foregroundStyle(.secondary) }
+                    if download.state == "downloading", download.playlist_count == nil, let progress = download.progress { ProgressView(value: progress, total: 100) }
                     if let logs = download.logs, !logs.isEmpty {
                         DisclosureGroup("Logs do yt-dlp") {
                             ScrollView {
