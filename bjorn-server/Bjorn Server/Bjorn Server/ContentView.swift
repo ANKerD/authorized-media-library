@@ -123,6 +123,7 @@ private final class ServerModel: ObservableObject {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/zsh")
             process.arguments = [runtime.appendingPathComponent("install-daemon.sh").path]
+            process.environment = ProcessInfo.processInfo.environment.merging(["BJORN_APP_EXECUTABLE": Bundle.main.executableURL?.path ?? ""], uniquingKeysWith: { _, new in new })
             let output = Pipe(); process.standardError = output; process.standardOutput = output
             try process.run(); process.waitUntilExit()
             guard process.terminationStatus == 0 else { throw NSError(domain: "Bjorn Server", code: Int(process.terminationStatus), userInfo: [NSLocalizedDescriptionKey: String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "Não foi possível instalar o daemon."]) }
@@ -321,11 +322,12 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(model.diskAccess == true ? "Acesso ao disco confirmado" : "Acesso Total ao Disco é necessário")
                         .fontWeight(.semibold)
-                    Text(model.diskAccess == true ? "O daemon consegue ler a pasta selecionada." : "O macOS exige que você confirme esta permissão na tela do sistema antes de iniciar o daemon.")
+                    Text(model.diskAccess == true ? "O daemon consegue ler a pasta selecionada." : "Use o botão + na tela do macOS para adicionar Bjorn Server e ative a permissão.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Abrir permissões") { openDiskAccess() }
+                Button("Mostrar Bjorn Server") { NSWorkspace.shared.selectFile(Bundle.main.bundleURL.path, inFileViewerRootedAtPath: "") }
                 Button { Task { await model.checkDiskAccess() } } label: { Image(systemName: "arrow.clockwise") }
                     .help("Verificar acesso")
             }

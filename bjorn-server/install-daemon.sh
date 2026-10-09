@@ -6,6 +6,11 @@ PYTHON="$SERVER_DIR/.venv/bin/python"
 LABEL="com.andisodantas.bjorn-server"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 LOG_DIR="$HOME/Library/Logs/Bjorn Server"
+if [ -n "${BJORN_APP_EXECUTABLE:-}" ] && [ -x "$BJORN_APP_EXECUTABLE" ]; then
+  PROGRAM_ARGUMENTS="<string>$BJORN_APP_EXECUTABLE</string><string>--daemon</string>"
+else
+  PROGRAM_ARGUMENTS="<string>$PYTHON</string><string>$SERVER_DIR/daemon.py</string>"
+fi
 
 mkdir -p "$HOME/Library/LaunchAgents" "$LOG_DIR"
 if [ ! -x "$PYTHON" ]; then
@@ -19,7 +24,7 @@ cat > "$PLIST" <<EOF
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>$LABEL</string>
-  <key>ProgramArguments</key><array><string>$PYTHON</string><string>$SERVER_DIR/daemon.py</string></array>
+  <key>ProgramArguments</key><array>$PROGRAM_ARGUMENTS</array>
   <key>WorkingDirectory</key><string>$SERVER_DIR</string>
   <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
   <key>LimitLoadToSessionType</key><array><string>Aqua</string></array>
