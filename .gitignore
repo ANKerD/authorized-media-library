@@ -7,3 +7,5 @@ DerivedData/
 build/
 *.xcuserstate
 xcuserdata/
+steamdeck/node_modules/
+steamdeck/dist/
