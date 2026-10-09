@@ -108,7 +108,7 @@ private final class ServerModel: ObservableObject {
     private struct Restart: Decodable { let ok: Bool }
 
     private func work(_ message: String, operation: () async throws -> Void) async {
-        isWorking = true; status = message
+        error = nil; isWorking = true; status = message
         do { try await operation(); try? await Task.sleep(for: .milliseconds(650)); await refresh() }
         catch { self.error = error.localizedDescription }
         isWorking = false
@@ -137,13 +137,23 @@ private final class ServerModel: ObservableObject {
 
 struct ContentView: View {
     @StateObject private var model = ServerModel()
+    @State private var showsLibrary = false
 
     var body: some View {
+        Group {
+            if showsLibrary { libraryScreen } else { setupScreen }
+        }
+        .padding(28)
+        .frame(minWidth: 680)
+        .alert("Bjorn Server", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) { Button("OK", role: .cancel) {} } message: { Text(model.error ?? "") }
+    }
+
+    private var setupScreen: some View {
         VStack(alignment: .leading, spacing: 20) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Bjorn Server").font(.system(size: 28, weight: .bold))
-                    Text("Administra o daemon local que mantém sua biblioteca disponível.").foregroundStyle(.secondary)
+                    Text("Configurar Bjorn Server").font(.system(size: 28, weight: .bold))
+                    Text("Defina onde a biblioteca fica e como o daemon se conecta.").foregroundStyle(.secondary)
                 }
                 Spacer()
                 Label(model.isRunning ? "Online" : "Parado", systemImage: model.isRunning ? "checkmark.circle.fill" : "pause.circle")
@@ -161,23 +171,48 @@ struct ContentView: View {
                 TextField("URL do Cloud Run", text: $model.configuration.control_plane_url)
                 TextField("ID do servidor", text: $model.configuration.server_id)
                 SecureField("Chave do túnel", text: $model.configuration.tunnel_secret)
-                Picker("Perfil do Chrome", selection: $model.configuration.chrome_profile) {
-                    Text("Sem login").tag("")
-                    ForEach(model.chromeProfiles) { profile in Text(profile.name).tag(profile.id) }
-                }
             }
             .textFieldStyle(.roundedBorder)
 
             HStack(spacing: 10) {
                 Button("Instalar / atualizar daemon") { Task { await model.install() } }
-                Button("Salvar e iniciar") { Task { await model.saveAndStart() } }.buttonStyle(.borderedProminent)
+                Button("Salvar e abrir biblioteca") { Task { await model.saveAndStart(); if model.error == nil { showsLibrary = true } } }.buttonStyle(.borderedProminent)
                 Button("Parar") { Task { await model.stop() } }.disabled(!model.isRunning)
                 Button("Reiniciar daemon") { Task { await model.restart() } }
                 Spacer()
                 Button { Task { await model.refresh() } } label: { Image(systemName: "arrow.clockwise") }.help("Atualizar estado")
             }
 
-            Divider()
+            if model.isRunning {
+                Button("Abrir biblioteca") { showsLibrary = true }
+                    .buttonStyle(.bordered)
+            }
+            statusLine
+            Text("O daemon inicia no login. Para operação persistente, prefira uma pasta fora de Documentos; o macOS pode limitar processos em segundo plano nessa área.")
+                .font(.footnote).foregroundStyle(.secondary)
+            Spacer()
+        }
+    }
+
+    private var libraryScreen: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Biblioteca").font(.system(size: 28, weight: .bold))
+                    Text("Baixe e organize conteúdos em (model.configuration.library_name).").foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Configuração") { showsLibrary = false }
+            }
+
+            Form {
+                Picker("Perfil do Chrome", selection: $model.configuration.chrome_profile) {
+                    Text("Sem login").tag("")
+                    ForEach(model.chromeProfiles) { profile in Text(profile.name).tag(profile.id) }
+                }
+                Button("Salvar perfil") { Task { await model.saveAndStart() } }
+            }
+
             HStack {
                 TextField("URL de vídeo ou playlist do YouTube", text: $model.youtubeURL)
                 Button("Baixar") { Task { await model.download() } }.disabled(model.youtubeURL.isEmpty)
@@ -201,20 +236,20 @@ struct ContentView: View {
                 .padding(.top, 4)
             }
 
-            HStack(spacing: 8) {
-                ProgressView().opacity(model.isWorking ? 1 : 0)
-                Text(model.status).foregroundStyle(.secondary)
-                Spacer()
-            }
+            statusLine
             if let download = model.download, download.state == "failed" {
                 Button("Tentar novamente") { model.youtubeURL = download.url; Task { await model.download() } }
             }
-            Text("O daemon inicia no login. Para operação persistente, prefira uma pasta fora de Documentos; o macOS pode limitar processos em segundo plano nessa área.")
-                .font(.footnote).foregroundStyle(.secondary)
+            Spacer()
         }
-        .padding(28)
-        .frame(minWidth: 680)
-        .alert("Bjorn Server", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) { Button("OK", role: .cancel) {} } message: { Text(model.error ?? "") }
+    }
+
+    private var statusLine: some View {
+        HStack(spacing: 8) {
+            ProgressView().opacity(model.isWorking ? 1 : 0)
+            Text(model.status).foregroundStyle(.secondary)
+            Spacer()
+        }
     }
 
     private func chooseFolder() {
