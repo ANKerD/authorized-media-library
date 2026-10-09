@@ -40,6 +40,12 @@ private struct DownloadState: Decodable {
     let file_progress: Double?
     let logs: [String]?
     let items: [DownloadQueueItem]?
+    let audio_only: Bool?
+}
+
+private struct DownloadRequest: Encodable {
+    let url: String
+    let audio_only: Bool
 }
 
 private struct DownloadQueueItem: Decodable, Identifiable {
@@ -80,6 +86,7 @@ private struct DiskAccess: Decodable { let granted: Bool }
 private final class ServerModel: ObservableObject {
     @Published var configuration = Configuration()
     @Published var youtubeURL = ""
+    @Published var audioOnly = false
     @Published var status = "Procurando o daemon local…"
     @Published var download: DownloadState?
     @Published var chromeProfiles: [ChromeProfile] = []
@@ -149,7 +156,7 @@ private final class ServerModel: ObservableObject {
     }
     func stop() async { await work("Parando biblioteca…") { let _: Status = try await request("stop", method: "POST") } }
     func restart() async { await work("Reiniciando daemon…") { let _: Restart = try await request("restart", method: "POST"); try await Task.sleep(for: .seconds(1)) } }
-    func download() async { await work("Enviando para a fila…") { let _: Status = try await request("download", method: "POST", body: try JSONEncoder().encode(["url": youtubeURL])) } }
+    func download() async { await work("Enviando para a fila…") { let _: Status = try await request("download", method: "POST", body: try JSONEncoder().encode(DownloadRequest(url: youtubeURL, audio_only: audioOnly))) } }
     func createFolder(named name: String) async {
         let path = selectedFolder == "." ? name : "\(selectedFolder)/\(name)"
         await work("Criando pasta…") { let _: OperationResult = try await request("folders", method: "POST", body: try JSONEncoder().encode(["path": path])) }
@@ -307,6 +314,7 @@ struct ContentView: View {
 
             HStack {
                 TextField("URL de vídeo ou playlist do YouTube", text: $model.youtubeURL)
+                Toggle("Apenas áudio", isOn: $model.audioOnly).toggleStyle(.checkbox)
                 Button("Baixar") { Task { await model.download() } }.disabled(model.youtubeURL.isEmpty)
             }
             .textFieldStyle(.roundedBorder)
@@ -315,7 +323,7 @@ struct ContentView: View {
 
             statusLine
             if let download = model.download, download.state == "failed" {
-                Button("Tentar novamente") { model.youtubeURL = download.url; Task { await model.download() } }
+                Button("Tentar novamente") { model.youtubeURL = download.url; model.audioOnly = download.audio_only ?? false; Task { await model.download() } }
             }
             Spacer()
         }

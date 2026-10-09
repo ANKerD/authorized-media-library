@@ -31,6 +31,7 @@ class ConfigInput(BaseModel):
 
 class DownloadInput(BaseModel):
     url: str
+    audio_only: bool = False
 
 
 class FolderInput(BaseModel):
@@ -211,7 +212,7 @@ class BjornDaemon:
             raise ValueError("O daemon não tem acesso a esta pasta. Em Privacidade e Segurança, conceda Acesso Total ao Disco ao Bjorn Server.")
         return {"items": entries, "tree": tree}
 
-    def download(self, url: str):
+    def download(self, url: str, audio_only=False):
         settings = self.settings()
         root = Path(settings.get("root_path", "")).expanduser()
         parsed = urlparse(url)
@@ -219,11 +220,14 @@ class BjornDaemon:
             raise ValueError("Escolha uma pasta de mídia e informe uma URL HTTPS do YouTube.")
         if self.download_state["state"] in {"prefetching", "downloading"}: raise ValueError("Já há um download em andamento.")
         self.download_status = "Identificando conteúdo do YouTube…"
-        self.download_state = {"state": "prefetching", "url": url, "message": self.download_status, "progress": 0, "logs": []}
-        threading.Thread(target=self._download, args=(root, url), daemon=True).start()
+        self.download_state = {"state": "prefetching", "url": url, "audio_only": audio_only, "message": self.download_status, "progress": 0, "logs": []}
+        threading.Thread(target=self._download, args=(root, url, audio_only), daemon=True).start()
 
-    def yt_dlp_command(self, profile: str):
-        if shutil.which("ffmpeg"):
+    def yt_dlp_command(self, profile: str, audio_only=False):
+        if audio_only:
+            if not shutil.which("ffmpeg"): raise ValueError("O download apenas de áudio requer o ffmpeg instalado.")
+            command = [PYTHON, "-m", "yt_dlp", "--no-warnings", "--format", "bestaudio[ext=m4a]/bestaudio", "--extract-audio", "--audio-format", "m4a"]
+        elif shutil.which("ffmpeg"):
             command = [PYTHON, "-m", "yt_dlp", "--no-warnings", "--format", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]", "--merge-output-format", "mp4"]
         else:
             command = [PYTHON, "-m", "yt_dlp", "--no-warnings", "--format", "best[ext=mp4][vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]"]
@@ -242,9 +246,13 @@ class BjornDaemon:
         entries = info.get("entries") or []
         return {"folder": folder, "title": title, "count": len(entries), "items": [{"index": index, "title": str(entry.get("title") or f"Vídeo {index}"), "state": "queued", "progress": 0} for index, entry in enumerate(entries, 1)]}
 
-    def _download(self, root: Path, url: str):
+    def _download(self, root: Path, url: str, audio_only=False):
         profile = self.settings().get("chrome_profile", "")
-        command = self.yt_dlp_command(profile)
+        try: command = self.yt_dlp_command(profile, audio_only)
+        except ValueError as error:
+            self.download_status = str(error)
+            self.download_state |= {"state": "failed", "message": self.download_status, "error": self.download_status}
+            return
         try: playlist = self.playlist_folder(root, command, url)
         except ValueError as error:
             self.download_status = str(error)
@@ -253,11 +261,12 @@ class BjornDaemon:
         if playlist:
             folder, count = playlist["folder"], playlist["count"]
             command.extend(["--paths", str(folder), "--output", "%(playlist_index)03d - %(title)s.%(ext)s"])
-            self.download_state |= {"state": "downloading", "folder": folder.name, "playlist_title": playlist["title"], "playlist_count": count, "completed_count": 0, "items": playlist["items"], "message": f"{playlist['title']} — {count} vídeos na fila"}
+            media_label = "faixas" if audio_only else "vídeos"
+            self.download_state |= {"state": "downloading", "folder": folder.name, "playlist_title": playlist["title"], "playlist_count": count, "completed_count": 0, "items": playlist["items"], "message": f"{playlist['title']} — {count} {media_label} na fila"}
         else:
             folder = None
             command.extend(["--paths", str(root)])
-            self.download_state |= {"state": "downloading", "message": "Baixando vídeo…"}
+            self.download_state |= {"state": "downloading", "message": "Baixando áudio…" if audio_only else "Baixando vídeo…"}
         template = "download:bjorn-progress:%(progress._percent_str)s|%(info.playlist_index)s|%(info.playlist_count)s|%(info.title)s"
         process = subprocess.Popen(command + ["--yes-playlist", "--newline", "--no-color", "--progress-template", template, url], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         output = []
@@ -341,7 +350,7 @@ def stop():
 @app.post("/api/admin/download")
 def download(payload: DownloadInput):
     try:
-        daemon.download(payload.url)
+        daemon.download(payload.url, payload.audio_only)
         return daemon.status()
     except ValueError as error:
         raise HTTPException(422, str(error))
