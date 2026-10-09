@@ -784,8 +784,6 @@ struct ContentView: View {
     private var breadcrumb: some View {
         Section {
             HStack(spacing: 8) {
-                Button { folderPath.removeLast() } label: { Image(systemName: "chevron.left") }
-                    .accessibilityLabel("Voltar")
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         Button("Biblioteca") { folderPath.removeAll() }
