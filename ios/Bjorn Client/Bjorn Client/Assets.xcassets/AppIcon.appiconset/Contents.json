@@ -1,11 +1,13 @@
 {
   "images" : [
     {
+      "filename" : "bjorn-viking.png",
       "idiom" : "universal",
       "platform" : "ios",
       "size" : "1024x1024"
     },
     {
+      "filename" : "bjorn-viking.png",
       "appearances" : [
         {
           "appearance" : "luminosity",
@@ -17,6 +19,7 @@
       "size" : "1024x1024"
     },
     {
+      "filename" : "bjorn-viking.png",
       "appearances" : [
         {
           "appearance" : "luminosity",
