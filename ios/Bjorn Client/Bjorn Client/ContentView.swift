@@ -168,6 +168,9 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     private var effectiveCloudToken: String { cloudToken.isEmpty ? Self.bundledTunnelToken : cloudToken }
+    private var topNotice: ConnectionNotice? {
+        connectionNotice ?? (cache.isLoading && !cache.items.isEmpty ? .init(message: "Atualizando biblioteca…", icon: "arrow.triangle.2.circlepath") : nil)
+    }
 
     var body: some View {
 #if TRUST_ANCHOR
@@ -182,15 +185,15 @@ struct ContentView: View {
                         library.tabItem { Label("Biblioteca", systemImage: "folder") }
                         settings.tabItem { Label("Configurações", systemImage: "gearshape") }
                     }
-                    .padding(.top, connectionNotice == nil ? 0 : 56)
+                    .padding(.top, 56)
                     .safeAreaInset(edge: .bottom, spacing: 0) { downloadQueueBar }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .overlay(alignment: .top) {
-            if let connectionNotice {
-                Label(connectionNotice.message, systemImage: connectionNotice.icon)
+            if let topNotice {
+                Label(topNotice.message, systemImage: topNotice.icon)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 16)
@@ -202,7 +205,7 @@ struct ContentView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: connectionNotice)
+        .animation(.easeInOut(duration: 0.2), value: topNotice)
         .tint(BjornDesign.accent)
         .onChange(of: cache.connection) { showConnectionNotice($0) }
         .onChange(of: cache.downloads) { _ in
@@ -317,11 +320,6 @@ struct ContentView: View {
                         Label("Offline — mostrando arquivos salvos neste dispositivo", systemImage: "wifi.slash")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
-                    } else if cache.isLoading {
-                        HStack(spacing: 8) {
-                            ProgressView()
-                            Text("Atualizando biblioteca…").font(.subheadline).foregroundStyle(.secondary)
-                        }
                     }
                     ForEach(folders.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) { folder in folderRow(folder) }
                     ForEach(contents) { mediaRow($0) }
