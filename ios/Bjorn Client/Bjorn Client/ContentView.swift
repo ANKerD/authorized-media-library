@@ -744,12 +744,12 @@ struct ContentView: View {
             case .notDownloaded, .failed: false
             }
         }
-        return HStack(spacing: 8) {
+        return HStack(alignment: .top, spacing: 8) {
             Button { folderPath.append(folder) } label: {
-                HStack(spacing: 12) {
+                HStack(alignment: .top, spacing: 12) {
                     Image(systemName: "folder.fill")
                         .font(.title2)
-                        .frame(width: 44, height: 44, alignment: .leading)
+                        .frame(width: 44, height: 44, alignment: .topLeading)
                     Text(folder.name)
                         .font(.body.weight(.medium))
                         .lineLimit(nil)
@@ -801,7 +801,7 @@ struct ContentView: View {
         let download = cache.downloadStatus(for: item)
         let isDownloaded = cache.localURL(for: item) != nil
         let isPlaying = playingItem?.id == item.id
-        return HStack(spacing: 12) {
+        return HStack(alignment: .top, spacing: 8) {
             Button {
                 if isPlaying { togglePlayback() }
                 else { Task { await playOrStream(item) } }
