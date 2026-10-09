@@ -230,6 +230,7 @@ struct ContentView: View {
     @State private var endObserver: NSObjectProtocol?
     @State private var speed = 1.0
     @AppStorage("audio-visualizer") private var audioVisualizer = AudioVisualizerStyle.aurora.rawValue
+    @AppStorage("auto-play-next") private var autoPlayNext = true
     @State private var showsSpeedPicker = false
     @State private var showsSpeedValue = false
     @State private var showsPlaylist = false
@@ -431,6 +432,9 @@ struct ContentView: View {
                     Toggle("Sincronizar automaticamente no Wi‑Fi", isOn: $syncOnWiFi)
                     Toggle("Baixar automaticamente nos dados móveis", isOn: Binding(get: { syncOnCellular }, set: { enabled in enabled ? (confirmsCellularSync = true) : (syncOnCellular = false) }))
                     Button("Baixar toda a biblioteca") { requestBulkDownload(cache.items) }
+                }
+                Section("Reprodução") {
+                    Toggle("Reproduzir próxima automaticamente", isOn: $autoPlayNext)
                 }
                 Section("Armazenamento") {
                     Button {
@@ -1041,7 +1045,7 @@ struct ContentView: View {
                 let duration = player.currentItem?.duration.seconds ?? 0
                 await cache.savePlaybackPosition(for: item, seconds: duration, duration: duration)
                 cache.markCompleted(item, duration: duration)
-                if let next = nextPlayableItem(after: item) { await playOrStream(next) }
+                if autoPlayNext, let next = nextPlayableItem(after: item) { await playOrStream(next) }
             }
         }
     }
