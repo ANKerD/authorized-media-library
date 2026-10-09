@@ -248,7 +248,7 @@ class BjornDaemon:
 
     def normalize_dance_of_death(self, folder: Path, expected_count: int):
         """Keep this known audiobook's filenames stable across replacement downloads."""
-        part = re.compile(r"^\d{3} - A DANÇA DA MORTE - AUDIO LIVRO - PARTE (.+?)\s*\(STEPHEN KING\) NARRAÇÃO HUMANA -\s*(.+)(\.[^.]+)$", re.I)
+        part = re.compile(r"^\d{3} - .+? - (?:(?:PARTE|PART) (.+?)|FINAL PART)\s+\(STEPHEN KING\) (?:NARRAÇÃO HUMANA|HUMAN NARRATION) -\s*(.+)(\.[^.]+)$", re.I)
         trailer = re.compile(r"^\d{3} - A DANÇA DA MORTE \(STEPHEN KING\) BOOK TRAILER(\.[^.]+)$", re.I)
         changes = []
         for source in folder.iterdir():
@@ -256,6 +256,7 @@ class BjornDaemon:
             if match := trailer.match(source.name): target = folder / f"Trailer{match.group(1)}"
             elif match := part.match(source.name):
                 number, chapters, extension = match.groups()
+                number = number or "FINAL"
                 target = folder / f"Parte {number} — {chapters[:1].upper()}{chapters[1:]}{extension}"
             else: continue
             if target.exists() and target != source: raise ValueError(f"Já existe {target.name} na playlist.")
