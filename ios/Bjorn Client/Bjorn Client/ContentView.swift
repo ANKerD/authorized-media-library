@@ -1,6 +1,7 @@
 import SwiftUI
 import AVKit
 import AVFoundation
+import MediaPlayer
 
 private struct VideoPreview: View {
     let url: URL
@@ -691,7 +692,8 @@ struct ContentView: View {
 
     private func play(_ item: MediaItem, url: URL? = nil) async {
         guard let url = url ?? cache.localURL(for: item) else { return }
-        if item.content_type.hasPrefix("audio/") { try? AVAudioSession.sharedInstance().setCategory(.playback); try? AVAudioSession.sharedInstance().setActive(true) }
+        try? AVAudioSession.sharedInstance().setCategory(.playback)
+        try? AVAudioSession.sharedInstance().setActive(true)
         player?.pause()
         savePosition()
         if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
@@ -703,6 +705,7 @@ struct ContentView: View {
         let position = await cache.resumePosition(for: item)
         cache.markPlayed(item)
         self.player = player; playingItem = item; playbackPosition = position; playbackDuration = 0; lastSavedPosition = position
+        configureRemoteCommands()
         preloadNext(after: item)
         player.seek(to: CMTime(seconds: position, preferredTimescale: 600)) { _ in player.playImmediately(atRate: Float(speed)) }
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [cache] time in
@@ -710,11 +713,13 @@ struct ContentView: View {
             let duration = player.currentItem?.duration.seconds ?? 0
             guard seconds.isFinite else { return }
             if !isScrubbing { playbackPosition = seconds; playbackDuration = duration.isFinite ? duration : 0 }
+            updateNowPlaying(item, player: player)
             if seconds - lastSavedPosition >= 10 { lastSavedPosition = seconds; Task { await cache.savePlaybackPosition(for: item, seconds: seconds) } }
         }
         stateObserver = player.observe(\.timeControlStatus, options: [.new]) { [cache, weak player] _, change in
             guard change.newValue == .paused, let seconds = player?.currentTime().seconds else { return }
             Task { await cache.savePlaybackPosition(for: item, seconds: seconds) }
+            if let player { Task { @MainActor in updateNowPlaying(item, player: player) } }
         }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: player.currentItem, queue: .main) { [cache] _ in
             Task { @MainActor in
@@ -740,5 +745,39 @@ struct ContentView: View {
     private func savePosition() {
         guard let player, let item = playingItem else { return }
         Task { await cache.savePlaybackPosition(for: item, seconds: player.currentTime().seconds) }
+    }
+
+    private func configureRemoteCommands() {
+        let commands = MPRemoteCommandCenter.shared()
+        commands.playCommand.removeTarget(nil); commands.pauseCommand.removeTarget(nil); commands.togglePlayPauseCommand.removeTarget(nil)
+        commands.nextTrackCommand.removeTarget(nil); commands.previousTrackCommand.removeTarget(nil)
+        commands.playCommand.addTarget { _ in
+            guard let player else { return .commandFailed }
+            player.playImmediately(atRate: Float(speed)); return .success
+        }
+        commands.pauseCommand.addTarget { _ in
+            guard let player else { return .commandFailed }
+            player.pause(); savePosition(); return .success
+        }
+        commands.togglePlayPauseCommand.addTarget { _ in togglePlayback(); return .success }
+        commands.nextTrackCommand.addTarget { _ in
+            guard let item = playingItem, let next = nextDownloadedItem(after: item) else { return .commandFailed }
+            Task { await play(next) }
+            return .success
+        }
+        commands.previousTrackCommand.addTarget { _ in
+            guard let item = playingItem, let index = cache.items.firstIndex(where: { $0.id == item.id }), let previous = cache.items[..<index].last(where: { cache.localURL(for: $0) != nil }) else { return .commandFailed }
+            Task { await play(previous) }
+            return .success
+        }
+    }
+
+    private func updateNowPlaying(_ item: MediaItem, player: AVPlayer) {
+        let duration = player.currentItem?.duration.seconds ?? 0
+        let elapsed = player.currentTime().seconds
+        var info: [String: Any] = [MPMediaItemPropertyTitle: item.title, MPNowPlayingInfoPropertyPlaybackRate: player.timeControlStatus == .playing ? player.rate : 0]
+        if duration.isFinite, duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
+        if elapsed.isFinite, elapsed >= 0 { info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 }
