@@ -20,7 +20,11 @@ cd bjorn-server
 /usr/bin/python3 bjorn_server.py
 ```
 
-Na primeira inicialização, o app cria seu ambiente Python local e instala o motor do servidor. Escolha a pasta de mídias e inicie: o Bjorn Server executa em `0.0.0.0:8081` e anuncia-se automaticamente ao iPhone na mesma rede. Cada servidor tem uma identidade própria; o iPhone descobre todos os servidores na LAN e preserva-os para usar o túnel remoto quando estiverem fora da mesma rede. Não exponha a porta do Mac: o acesso remoto usa uma conexão de saída autenticada.
+Na primeira inicialização, o app cria seu ambiente Python local. Escolha a pasta de mídias e use **Instalar daemon** uma vez: ele registra um LaunchAgent do usuário, inicia no login e mantém o Bjorn Server ativo mesmo com a janela fechada. A UI passa a administrar o daemon em `127.0.0.1:8082`; o processo de mídia continua em `0.0.0.0:8081` e anuncia-se automaticamente ao iPhone na mesma rede. Cada servidor tem uma identidade própria; o iPhone descobre todos os servidores na LAN e preserva-os para usar o túnel remoto quando estiverem fora da mesma rede. Não exponha a porta do Mac: o acesso remoto usa uma conexão de saída autenticada.
+
+Após atualizar o código, abra a UI e escolha **Reiniciar daemon**. Ela encerra o processo de mídia, substitui o daemon e inicia a versão nova sem exigir logout. Os logs ficam em `~/Library/Logs/Bjorn Server/`.
+
+> O daemon roda como LaunchAgent do usuário para manter o acesso ao Keychain. O macOS pode restringir pastas protegidas, como `Documentos`, quando acessadas por processos em segundo plano. Para funcionamento sem intervenção, mantenha a biblioteca em uma pasta não protegida pelo TCC (por exemplo `~/Bjorn Media`) ou conceda acesso ao interpretador do Bjorn quando o macOS solicitar.
 
 ### Fallback remoto pelo Cloud Run
 
