@@ -37,8 +37,7 @@ private struct ConnectionNotice: Equatable {
 struct ContentView: View {
     @StateObject private var cache = MediaCache()
     @AppStorage("api-base") private var apiBase = ""
-    @AppStorage("cloud-base") private var cloudBase = "https://authorized-media-library-kxk5khqb4q-rj.a.run.app"
-    @AppStorage("cloud-node-id") private var cloudNodeID = ""
+    @AppStorage("cloud-urls") private var cloudURLs = "https://authorized-media-library-kxk5khqb4q-rj.a.run.app"
     @AppStorage("cloud-token") private var cloudToken = ""
     @AppStorage("quota-mb") private var quotaMB = 0
     @AppStorage("sync-on-wifi") private var syncOnWiFi = true
@@ -225,15 +224,15 @@ struct ContentView: View {
                 }
             }
             .listStyle(.plain)
-            .task(id: "\(apiBase)|\(cloudBase)|\(cloudNodeID)|\(cloudToken)") {
+            .task(id: "\(apiBase)|\(cloudURLs)|\(cloudToken)") {
                 while !Task.isCancelled {
-                    let loaded = await cache.load(base: apiBase, cloudBase: cloudBase, cloudNodeID: cloudNodeID, cloudToken: cloudToken, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular)
+                    let loaded = await cache.load(base: apiBase, cloudURLs: cloudURLs, cloudToken: cloudToken, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular)
                     try? await Task.sleep(nanoseconds: loaded ? 30_000_000_000 : 5_000_000_000)
                 }
             }
             .onChange(of: scenePhase) { phase in
                 if phase != .active { savePosition() }
-                else { Task { await cache.load(base: apiBase, cloudBase: cloudBase, cloudNodeID: cloudNodeID, cloudToken: cloudToken, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular) } }
+                else { Task { await cache.load(base: apiBase, cloudURLs: cloudURLs, cloudToken: cloudToken, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular) } }
             }
             .onChange(of: syncOnWiFi) { enabled in if enabled { cache.syncDesiredDownloads(allowsCellular: syncOnCellular) } }
             .onChange(of: syncOnCellular) { enabled in if enabled { cache.syncDesiredDownloads(allowsCellular: true) } }
@@ -258,10 +257,15 @@ struct ContentView: View {
                     TextField("Servidor manual (opcional)", text: $apiBase).textInputAutocapitalization(.never).keyboardType(.URL)
                 }
                 Section("Acesso remoto") {
-                    TextField("URL do Cloud Run", text: $cloudBase).textInputAutocapitalization(.never).keyboardType(.URL)
-                    TextField("ID da biblioteca", text: $cloudNodeID).textInputAutocapitalization(.never)
+                    TextEditor(text: $cloudURLs)
+                        .frame(minHeight: 72)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.URL)
+                    Text("URLs do Cloud Run, uma por linha. Os servidores online são descobertos automaticamente.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                     SecureField("Chave do túnel", text: $cloudToken).textInputAutocapitalization(.never)
-                    Button("Atualizar biblioteca") { Task { await cache.load(base: apiBase, cloudBase: cloudBase, cloudNodeID: cloudNodeID, cloudToken: cloudToken, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular) } }
+                    Button("Atualizar biblioteca") { Task { await cache.load(base: apiBase, cloudURLs: cloudURLs, cloudToken: cloudToken, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular) } }
                 }
                 if !cache.status.isEmpty { Section { Text(cache.status).foregroundStyle(.secondary) } }
             }

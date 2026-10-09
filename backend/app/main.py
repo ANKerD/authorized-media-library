@@ -67,6 +67,12 @@ def authorize(secret: str):
     if not TUNNEL_SECRET or not hmac.compare_digest(secret, TUNNEL_SECRET): raise HTTPException(401, "túnel não autorizado")
 
 
+@app.get("/api/tunnels")
+def list_tunnels(token: str = Query(min_length=1)):
+    authorize(token)
+    return {"node_ids": sorted(tunnels)}
+
+
 class NodeInput(BaseModel):
     owner_id: str = Field(min_length=1, max_length=128)
     endpoint: str = Field(min_length=8, max_length=500)

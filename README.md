@@ -32,10 +32,10 @@ export BJORN_TUNNEL_SECRET="$(openssl rand -hex 32)"
 gcloud run deploy authorized-media-library --image=SEU_IMAGE --region=southamerica-east1 --allow-unauthenticated --min-instances=1 --max-instances=1 --timeout=3600 --set-env-vars="BJORN_TUNNEL_SECRET=$BJORN_TUNNEL_SECRET"
 ```
 
-No Bjorn Server, preencha **URL do Cloud Run**, **ID da biblioteca** e **Chave do túnel** antes de iniciar. A chave fica no Keychain do macOS; as demais configurações ficam em `~/Library/Application Support/Bjorn Server`. No iPhone, preencha os mesmos três campos em **Configurações → Acesso remoto**. O servidor reconecta automaticamente após uma queda ou reciclagem do Cloud Run.
+No Bjorn Server, preencha **URL do Cloud Run**, **ID do servidor** e **Chave do túnel** antes de iniciar. A chave fica no Keychain do macOS; as demais configurações ficam em `~/Library/Application Support/Bjorn Server`. No iPhone, informe uma ou mais URLs do Cloud Run e a chave: os servidores online são descobertos automaticamente. O servidor reconecta automaticamente após uma queda ou reciclagem do Cloud Run.
 
 No Bjorn Server, informe uma URL de vídeo, Short ou playlist pública/não listada do YouTube no campo **YouTube** e escolha **Baixar vídeo ou playlist**. O app pede confirmação e executa `yt-dlp` localmente; os arquivos ficam na pasta de mídia escolhida e entram na biblioteca automaticamente.
 
 ## Bjorn Client (iOS)
 
-Não é preciso preencher nada em **Configurações** para a rede local: o app encontra o Bjorn Server automaticamente por Bonjour. O campo de servidor manual é uma alternativa para VPNs ou redes que bloqueiam multicast. Em outra rede, preencha o pareamento de **Acesso remoto**. O aplicativo baixa arquivos de vídeo e áudio diretamente na LAN, ou através do relay autenticado. O diretório [`ios/`](ios/README.md) descreve as limitações de tarefas em background.
+Não é preciso preencher nada em **Configurações** para a rede local: o app encontra o Bjorn Server automaticamente por Bonjour. O campo de servidor manual é uma alternativa para VPNs ou redes que bloqueiam multicast. Em outra rede, informe as URLs do Cloud Run e a chave do túnel. O aplicativo baixa arquivos de vídeo e áudio diretamente na LAN, ou através do relay autenticado. O diretório [`ios/`](ios/README.md) descreve as limitações de tarefas em background.

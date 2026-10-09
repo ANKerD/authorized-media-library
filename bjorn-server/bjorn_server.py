@@ -38,7 +38,7 @@ class BjornServer(tk.Tk):
         self._field(frame, "Pasta de mídia", self.root_path, 2, choose=True)
         self._field(frame, "Nome da biblioteca", self.library_name, 3)
         self._field(frame, "URL do Cloud Run", self.control_plane_url, 4)
-        self._field(frame, "ID da biblioteca", self.tunnel_id, 5)
+        self._field(frame, "ID do servidor", self.tunnel_id, 5)
         self._field(frame, "Chave do túnel", self.tunnel_secret, 6, secret=True)
         self._field(frame, "YouTube", self.youtube_url, 7)
         self.download_button = ttk.Button(frame, text="Baixar vídeo ou playlist", command=self.download)
@@ -100,7 +100,7 @@ class BjornServer(tk.Tk):
             name = self.library_name.get().strip()
             if not root.is_dir() or not name: raise ValueError("Preencha uma pasta existente e o nome da biblioteca.")
             remote = [self.control_plane_url.get().strip(), self.tunnel_id.get().strip(), self.tunnel_secret.get().strip()]
-            if any(remote) and not all(remote): raise ValueError("Para o fallback remoto, preencha URL do Cloud Run, ID da biblioteca e chave do túnel.")
+            if any(remote) and not all(remote): raise ValueError("Para o fallback remoto, preencha URL do Cloud Run, ID do servidor e chave do túnel.")
             self.save_settings()
             python = self.runtime()
             environment = os.environ | {"MEDIA_ROOT": str(root), "LIBRARY_NAME": name, "BJORN_SERVER_ID": self.server_id, "PORT": "8081"}
