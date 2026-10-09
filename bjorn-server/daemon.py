@@ -18,6 +18,7 @@ SERVER_DIR = Path(__file__).parent
 PYTHON = str(SERVER_DIR / ".venv" / "bin" / "python") if (SERVER_DIR / ".venv" / "bin" / "python").exists() else sys.executable
 CONFIG_PATH = Path.home() / "Library" / "Application Support" / "Bjorn Server" / "settings.json"
 YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}
+CLASSICAL_TOP_100_URL = "https://www.youtube.com/watch?v=-d-h5ZsJNbA"
 
 
 class ConfigInput(BaseModel):
@@ -223,6 +224,12 @@ class BjornDaemon:
         self.download_state = {"state": "prefetching", "url": url, "audio_only": audio_only, "message": self.download_status, "progress": 0, "logs": []}
         threading.Thread(target=self._download, args=(root, url, audio_only), daemon=True).start()
 
+    def import_classical_top_100(self):
+        if self.download_state["state"] in {"prefetching", "downloading"}: raise ValueError("Já há um download em andamento.")
+        self.download_status = "Preparando as 100 músicas clássicas…"
+        self.download_state = {"state": "prefetching", "url": CLASSICAL_TOP_100_URL, "audio_only": True, "message": self.download_status, "progress": 0, "logs": []}
+        threading.Thread(target=self._download_classical_top_100, args=(self.root_path(),), daemon=True).start()
+
     def ffmpeg_path(self):
         return shutil.which("ffmpeg") or next((str(path) for path in (Path("/opt/homebrew/bin/ffmpeg"), Path("/usr/local/bin/ffmpeg")) if path.is_file()), None)
 
@@ -277,6 +284,57 @@ class BjornDaemon:
         self.clear_playlist_folder(folder)
         entries = info.get("entries") or []
         return {"folder": folder, "title": title, "count": len(entries), "items": [{"index": index, "title": str(entry.get("title") or f"Vídeo {index}"), "state": "queued", "progress": 0} for index, entry in enumerate(entries, 1)]}
+
+    def _download_classical_top_100(self, root: Path):
+        target, staging = root / "Clássicos", root / ".bjorn-classical-top-100"
+        command = self.yt_dlp_command(self.settings().get("chrome_profile", ""), audio_only=True)
+        probe = subprocess.run(command + ["--skip-download", "--dump-single-json", CLASSICAL_TOP_100_URL], text=True, capture_output=True)
+        try: chapters = json.loads(probe.stdout).get("chapters") or []
+        except json.JSONDecodeError: chapters = []
+        if len(chapters) != 100:
+            self.download_status = "A coleção não expôs as 100 faixas esperadas."
+            self.download_state |= {"state": "failed", "message": self.download_status, "error": self.download_status}
+            return
+        shutil.rmtree(staging, ignore_errors=True); staging.mkdir(parents=True)
+        self.download_state |= {"state": "downloading", "playlist_title": "100 músicas clássicas", "playlist_count": 100, "completed_count": 0, "message": "Baixando a coletânea clássica…"}
+        process = subprocess.Popen(command + ["--paths", str(staging), "--output", "source.%(ext)s", CLASSICAL_TOP_100_URL], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        output = []
+        for raw in process.stdout or []:
+            line = raw.strip(); output.append(line)
+            logs = self.download_state.setdefault("logs", []); logs.append(line); del logs[:-120]
+            if match := re.search(r"\[download\]\s+(\d+(?:\.\d+)?)%", line):
+                progress = float(match.group(1)); self.download_state |= {"progress": progress * 0.45, "file_progress": progress, "message": f"Baixando a coletânea clássica — {progress:.1f}%"}
+        if process.wait():
+            self.download_status = next((line for line in reversed(output) if line), "Não foi possível baixar a coletânea clássica.")
+            self.download_state |= {"state": "failed", "message": self.download_status, "error": self.download_status}
+            return
+        source = next(staging.glob("source.*"), None); ffmpeg = self.ffmpeg_path()
+        if not source or not ffmpeg:
+            self.download_status = "Não foi possível preparar as faixas clássicas."
+            self.download_state |= {"state": "failed", "message": self.download_status, "error": self.download_status}
+            return
+        inherited = {**{index: "Corelli" for index in range(12, 17)}, **{index: "Telemann" for index in range(17, 21)}, **{index: "Bach" for index in [*range(22, 28), *range(86, 89)]}, **{index: "Haydn" for index in range(28, 31)}, **{index: "Offenbach" for index in range(31, 34)}, **{index: "Mozart" for index in range(39, 46)}, **{index: "Beethoven" for index in [*range(47, 58), *range(63, 67)]}, **{index: "Dvořák" for index in range(59, 63)}, **{index: "Vivaldi" for index in range(67, 72)}}
+        for index, chapter in enumerate(chapters, 1):
+            title = str(chapter.get("title") or f"Faixa {index}")
+            artist = inherited.get(index) or title.split("-", 1)[0].strip()
+            safe_title = re.sub(r'[\\/:*?"<>|]', "-", title)
+            destination = staging / f"{index:03d} — {safe_title}.m4a"
+            result = subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-ss", str(chapter["start_time"]), "-t", str(chapter["end_time"] - chapter["start_time"]), "-i", str(source), "-vn", "-c:a", "copy", str(destination)], capture_output=True, text=True)
+            if result.returncode:
+                self.download_status = result.stderr.strip() or f"Falhou ao dividir a faixa {index}."
+                self.download_state |= {"state": "failed", "message": self.download_status, "error": self.download_status}
+                return
+            self.download_state |= {"completed_count": index, "progress": 45 + index * 0.55, "message": f"Organizando faixa {index} de 100…"}
+        target.mkdir(exist_ok=True)
+        for file in target.glob("*.m4a"):
+            artist = file.name.split(" — ", 1)[0]; (target / artist).mkdir(exist_ok=True); shutil.move(str(file), target / artist / file.name)
+        for file in staging.glob("*.m4a"):
+            if file == source: continue
+            index = int(file.name[:3]); title = file.name[6:]; artist = inherited.get(index) or title.split("-", 1)[0].strip()
+            (target / artist).mkdir(exist_ok=True); shutil.move(str(file), target / artist / file.name)
+        shutil.rmtree(staging)
+        self.download_status = "100 músicas clássicas organizadas por compositor."
+        self.download_state |= {"state": "completed", "message": self.download_status, "progress": 100, "completed_count": 100}
 
     def _download(self, root: Path, url: str, audio_only=False):
         profile = self.settings().get("chrome_profile", "")
@@ -389,6 +447,15 @@ def stop():
 def download(payload: DownloadInput):
     try:
         daemon.download(payload.url, payload.audio_only)
+        return daemon.status()
+    except ValueError as error:
+        raise HTTPException(422, str(error))
+
+
+@app.post("/api/admin/imports/classical-top-100")
+def import_classical_top_100():
+    try:
+        daemon.import_classical_top_100()
         return daemon.status()
     except ValueError as error:
         raise HTTPException(422, str(error))
