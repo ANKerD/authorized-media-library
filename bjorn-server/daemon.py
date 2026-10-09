@@ -231,8 +231,16 @@ class BjornDaemon:
             command = [PYTHON, "-m", "yt_dlp", "--no-warnings", "--format", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]", "--merge-output-format", "mp4"]
         else:
             command = [PYTHON, "-m", "yt_dlp", "--no-warnings", "--format", "best[ext=mp4][vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]"]
+        command.append("--force-overwrites")
         if profile: command.extend(["--cookies-from-browser", f"chrome:{profile}", "--extractor-args", "youtube:player_client=default,web_embedded"])
         return command
+
+    def clear_playlist_folder(self, folder: Path):
+        folder.mkdir(exist_ok=True)
+        for child in folder.iterdir():
+            if child.is_file() and child.stem == "__thumb__": continue
+            if child.is_dir(): shutil.rmtree(child)
+            else: child.unlink()
 
     def playlist_folder(self, root: Path, command: list[str], url: str):
         probe = subprocess.run(command + ["--flat-playlist", "--skip-download", "--dump-single-json", url], text=True, capture_output=True)
@@ -242,7 +250,7 @@ class BjornDaemon:
         title = re.sub(r'[\\/:\x00]', "-", str(info.get("title") or "Playlist")).strip()[:120] or "Playlist"
         folder = root / title
         if folder.exists() and not folder.is_dir(): raise ValueError("Já existe um arquivo com o nome da playlist.")
-        folder.mkdir(exist_ok=True)
+        self.clear_playlist_folder(folder)
         entries = info.get("entries") or []
         return {"folder": folder, "title": title, "count": len(entries), "items": [{"index": index, "title": str(entry.get("title") or f"Vídeo {index}"), "state": "queued", "progress": 0} for index, entry in enumerate(entries, 1)]}
 
