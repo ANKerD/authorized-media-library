@@ -151,6 +151,7 @@ struct ContentView: View {
     @State private var showsPlaylist = false
     @State private var playbackPosition = 0.0
     @State private var playbackDuration = 0.0
+    @State private var isBuffering = false
     @State private var isScrubbing = false
     @State private var lastSavedPosition = 0.0
     @State private var removalItem: MediaItem?
@@ -441,7 +442,8 @@ struct ContentView: View {
                     ZStack {
                         if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill().blur(radius: 16).opacity(0.35) } placeholder: { Color.black } }
                         AudioVisualizer(style: AudioVisualizerStyle(rawValue: audioVisualizer) ?? .aurora, isPlaying: player.timeControlStatus == .playing, position: playbackPosition)
-                        Image(systemName: player.timeControlStatus == .playing ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 52)).symbolRenderingMode(.hierarchical).foregroundStyle(.white)
+                        if isBuffering { ProgressView().controlSize(.large).tint(.white) }
+                        else { Image(systemName: player.timeControlStatus == .playing ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 52)).symbolRenderingMode(.hierarchical).foregroundStyle(.white) }
                     }
                     .frame(maxWidth: .infinity, minHeight: 180)
                     .clipShape(RoundedRectangle(cornerRadius: BjornDesign.cardCornerRadius))
@@ -456,11 +458,16 @@ struct ContentView: View {
                 } label: {
                     Label("Visualizador", systemImage: (AudioVisualizerStyle(rawValue: audioVisualizer) ?? .aurora).icon)
                 }
+                #if targetEnvironment(simulator)
                 if playbackDuration > 0 { playbackTimeline(player) }
+                #endif
             } else {
                 ZStack(alignment: .bottom) {
                     VideoPlayer(player: player)
+                    if isBuffering { ProgressView().controlSize(.large).tint(.white) }
+                    #if targetEnvironment(simulator)
                     if playbackDuration > 0 { playbackTimeline(player).padding(.horizontal).padding(.bottom, 4) }
+                    #endif
                 }
                 .aspectRatio(16 / 9, contentMode: .fit)
                 .listRowInsets(EdgeInsets())
@@ -501,7 +508,9 @@ struct ContentView: View {
             VStack {
                 HStack(spacing: 12) { Spacer(); playlistButton(); speedButton() }.padding()
                 Spacer()
+                #if targetEnvironment(simulator)
                 if playbackDuration > 0 { playbackTimeline(player).padding() }
+                #endif
             }
         }
     }
@@ -590,7 +599,8 @@ struct ContentView: View {
 
     private func setSpeed(_ rate: Double, _ player: AVPlayer) {
         speed = (rate * 20).rounded() / 20
-        player.playImmediately(atRate: Float(speed))
+        player.defaultRate = Float(speed)
+        if player.timeControlStatus == .playing { player.rate = Float(speed) }
     }
 
     private func playbackTimeline(_ player: AVPlayer) -> some View {
@@ -813,8 +823,8 @@ struct ContentView: View {
 
     private func togglePlayback() {
         guard let player else { return }
-        if player.timeControlStatus == .playing { player.pause(); savePosition() }
-        else { player.playImmediately(atRate: Float(speed)) }
+        if player.timeControlStatus != .paused { player.pause(); savePosition() }
+        else { player.defaultRate = Float(speed); player.play() }
     }
 
     private func play(_ item: MediaItem, url: URL? = nil) async {
@@ -832,13 +842,13 @@ struct ContentView: View {
         preloadedItem = nil; preloadedID = nil
         let player = AVPlayer(playerItem: playerItem ?? AVPlayerItem(url: url))
         player.isMuted = false; player.volume = 1
-        player.automaticallyWaitsToMinimizeStalling = false
+        player.defaultRate = Float(speed)
         let position = await cache.resumePosition(for: item)
         cache.markPlayed(item)
-        self.player = player; playingItem = item; playbackPosition = position; playbackDuration = 0; lastSavedPosition = position
+        self.player = player; playingItem = item; playbackPosition = position; playbackDuration = 0; lastSavedPosition = position; isBuffering = true
         configureRemoteCommands()
         preloadNext(after: item)
-        player.seek(to: CMTime(seconds: position, preferredTimescale: 600)) { _ in player.playImmediately(atRate: Float(speed)) }
+        player.seek(to: CMTime(seconds: position, preferredTimescale: 600)) { _ in player.play() }
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [cache] time in
             let seconds = time.seconds
             let duration = player.currentItem?.duration.seconds ?? 0
@@ -848,9 +858,12 @@ struct ContentView: View {
             if seconds - lastSavedPosition >= 10 { lastSavedPosition = seconds; Task { await cache.savePlaybackPosition(for: item, seconds: seconds) } }
         }
         stateObserver = player.observe(\.timeControlStatus, options: [.new]) { [cache, weak player] _, change in
-            guard change.newValue == .paused, let seconds = player?.currentTime().seconds else { return }
-            Task { await cache.savePlaybackPosition(for: item, seconds: seconds) }
-            if let player { Task { @MainActor in updateNowPlaying(item, player: player) } }
+            guard let player else { return }
+            Task { @MainActor in
+                isBuffering = change.newValue == .waitingToPlayAtSpecifiedRate
+                if change.newValue == .paused { await cache.savePlaybackPosition(for: item, seconds: player.currentTime().seconds) }
+                updateNowPlaying(item, player: player)
+            }
         }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: player.currentItem, queue: .main) { [cache] _ in
             Task { @MainActor in
@@ -884,7 +897,7 @@ struct ContentView: View {
         commands.nextTrackCommand.removeTarget(nil); commands.previousTrackCommand.removeTarget(nil)
         commands.playCommand.addTarget { _ in
             guard let player else { return .commandFailed }
-            player.playImmediately(atRate: Float(speed)); return .success
+            player.defaultRate = Float(speed); player.play(); return .success
         }
         commands.pauseCommand.addTarget { _ in
             guard let player else { return .commandFailed }
