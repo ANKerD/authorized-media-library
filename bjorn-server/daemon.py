@@ -202,7 +202,7 @@ class BjornDaemon:
             raise ValueError("Escolha uma pasta de mídia e informe uma URL HTTPS do YouTube.")
         if self.download_state["state"] == "downloading": raise ValueError("Já há um download em andamento.")
         self.download_status = "Baixando do YouTube…"
-        self.download_state = {"state": "downloading", "url": url, "message": self.download_status, "progress": 0}
+        self.download_state = {"state": "downloading", "url": url, "message": self.download_status, "progress": 0, "logs": []}
         threading.Thread(target=self._download, args=(root, url), daemon=True).start()
 
     def yt_dlp_command(self, profile: str):
@@ -234,15 +234,22 @@ class BjornDaemon:
             self.download_state |= {"folder": folder.name, "message": f"Baixando playlist em {folder.name}…"}
         else:
             command.extend(["--paths", str(root)])
-        process = subprocess.Popen(command + ["--yes-playlist", "--newline", "--progress-template", "download:%(progress._percent_str)s", url], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        template = "download:bjorn-progress:%(progress._percent_str)s|%(info.playlist_index)s|%(info.playlist_count)s|%(info.title)s"
+        process = subprocess.Popen(command + ["--yes-playlist", "--newline", "--no-color", "--progress-template", template, url], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         output = []
         for raw in process.stdout or []:
             line = raw.strip(); output.append(line)
-            if match := re.search(r"download:\s*(\d+(?:\.\d+)?)%", line):
-                progress = float(match.group(1))
-                message = f"Baixando {folder.name if folder else 'vídeo'} — {progress:.1f}%"
-                self.download_status = message
-                self.download_state |= {"progress": progress, "message": message}
+            logs = self.download_state.setdefault("logs", []); logs.append(line); del logs[:-120]
+            if "bjorn-progress:" in line:
+                parts = line.split("bjorn-progress:", 1)[1].split("|", 3)
+                if len(parts) == 4 and (match := re.fullmatch(r"\s*(\d+(?:\.\d+)?)%", parts[0])):
+                    progress = float(match.group(1))
+                    item_index = int(parts[1]) if parts[1].isdigit() else None
+                    item_count = int(parts[2]) if parts[2].isdigit() else None
+                    position = f"Arquivo {item_index} de {item_count} — " if item_index and item_count else ""
+                    message = f"{position}{parts[3]} — {progress:.1f}%"
+                    self.download_status = message
+                    self.download_state |= {"progress": progress, "message": message, "playlist_index": item_index, "playlist_count": item_count, "item_title": parts[3]}
         if process.wait():
             error = next((line for line in reversed(output) if line), "Não foi possível baixar o vídeo ou playlist.")
             message = "O YouTube bloqueou o download. Escolha um perfil Chrome com uma conta secundária e tente novamente." if "Sign in to confirm you’re not a bot" in error else error

@@ -32,6 +32,10 @@ private struct DownloadState: Decodable {
     let message: String
     let progress: Double?
     let folder: String?
+    let playlist_index: Int?
+    let playlist_count: Int?
+    let item_title: String?
+    let logs: [String]?
 }
 
 private struct ChromeProfile: Decodable, Identifiable {
@@ -347,7 +351,23 @@ struct ContentView: View {
                 if let download, !download.url.isEmpty {
                     Text(download.url).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                     if let folder = download.folder { Text("Destino: \(folder)").font(.footnote).foregroundStyle(.secondary) }
+                    if let index = download.playlist_index, let count = download.playlist_count {
+                        Text("Arquivo \(index) de \(count)").font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if let title = download.item_title { Text(title).lineLimit(1).font(.footnote).foregroundStyle(.secondary) }
                     if download.state == "downloading", let progress = download.progress { ProgressView(value: progress, total: 100) }
+                    if let logs = download.logs, !logs.isEmpty {
+                        DisclosureGroup("Logs do yt-dlp") {
+                            ScrollView {
+                                Text(logs.joined(separator: "\n"))
+                                    .font(.caption.monospaced())
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .textSelection(.enabled)
+                            }
+                            .frame(maxHeight: 180)
+                            .padding(.top, 4)
+                        }
+                    }
                 }
             }
             .padding(.top, 4)
