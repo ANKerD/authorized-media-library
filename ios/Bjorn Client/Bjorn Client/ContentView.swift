@@ -737,6 +737,11 @@ struct ContentView: View {
         .listRowInsets(EdgeInsets())
         .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
         .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
+        .contextMenu {
+            Button { open(item) } label: { Label("Abrir", systemImage: "play.fill") }
+            Button { Task { await cache.download(item, allowsCellular: true, overrideManualRemoval: true) } } label: { Label("Baixar arquivo", systemImage: "arrow.down.to.line") }
+            Button { Task { await cache.download(downloadsStarting(at: item), allowsCellular: true) } } label: { Label("Baixar este e todos os arquivos adiante", systemImage: "arrow.down.to.line.compact") }
+        }
         .dropDestination(for: String.self) { ids, _ in
             guard let sourceID = ids.first else { return false }
             reorder(sourceID, before: item)
@@ -754,6 +759,17 @@ struct ContentView: View {
         guard let index = contents.firstIndex(where: { $0.id == destination.id }) else { return }
         contents.insert(source, at: index)
         Task { await cache.reorder(contents.map(\.id), folderID: destination.folder_id) }
+    }
+
+    private func open(_ item: MediaItem) {
+        if playingItem?.id == item.id { togglePlayback() }
+        else { Task { await playOrStream(item) } }
+    }
+
+    private func downloadsStarting(at item: MediaItem) -> [MediaItem] {
+        let siblings = cache.items.filter { $0.folder_id == item.folder_id }
+        guard let index = siblings.firstIndex(where: { $0.id == item.id }) else { return [item] }
+        return Array(siblings[index...])
     }
 
     @ViewBuilder
