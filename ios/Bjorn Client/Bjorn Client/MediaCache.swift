@@ -36,16 +36,23 @@ private struct DiscoveredServer { let id: String; let endpoint: String }
 private final class LocalServerDiscovery: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
     private let browser = NetServiceBrowser()
     private var continuation: CheckedContinuation<[DiscoveredServer], Never>?
-    private var timeout: DispatchWorkItem?
+    private var timeout: Task<Void, Never>?
     private var ids: [String: String] = [:]
     private var endpoints: [String: String] = [:]
 
     func servers() async -> [DiscoveredServer] {
-        await withCheckedContinuation { continuation in
-            self.continuation = continuation; browser.delegate = self
-            browser.searchForServices(ofType: "_bjorn._tcp.", inDomain: "local.")
-            let timeout = DispatchWorkItem { self.finish() }
-            self.timeout = timeout; DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: timeout)
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                self.continuation = continuation; browser.delegate = self
+                browser.searchForServices(ofType: "_bjorn._tcp.", inDomain: "local.")
+                timeout = Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    guard !Task.isCancelled else { return }
+                    self?.finish()
+                }
+            }
+        } onCancel: { [weak self] in
+            DispatchQueue.main.async { self?.finish() }
         }
     }
 
@@ -62,7 +69,7 @@ private final class LocalServerDiscovery: NSObject, NetServiceBrowserDelegate, N
 
     private func finish() {
         guard let continuation else { return }
-        self.continuation = nil; timeout?.cancel(); browser.stop()
+        self.continuation = nil; timeout?.cancel(); timeout = nil; browser.stop()
         continuation.resume(returning: endpoints.map { DiscoveredServer(id: $0.key, endpoint: $0.value) })
     }
 }
@@ -140,7 +147,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         self.cloudToken = cloudToken
         quotaBytes = quotaMB > 0 ? Int64(quotaMB) * 1_024 * 1_024 : nil
         do {
-            let local = apiBase.hasPrefix(("http")) ? [DiscoveredServer(id: cloudNodeID, endpoint: apiBase)] : await LocalServerDiscovery().servers()
+            let local = apiBase.hasPrefix(("http")) ? [DiscoveredServer(id: cloudNodeID, endpoint: apiBase)] : await discoverLocalServers()
             var catalogues: [LibraryResponse] = [], nextRoutes: [String: ServerRoute] = [:]
             for server in local {
                 if let library = try? await fetchLibrary(at: server.endpoint, usesTunnel: false) {
@@ -179,6 +186,20 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             if syncOnWiFi || syncOnCellular { syncDesiredDownloads(allowsCellular: syncOnCellular) }
             return true
         } catch { connection = .offline; status = "Não foi possível carregar: \(error.localizedDescription)"; return false }
+    }
+
+    private func discoverLocalServers() async -> [DiscoveredServer] {
+        let discovery = LocalServerDiscovery()
+        return await withTaskGroup(of: [DiscoveredServer].self) { group in
+            group.addTask { await discovery.servers() }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                return []
+            }
+            let servers = await group.next() ?? []
+            group.cancelAll()
+            return servers
+        }
     }
 
     func download(_ item: MediaItem, allowsCellular: Bool, overrideManualRemoval: Bool = false) async {
