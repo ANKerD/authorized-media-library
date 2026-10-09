@@ -242,6 +242,23 @@ class BjornDaemon:
             if child.is_dir(): shutil.rmtree(child)
             else: child.unlink()
 
+    def normalize_dance_of_death(self, folder: Path, expected_count: int):
+        """Keep this known audiobook's filenames stable across replacement downloads."""
+        part = re.compile(r"^\d{3} - A DANÇA DA MORTE - AUDIO LIVRO - PARTE (.+?)\s*\(STEPHEN KING\) NARRAÇÃO HUMANA -\s*(.+)(\.[^.]+)$", re.I)
+        trailer = re.compile(r"^\d{3} - A DANÇA DA MORTE \(STEPHEN KING\) BOOK TRAILER(\.[^.]+)$", re.I)
+        changes = []
+        for source in folder.iterdir():
+            if not source.is_file(): continue
+            if match := trailer.match(source.name): target = folder / f"Trailer{match.group(1)}"
+            elif match := part.match(source.name):
+                number, chapters, extension = match.groups()
+                target = folder / f"Parte {number} — {chapters[:1].upper()}{chapters[1:]}{extension}"
+            else: continue
+            if target.exists() and target != source: raise ValueError(f"Já existe {target.name} na playlist.")
+            changes.append((source, target))
+        if len(changes) != expected_count: raise ValueError("A playlist terminou com nomes inesperados; os arquivos foram mantidos para evitar uma renomeação parcial.")
+        for source, target in changes: source.rename(target)
+
     def playlist_folder(self, root: Path, command: list[str], url: str):
         probe = subprocess.run(command + ["--flat-playlist", "--skip-download", "--dump-single-json", url], text=True, capture_output=True)
         try: info = json.loads(probe.stdout)
@@ -317,6 +334,12 @@ class BjornDaemon:
             if index := self.download_state.get("playlist_index"):
                 items = self.download_state.get("items", [])
                 if index <= len(items): items[index - 1] |= {"state": "downloaded", "progress": 100}
+            if playlist and playlist["title"] == "A DANÇA DA MORTE - Stephen King":
+                try: self.normalize_dance_of_death(folder, count)
+                except ValueError as error:
+                    self.download_status = str(error)
+                    self.download_state |= {"state": "failed", "message": self.download_status, "error": self.download_status}
+                    return
             self.download_status = f"Playlist concluída em {folder.name}." if folder else "Download concluído."
             self.download_state |= {"state": "completed", "message": self.download_status, "progress": 100, **({"completed_count": self.download_state["playlist_count"]} if self.download_state.get("playlist_count") else {})}
 
