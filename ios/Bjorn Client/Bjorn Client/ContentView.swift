@@ -1,6 +1,8 @@
 import SwiftUI
 import AVKit
 import AVFoundation
+import AudioToolbox
+import Combine
 import MediaPlayer
 #if os(macOS)
 import AppKit
@@ -114,6 +116,32 @@ private enum AudioVisualizerStyle: String, CaseIterable, Identifiable {
     var icon: String { switch self { case .aurora: "wave.3.right"; case .orbit: "circle.hexagongrid"; case .spectrum: "chart.bar.xaxis" } }
 }
 
+private final class AudioLevelMeter: ObservableObject {
+    @Published private(set) var level = 0.0
+
+    func reset() { level = 0 }
+
+    func push(_ rms: Float) {
+        let value = min(1, max(0, (Double(rms) * 9 - 0.08) / 0.92))
+        DispatchQueue.main.async { self.level = self.level * 0.7 + value * 0.3 }
+    }
+}
+
+private nonisolated(unsafe) func processAudioMeter(_ tap: MTAudioProcessingTap, _ frameCount: CMItemCount, _ flags: MTAudioProcessingTapFlags, _ bufferList: UnsafeMutablePointer<AudioBufferList>, _ framesOut: UnsafeMutablePointer<CMItemCount>, _ flagsOut: UnsafeMutablePointer<MTAudioProcessingTapFlags>) {
+    var sourceFlags = MTAudioProcessingTapFlags()
+    var timeRange = CMTimeRange()
+    guard MTAudioProcessingTapGetSourceAudio(tap, frameCount, bufferList, &sourceFlags, &timeRange, framesOut) == noErr else { return }
+    var sum: Float = 0; var count = 0
+    for buffer in UnsafeMutableAudioBufferListPointer(bufferList) {
+        guard let data = buffer.mData else { continue }
+        let samples = data.assumingMemoryBound(to: Float.self)
+        let sampleCount = Int(buffer.mDataByteSize) / MemoryLayout<Float>.size
+        for index in 0..<sampleCount { sum += samples[index] * samples[index] }
+        count += sampleCount
+    }
+    if count > 0 { Unmanaged<AudioLevelMeter>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue().push(sqrt(sum / Float(count))) }
+}
+
 private struct PendingBulkDownload: Identifiable {
     let id = UUID()
     let items: [MediaItem]
@@ -124,44 +152,53 @@ private struct AudioVisualizer: View {
     let style: AudioVisualizerStyle
     let isPlaying: Bool
     let position: Double
+    let level: Double
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 30, paused: !isPlaying)) { timeline in
             Canvas { context, size in
                 let time = position + (isPlaying ? timeline.date.timeIntervalSinceReferenceDate : 0)
                 let frame = CGRect(origin: .zero, size: size)
-                context.fill(Path(frame), with: .linearGradient(Gradient(colors: [.black, .indigo.opacity(0.85), .cyan.opacity(0.5)]), startPoint: .zero, endPoint: CGPoint(x: size.width, y: size.height)))
+                let energy = CGFloat(0.14 + level * 0.86)
+                context.fill(Path(frame), with: .linearGradient(Gradient(colors: [.black, Color(red: 0.02, green: 0.03, blue: 0.16), Color(red: 0.1, green: 0.0, blue: 0.24)]), startPoint: .zero, endPoint: CGPoint(x: size.width, y: size.height)))
+                let center = CGPoint(x: size.width / 2, y: size.height / 2)
+                for glow in 0..<4 {
+                    let radius = min(size.width, size.height) * (0.16 + CGFloat(glow) * 0.13 + energy * 0.1)
+                    let rect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+                    context.fill(Path(ellipseIn: rect), with: .radialGradient(Gradient(colors: [Color(hue: 0.53 + Double(glow) * 0.09, saturation: 0.9, brightness: 1).opacity(0.23), .clear]), center: center, startRadius: 0, endRadius: radius))
+                }
                 switch style {
                 case .aurora:
-                    for band in 0..<5 {
-                        var path = Path(); let offset = Double(band) * 0.8
-                        path.move(to: CGPoint(x: 0, y: size.height))
-                        for x in stride(from: 0.0, through: size.width, by: 8) {
-                            let y = size.height * 0.55 + sin(x / 42 + time * 2 + offset) * (20 + CGFloat(band) * 9) + cos(x / 19 - time + offset) * 12
-                            path.addLine(to: CGPoint(x: x, y: y))
+                    for band in 0..<7 {
+                        var path = Path(); let offset = Double(band) * 0.63
+                        path.move(to: CGPoint(x: 0, y: center.y))
+                        for x in stride(from: 0.0, through: size.width, by: 5) {
+                            let envelope = sin(Double(x) / Double(size.width) * .pi)
+                            let wave = sin(x / 28 + time * (1.8 + Double(band) * 0.09) + offset) + cos(x / 11 - time * 0.7 + offset) * 0.42
+                            path.addLine(to: CGPoint(x: x, y: center.y + wave * (14 + CGFloat(band) * 5) * energy * envelope))
                         }
-                        path.addLine(to: CGPoint(x: size.width, y: size.height)); path.closeSubpath()
-                        context.fill(path, with: .color([Color.cyan, .mint, .purple, .pink, .blue][band].opacity(0.24)))
+                        context.stroke(path, with: .color([Color.cyan, .mint, .purple, .pink, .blue, .teal, .indigo][band].opacity(0.5 + energy * 0.4)), lineWidth: 1.5 + energy * 2)
                     }
                 case .orbit:
-                    let center = CGPoint(x: size.width / 2, y: size.height / 2)
-                    for ring in 1...5 {
-                        let radius = min(size.width, size.height) * CGFloat(ring) / 11
-                        context.stroke(Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)), with: .color(.cyan.opacity(0.18)), lineWidth: 1)
+                    for ring in 1...8 {
+                        let radius = min(size.width, size.height) * (CGFloat(ring) / 18 + energy * 0.1)
+                        context.stroke(Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)), with: .color(Color(hue: 0.5 + Double(ring) / 30, saturation: 0.9, brightness: 1).opacity(0.18 + energy * 0.22)), lineWidth: 1 + energy)
                     }
-                    for point in 0..<28 {
-                        let angle = Double(point) / 28 * .pi * 2 + time * (point.isMultiple(of: 2) ? 0.9 : -0.65)
-                        let radius = min(size.width, size.height) * (0.18 + 0.24 * (0.5 + 0.5 * sin(time * 2 + Double(point))))
+                    for point in 0..<56 {
+                        let angle = Double(point) / 56 * .pi * 2 + time * (point.isMultiple(of: 2) ? 0.9 : -0.65)
+                        let radius = min(size.width, size.height) * (0.12 + 0.28 * (0.5 + 0.5 * sin(time * 2 + Double(point))) * energy)
                         let dot = CGPoint(x: center.x + cos(angle) * radius, y: center.y + sin(angle) * radius)
-                        context.fill(Path(ellipseIn: CGRect(x: dot.x - 3, y: dot.y - 3, width: 6, height: 6)), with: .color(.mint.opacity(0.8)))
+                        let dotSize = 1.5 + energy * 3
+                        context.fill(Path(ellipseIn: CGRect(x: dot.x - dotSize, y: dot.y - dotSize, width: dotSize * 2, height: dotSize * 2)), with: .color(Color(hue: Double(point) / 80 + 0.48, saturation: 0.8, brightness: 1).opacity(0.9)))
                     }
                 case .spectrum:
-                    for bar in 0..<36 {
-                        let height = size.height * (0.12 + 0.7 * abs(sin(time * 2.6 + Double(bar) * 0.43)))
-                        let width = size.width / 52
-                        let x = size.width * CGFloat(bar + 8) / 52
+                    for bar in 0..<48 {
+                        let harmonic = 0.28 + 0.72 * abs(sin(time * (1.9 + Double(bar % 5) * 0.13) + Double(bar) * 0.51))
+                        let height = size.height * (0.05 + 0.88 * energy * harmonic)
+                        let width = size.width / 68
+                        let x = size.width * CGFloat(bar + 10) / 68
                         let rect = CGRect(x: x, y: (size.height - height) / 2, width: width, height: height)
-                        context.fill(Path(roundedRect: rect, cornerRadius: width / 2), with: .color(Color(hue: Double(bar) / 45 + 0.48, saturation: 0.8, brightness: 1).opacity(0.85)))
+                        context.fill(Path(roundedRect: rect, cornerRadius: width / 2), with: .color(Color(hue: Double(bar) / 58 + 0.47, saturation: 0.9, brightness: 1).opacity(0.72 + energy * 0.28)))
                     }
                 }
             }
@@ -184,6 +221,7 @@ struct ContentView: View {
     @AppStorage("sync-on-wifi") private var syncOnWiFi = true
     @AppStorage("sync-on-cellular") private var syncOnCellular = false
     @State private var player: AVPlayer?
+    @StateObject private var audioMeter = AudioLevelMeter()
     @State private var playingItem: MediaItem?
     @State private var preloadedItem: AVPlayerItem?
     @State private var preloadedID: String?
@@ -485,7 +523,7 @@ struct ContentView: View {
                 Button { togglePlayback() } label: {
                     ZStack {
                         if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill().blur(radius: 16).opacity(0.35) } placeholder: { Color.black } }
-                        AudioVisualizer(style: AudioVisualizerStyle(rawValue: audioVisualizer) ?? .aurora, isPlaying: player.timeControlStatus == .playing, position: playbackPosition)
+                        AudioVisualizer(style: AudioVisualizerStyle(rawValue: audioVisualizer) ?? .aurora, isPlaying: player.timeControlStatus == .playing, position: playbackPosition, level: audioMeter.level)
                         if isBuffering { ProgressView().controlSize(.large).tint(.white) }
                         else { Image(systemName: player.timeControlStatus == .playing ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 52)).symbolRenderingMode(.hierarchical).foregroundStyle(.white) }
                     }
@@ -971,7 +1009,9 @@ struct ContentView: View {
         timeObserver = nil; stateObserver = nil; endObserver = nil
         let playerItem = preloadedID == item.id ? preloadedItem : nil
         preloadedItem = nil; preloadedID = nil
-        let player = AVPlayer(playerItem: playerItem ?? AVPlayerItem(url: url))
+        let itemToPlay = playerItem ?? AVPlayerItem(url: url)
+        if item.content_type.hasPrefix("audio/") { installAudioMeter(on: itemToPlay, url: url) }
+        let player = AVPlayer(playerItem: itemToPlay)
         player.isMuted = false; player.volume = 1
         player.defaultRate = Float(speed)
         let position = await cache.resumePosition(for: item)
@@ -1016,6 +1056,22 @@ struct ContentView: View {
         let asset = AVURLAsset(url: url)
         preloadedID = next.id; preloadedItem = AVPlayerItem(asset: asset)
         Task { _ = try? await asset.load(.isPlayable) }
+    }
+
+    private func installAudioMeter(on item: AVPlayerItem, url: URL) {
+        audioMeter.reset()
+        Task {
+            let asset = AVURLAsset(url: url)
+            guard let track = try? await asset.loadTracks(withMediaType: .audio).first else { return }
+            var callbacks = MTAudioProcessingTapCallbacks(version: kMTAudioProcessingTapCallbacksVersion_0, clientInfo: Unmanaged.passUnretained(audioMeter).toOpaque(), init: nil, finalize: nil, prepare: nil, unprepare: nil, process: processAudioMeter)
+            var tap: MTAudioProcessingTap?
+            guard MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PostEffects, &tap) == noErr,
+                  let tap else { return }
+            let parameters = AVMutableAudioMixInputParameters(track: track)
+            parameters.audioTapProcessor = tap
+            let mix = AVMutableAudioMix(); mix.inputParameters = [parameters]
+            item.audioMix = mix
+        }
     }
 
     private func savePosition() {
