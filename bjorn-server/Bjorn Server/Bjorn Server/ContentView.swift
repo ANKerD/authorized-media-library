@@ -314,10 +314,11 @@ struct ContentView: View {
 
             HStack {
                 TextField("URL de vídeo ou playlist do YouTube", text: $model.youtubeURL)
-                Toggle("Apenas áudio", isOn: $model.audioOnly).toggleStyle(.checkbox)
                 Button("Baixar") { Task { await model.download() } }.disabled(model.youtubeURL.isEmpty)
             }
             .textFieldStyle(.roundedBorder)
+            Toggle("Baixar apenas áudio", isOn: $model.audioOnly)
+                .help("Também se aplica a playlists: o vídeo é descartado e somente o áudio é salvo.")
 
             libraryBrowser
 

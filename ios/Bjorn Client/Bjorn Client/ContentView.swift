@@ -304,11 +304,15 @@ struct ContentView: View {
                     Section("Baixando agora") {
                         ForEach(cache.activeDownloads) { item in
                             let status = cache.downloadStatus(for: item)
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(item.title).font(.body.weight(.medium)).lineLimit(1)
-                                ProgressView(value: Double(status.downloaded), total: Double(max(status.expected, 1)))
-                                    .progressViewStyle(.linear)
-                                    .tint(BjornDesign.accent)
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(item.title).font(.body.weight(.medium)).lineLimit(1)
+                                    ProgressView(value: Double(status.downloaded), total: Double(max(status.expected, 1)))
+                                        .progressViewStyle(.linear)
+                                        .tint(BjornDesign.accent)
+                                }
+                                Button(role: .destructive) { cache.removeDownload(item) } label: { Image(systemName: "trash") }
+                                    .accessibilityLabel("Cancelar download de \(item.title)")
                             }
                         }
                     }
@@ -321,6 +325,8 @@ struct ContentView: View {
                                 Spacer()
                                 Button("Priorizar") { cache.prioritize(item) }
                                     .buttonStyle(.bordered)
+                                Button(role: .destructive) { cache.removeDownload(item) } label: { Image(systemName: "trash") }
+                                    .accessibilityLabel("Remover \(item.title) da fila")
                             }
                         }
                     }
