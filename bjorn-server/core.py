@@ -99,7 +99,7 @@ def create_app(settings: Settings) -> FastAPI:
             folder_id = None if folder == Path(".") else sha256(f"{node_id}:{folder}".encode()).hexdigest()
             add_folder(folder)
             content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-            media.append({"id": sha256(f"{node_id}:{relative}".encode()).hexdigest(), "server_id": node_id, "title": path.stem, "content_type": content_type, "folder_id": folder_id, "folder": str(folder), "sort_key": str(relative), "path": path, "hidden": path.stem == "__thumb__" and content_type.startswith("image/")})
+            media.append({"id": sha256(f"{node_id}:{relative}".encode()).hexdigest(), "server_id": node_id, "title": path.stem, "content_type": content_type, "folder_id": folder_id, "folder": str(folder), "sort_key": str(relative), "size": path.stat().st_size, "path": path, "hidden": path.stem == "__thumb__" and content_type.startswith("image/")})
         thumbnails = {item["folder"]: item["id"] for item in media if item["hidden"]}
         for item in media:
             if item["content_type"].startswith(("audio/", "video/")): item["thumbnail_id"] = thumbnails.get(item["folder"])

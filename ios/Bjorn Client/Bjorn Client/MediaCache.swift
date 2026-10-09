@@ -11,6 +11,7 @@ struct MediaItem: Codable, Identifiable {
     let folder_id: String?
     let sort_key: String
     let thumbnail_id: String?
+    let size: Int64?
 }
 
 struct Folder: Codable, Identifiable { let id: String; let name: String; let parent_id: String? }

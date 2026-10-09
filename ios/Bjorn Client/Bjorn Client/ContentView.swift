@@ -114,6 +114,12 @@ private enum AudioVisualizerStyle: String, CaseIterable, Identifiable {
     var icon: String { switch self { case .aurora: "wave.3.right"; case .orbit: "circle.hexagongrid"; case .spectrum: "chart.bar.xaxis" } }
 }
 
+private struct PendingBulkDownload: Identifiable {
+    let id = UUID()
+    let items: [MediaItem]
+    let bytes: Int64
+}
+
 private struct AudioVisualizer: View {
     let style: AudioVisualizerStyle
     let isPlaying: Bool
@@ -198,6 +204,7 @@ struct ContentView: View {
     @State private var lastSavedPosition = 0.0
     @State private var removalItem: MediaItem?
     @State private var removalFolder: Folder?
+    @State private var pendingBulkDownload: PendingBulkDownload?
     @State private var folderPath: [Folder] = []
     @State private var confirmsCellularSync = false
     @State private var showsQuotaPicker = false
@@ -243,6 +250,10 @@ struct ContentView: View {
         .confirmationDialog("Remover downloads da pasta?", item: $removalFolder, titleVisibility: .visible) { folder in
             Button("Remover", role: .destructive) { folderContents(in: folder).forEach(cache.removeDownload) }
         } message: { folder in Text("Os downloads em \(folder.name) e suas subpastas serão removidos deste dispositivo.") }
+        .confirmationDialog("Download grande", item: $pendingBulkDownload, titleVisibility: .visible) { request in
+            Button("Baixar \(ByteCountFormatter.string(fromByteCount: request.bytes, countStyle: .file))") { Task { await cache.download(request.items, allowsCellular: true) } }
+            Button("Cancelar", role: .cancel) { }
+        } message: { request in Text("Este conjunto tem aproximadamente \(ByteCountFormatter.string(fromByteCount: request.bytes, countStyle: .file)).") }
         .confirmationDialog("Baixar automaticamente nos dados móveis?", isPresented: $confirmsCellularSync, titleVisibility: .visible) {
             Button("Ativar") { syncOnCellular = true }
             Button("Cancelar", role: .cancel) { }
@@ -375,7 +386,7 @@ struct ContentView: View {
                 Section("Sincronização") {
                     Toggle("Sincronizar automaticamente no Wi‑Fi", isOn: $syncOnWiFi)
                     Toggle("Baixar automaticamente nos dados móveis", isOn: Binding(get: { syncOnCellular }, set: { enabled in enabled ? (confirmsCellularSync = true) : (syncOnCellular = false) }))
-                    Button("Baixar toda a biblioteca") { Task { await cache.download(cache.items, allowsCellular: true) } }
+                    Button("Baixar toda a biblioteca") { requestBulkDownload(cache.items) }
                 }
                 Section("Armazenamento") {
                     Button {
@@ -750,14 +761,14 @@ struct ContentView: View {
                     .frame(width: 44, height: 44)
             }
             if !allContentsScheduled {
-                Button { Task { await cache.download(contents, allowsCellular: true) } } label: { Image(systemName: "arrow.down.to.line").frame(width: 44, height: 44) }
+                Button { requestBulkDownload(contents) } label: { Image(systemName: "arrow.down.to.line").frame(width: 44, height: 44) }
                     .accessibilityLabel("Baixar \(folder.name) e subpastas")
                     .disabled(contents.isEmpty)
                     .font(.title3.weight(.light))
             }
             Menu {
                 Button { folderPath.append(folder) } label: { Label("Abrir", systemImage: "folder") }
-                if !allContentsScheduled { Button { Task { await cache.download(contents, allowsCellular: true) } } label: { Label("Baixar tudo", systemImage: "arrow.down.to.line") } }
+                if !allContentsScheduled { Button { requestBulkDownload(contents) } label: { Label("Baixar tudo", systemImage: "arrow.down.to.line") } }
                 if downloadedCount > 0 { Button(role: .destructive) { removalFolder = folder } label: { Label("Remover downloads", systemImage: "trash") } }
             } label: { Image(systemName: "ellipsis.vertical").foregroundStyle(.tertiary).frame(width: 44, height: 44) }
                 .accessibilityLabel("Opções de \(folder.name)")
@@ -812,7 +823,7 @@ struct ContentView: View {
         .contextMenu {
             Button { open(item) } label: { Label("Abrir", systemImage: "play.fill") }
             Button { Task { await cache.download(item, allowsCellular: true, overrideManualRemoval: true) } } label: { Label("Baixar arquivo", systemImage: "arrow.down.to.line") }
-            Button { Task { await cache.download(downloadsStarting(at: item), allowsCellular: true) } } label: { Label("Baixar este e todos os arquivos adiante", systemImage: "arrow.down.to.line.compact") }
+            Button { requestBulkDownload(downloadsStarting(at: item)) } label: { Label("Baixar este e todos os arquivos adiante", systemImage: "arrow.down.to.line.compact") }
         }
         .dropDestination(for: String.self) { ids, _ in
             guard let sourceID = ids.first else { return false }
@@ -842,6 +853,21 @@ struct ContentView: View {
         let siblings = cache.items.filter { $0.folder_id == item.folder_id }
         guard let index = siblings.firstIndex(where: { $0.id == item.id }) else { return [item] }
         return Array(siblings[index...])
+    }
+
+    private func requestBulkDownload(_ items: [MediaItem]) {
+        let pending = items.filter {
+            switch cache.downloadStatus(for: $0).state {
+            case .notDownloaded, .failed: true
+            case .queued, .downloading, .downloaded: false
+            }
+        }
+        let bytes = pending.reduce(Int64(0)) { $0 + ($1.size ?? 0) }
+        guard pending.count > 1, bytes > 1_000_000_000 else {
+            Task { await cache.download(items, allowsCellular: true) }
+            return
+        }
+        pendingBulkDownload = .init(items: items, bytes: bytes)
     }
 
     @ViewBuilder
