@@ -4,7 +4,7 @@ import SwiftUI
 struct BjornServerApp: App {
     var body: some Scene {
         WindowGroup { ContentView() }
-            .defaultSize(width: 720, height: 660)
+            .defaultSize(width: 760, height: 760)
             .windowResizability(.contentSize)
     }
 }

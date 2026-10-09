@@ -7,12 +7,14 @@ private struct Configuration: Codable {
     var server_id = "andisso"
     var control_plane_url = ""
     var tunnel_secret = ""
+    var chrome_profile = ""
 }
 
 private struct Status: Decodable {
     let running: Bool
     let pid: Int?
     let download_status: String
+    let download: DownloadState?
     let config: SavedConfiguration
 }
 
@@ -21,13 +23,33 @@ private struct SavedConfiguration: Decodable {
     let library_name: String
     let server_id: String
     let control_plane_url: String
+    let chrome_profile: String?
 }
+
+private struct DownloadState: Decodable {
+    let state: String
+    let url: String
+    let message: String
+}
+
+private struct ChromeProfile: Decodable, Identifiable {
+    let id: String
+    let name: String
+}
+
+private struct ChromeProfiles: Decodable { let profiles: [ChromeProfile] }
+private struct OperationResult: Decodable { let path: String }
 
 @MainActor
 private final class ServerModel: ObservableObject {
     @Published var configuration = Configuration()
     @Published var youtubeURL = ""
     @Published var status = "Procurando o daemon local…"
+    @Published var download: DownloadState?
+    @Published var chromeProfiles: [ChromeProfile] = []
+    @Published var folderPath = ""
+    @Published var moveSource = ""
+    @Published var moveDestination = ""
     @Published var isRunning = false
     @Published var isWorking = false
     @Published var error: String?
@@ -45,8 +67,12 @@ private final class ServerModel: ObservableObject {
                 configuration.library_name = state.config.library_name
                 configuration.server_id = state.config.server_id
                 configuration.control_plane_url = state.config.control_plane_url
+                configuration.chrome_profile = state.config.chrome_profile ?? ""
             }
+            download = state.download
             status = state.download_status.isEmpty ? (state.running ? "Biblioteca online" : "Biblioteca parada") : state.download_status
+            let profiles: ChromeProfiles = try await request("chrome-profiles")
+            chromeProfiles = profiles.profiles
         } catch {
             status = "Daemon não instalado ou iniciando"
         }
@@ -76,6 +102,8 @@ private final class ServerModel: ObservableObject {
     func stop() async { await work("Parando biblioteca…") { let _: Status = try await request("stop", method: "POST") } }
     func restart() async { await work("Reiniciando daemon…") { let _: Restart = try await request("restart", method: "POST"); try await Task.sleep(for: .seconds(1)) } }
     func download() async { await work("Enviando para a fila…") { let _: Status = try await request("download", method: "POST", body: try JSONEncoder().encode(["url": youtubeURL])) } }
+    func createFolder() async { await work("Criando pasta…") { let _: OperationResult = try await request("folders", method: "POST", body: try JSONEncoder().encode(["path": folderPath])) }; if error == nil { folderPath = "" } }
+    func moveItem() async { await work("Movendo item…") { let _: OperationResult = try await request("move", method: "POST", body: try JSONEncoder().encode(["source": moveSource, "destination_folder": moveDestination])) }; if error == nil { moveSource = "" } }
 
     private struct Restart: Decodable { let ok: Bool }
 
@@ -133,6 +161,10 @@ struct ContentView: View {
                 TextField("URL do Cloud Run", text: $model.configuration.control_plane_url)
                 TextField("ID do servidor", text: $model.configuration.server_id)
                 SecureField("Chave do túnel", text: $model.configuration.tunnel_secret)
+                Picker("Perfil do Chrome", selection: $model.configuration.chrome_profile) {
+                    Text("Sem login").tag("")
+                    ForEach(model.chromeProfiles) { profile in Text(profile.name).tag(profile.id) }
+                }
             }
             .textFieldStyle(.roundedBorder)
 
@@ -152,10 +184,30 @@ struct ContentView: View {
             }
             .textFieldStyle(.roundedBorder)
 
+            GroupBox("Organizar biblioteca") {
+                VStack(spacing: 10) {
+                    HStack {
+                        TextField("Nova pasta ou subpasta (ex.: Clássicos/Mozart)", text: $model.folderPath)
+                        Button("Criar") { Task { await model.createFolder() } }.disabled(model.folderPath.isEmpty)
+                    }
+                    HStack {
+                        TextField("Item a mover (ex.: vídeo.mp4)", text: $model.moveSource)
+                        Text("para")
+                        TextField("Pasta destino (vazio = raiz)", text: $model.moveDestination)
+                        Button("Mover") { Task { await model.moveItem() } }.disabled(model.moveSource.isEmpty)
+                    }
+                }
+                .textFieldStyle(.roundedBorder)
+                .padding(.top, 4)
+            }
+
             HStack(spacing: 8) {
                 ProgressView().opacity(model.isWorking ? 1 : 0)
                 Text(model.status).foregroundStyle(.secondary)
                 Spacer()
+            }
+            if let download = model.download, download.state == "failed" {
+                Button("Tentar novamente") { model.youtubeURL = download.url; Task { await model.download() } }
             }
             Text("O daemon inicia no login. Para operação persistente, prefira uma pasta fora de Documentos; o macOS pode limitar processos em segundo plano nessa área.")
                 .font(.footnote).foregroundStyle(.secondary)

@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -23,6 +24,20 @@ class ConfigInput(BaseModel):
     server_id: str
     control_plane_url: str = ""
     tunnel_secret: str = ""
+    chrome_profile: str = ""
+
+
+class DownloadInput(BaseModel):
+    url: str
+
+
+class FolderInput(BaseModel):
+    path: str
+
+
+class MoveInput(BaseModel):
+    source: str
+    destination_folder: str = "."
 
 
 class BjornDaemon:
@@ -30,6 +45,7 @@ class BjornDaemon:
         self.lock = threading.RLock()
         self.process: subprocess.Popen | None = None
         self.download_status = ""
+        self.download_state = {"state": "idle", "url": "", "message": ""}
 
     def settings(self):
         try:
@@ -52,7 +68,10 @@ class BjornDaemon:
         if any(remote) and not all(remote):
             raise ValueError("Para o fallback remoto, preencha URL do Cloud Run e chave do túnel.")
         CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
-        CONFIG_PATH.write_text(json.dumps({"root_path": str(root), "library_name": value.library_name.strip(), "server_id": server_id, "control_plane_url": remote[0], "enabled": enabled}))
+        profile = value.chrome_profile.strip()
+        if profile and profile not in {item["id"] for item in self.chrome_profiles()}:
+            raise ValueError("Escolha um perfil Chrome existente.")
+        CONFIG_PATH.write_text(json.dumps({"root_path": str(root), "library_name": value.library_name.strip(), "server_id": server_id, "control_plane_url": remote[0], "chrome_profile": profile, "enabled": enabled}))
         os.chmod(CONFIG_PATH, 0o600)
         if value.tunnel_secret.strip():
             subprocess.run(["security", "add-generic-password", "-U", "-s", "Bjorn Server Tunnel", "-a", server_id, "-w", value.tunnel_secret.strip()], check=True)
@@ -94,7 +113,44 @@ class BjornDaemon:
 
     def status(self):
         settings = self.settings()
-        return {"running": bool(self.process and self.process.poll() is None), "pid": self.process.pid if self.process and self.process.poll() is None else None, "download_status": self.download_status, "config": {key: settings.get(key, "") for key in ("root_path", "library_name", "server_id", "control_plane_url")}}
+        return {"running": bool(self.process and self.process.poll() is None), "pid": self.process.pid if self.process and self.process.poll() is None else None, "download_status": self.download_status, "download": self.download_state, "config": {key: settings.get(key, "") for key in ("root_path", "library_name", "server_id", "control_plane_url", "chrome_profile")}}
+
+    def chrome_profiles(self):
+        chrome = Path.home() / "Library" / "Application Support" / "Google" / "Chrome"
+        try: names = json.loads((chrome / "Local State").read_text()).get("profile", {}).get("info_cache", {})
+        except Exception: names = {}
+        return [{"id": path.name, "name": names.get(path.name, {}).get("name", path.name)} for path in chrome.iterdir() if path.is_dir() and (path.name == "Default" or path.name.startswith("Profile "))] if chrome.is_dir() else []
+
+    def root_path(self) -> Path:
+        root = Path(self.settings().get("root_path", "")).expanduser().resolve()
+        if not root.is_dir(): raise ValueError("Escolha uma pasta de mídia válida na UI do Bjorn Server.")
+        return root
+
+    def relative_path(self, raw: str, allow_root=False) -> Path:
+        path = Path(raw.strip())
+        if path.is_absolute() or any(part in {"", ".", ".."} or part.startswith(".") for part in path.parts):
+            if allow_root and raw.strip() in {"", "."}: return Path(".")
+            raise ValueError("Use um caminho relativo dentro da biblioteca.")
+        return path
+
+    def create_folder(self, raw: str):
+        root, path = self.root_path(), self.relative_path(raw)
+        target = (root / path).resolve()
+        if not target.is_relative_to(root): raise ValueError("A pasta deve ficar dentro da biblioteca.")
+        if target.exists(): raise ValueError("Essa pasta já existe.")
+        target.mkdir(parents=True)
+        return {"path": str(path)}
+
+    def move(self, source_raw: str, destination_raw: str):
+        root, source, destination = self.root_path(), self.relative_path(source_raw), self.relative_path(destination_raw, allow_root=True)
+        source_path, destination_path = (root / source).resolve(), (root / destination).resolve()
+        if not source_path.is_relative_to(root) or not destination_path.is_relative_to(root): raise ValueError("Os caminhos devem ficar dentro da biblioteca.")
+        if not source_path.exists() or not destination_path.is_dir(): raise ValueError("Origem ou pasta de destino não encontrada.")
+        if source_path == root or source_path == destination_path or destination_path.is_relative_to(source_path): raise ValueError("Não é possível mover uma pasta para dentro dela mesma.")
+        target = destination_path / source_path.name
+        if target.exists(): raise ValueError("Já existe um item com esse nome no destino.")
+        shutil.move(str(source_path), str(destination_path))
+        return {"path": str(target.relative_to(root))}
 
     def download(self, url: str):
         settings = self.settings()
@@ -102,12 +158,24 @@ class BjornDaemon:
         parsed = urlparse(url)
         if not root.is_dir() or parsed.scheme != "https" or parsed.hostname not in YOUTUBE_HOSTS:
             raise ValueError("Escolha uma pasta de mídia e informe uma URL HTTPS do YouTube.")
+        if self.download_state["state"] == "downloading": raise ValueError("Já há um download em andamento.")
         self.download_status = "Baixando do YouTube…"
+        self.download_state = {"state": "downloading", "url": url, "message": self.download_status}
         threading.Thread(target=self._download, args=(root, url), daemon=True).start()
 
     def _download(self, root: Path, url: str):
-        result = subprocess.run([PYTHON, "-m", "yt_dlp", "--no-progress", "--no-warnings", "--format", "best[ext=mp4]/best", "--paths", str(root), url], text=True, capture_output=True)
-        self.download_status = "Download concluído." if not result.returncode else next((line for line in reversed(result.stderr.splitlines()) if line.strip()), "Não foi possível baixar o vídeo.")
+        profile = self.settings().get("chrome_profile", "")
+        command = [PYTHON, "-m", "yt_dlp", "--no-progress", "--no-warnings", "--format", "best[ext=mp4]/best", "--paths", str(root)]
+        if profile: command.extend(["--cookies-from-browser", f"chrome:{profile}"])
+        result = subprocess.run(command + [url], text=True, capture_output=True)
+        if result.returncode:
+            error = next((line for line in reversed(result.stderr.splitlines()) if line.strip()), "Não foi possível baixar o vídeo ou playlist.")
+            message = "O YouTube bloqueou o download. Escolha um perfil Chrome com uma conta secundária e tente novamente." if "Sign in to confirm you’re not a bot" in error else error
+            self.download_status = message
+            self.download_state = {"state": "failed", "url": url, "message": message, "error": error}
+        else:
+            self.download_status = "Download concluído."
+            self.download_state = {"state": "completed", "url": url, "message": self.download_status}
 
 
 daemon = BjornDaemon()
@@ -145,12 +213,29 @@ def stop():
 
 
 @app.post("/api/admin/download")
-def download(payload: dict[str, str]):
+def download(payload: DownloadInput):
     try:
-        daemon.download(payload.get("url", ""))
+        daemon.download(payload.url)
         return daemon.status()
     except ValueError as error:
         raise HTTPException(422, str(error))
+
+
+@app.get("/api/admin/chrome-profiles")
+def chrome_profiles():
+    return {"profiles": daemon.chrome_profiles()}
+
+
+@app.post("/api/admin/folders")
+def create_folder(payload: FolderInput):
+    try: return daemon.create_folder(payload.path)
+    except ValueError as error: raise HTTPException(422, str(error))
+
+
+@app.post("/api/admin/move")
+def move(payload: MoveInput):
+    try: return daemon.move(payload.source, payload.destination_folder)
+    except ValueError as error: raise HTTPException(422, str(error))
 
 
 @app.post("/api/admin/restart")

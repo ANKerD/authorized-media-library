@@ -76,7 +76,9 @@ curl --get --data-urlencode "token=$(security find-generic-password -s 'Bjorn Se
   "https://SEU-RELAY.run.app/api/tunnel/$BJORN_SERVER_ID/api/library"
 ```
 
-No Bjorn Server, informe uma URL de vídeo, Short ou playlist pública/não listada do YouTube no campo **YouTube** e escolha **Baixar vídeo ou playlist**. O app pede confirmação e executa `yt-dlp` localmente; os arquivos ficam na pasta de mídia escolhida e entram na biblioteca automaticamente.
+No Bjorn Server, informe uma URL de vídeo, Short ou playlist pública/não listada do YouTube no campo **YouTube** e escolha **Baixar vídeo ou playlist**. O app executa `yt-dlp` localmente; os arquivos ficam na pasta de mídia escolhida e entram na biblioteca automaticamente. Caso o YouTube exija confirmação, selecione na UI um perfil Chrome dedicado com uma conta secundária; o daemon lê os cookies localmente, sem exportá-los ou salvá-los na configuração. Falhas de playlist ficam visíveis na UI e podem ser reenviadas com **Tentar novamente**.
+
+Em **Organizar biblioteca**, caminhos são sempre relativos à raiz da biblioteca: crie `Clássicos/Mozart` para criar pastas e subpastas, ou mova `arquivo.mp4` para `Clássicos`. O daemon bloqueia caminhos que escapem da raiz configurada.
 
 ## Bjorn Client (iOS)
 
