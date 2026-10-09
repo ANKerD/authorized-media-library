@@ -155,7 +155,7 @@ def create_app(settings: Settings) -> FastAPI:
                 if start > end or end >= size: raise ValueError
             except ValueError: raise HTTPException(416, "invalid range")
         length = (end - start + 1) if end is not None else size
-        headers = {"accept-ranges": "bytes"}
+        headers = {"accept-ranges": "bytes", "x-bjorn-total-length": str(length)}
         if end is not None: headers["content-range"] = f"bytes {start}-{end}/{size}"
         return (206 if end is not None else 200), match["content_type"], length if length <= 32 * 1024 * 1024 else 0, file_body(match["path"], start, length), headers
 

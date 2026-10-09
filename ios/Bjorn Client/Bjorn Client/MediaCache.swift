@@ -331,7 +331,15 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
     func urlSession(_: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         guard let id = downloadTask.taskDescription else { return }
-        Task { @MainActor in downloads[id] = DownloadStatus(state: .downloading, downloaded: totalBytesWritten, expected: totalBytesExpectedToWrite) }
+        Task { @MainActor in downloads[id] = DownloadStatus(state: .downloading, downloaded: totalBytesWritten, expected: totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : downloads[id]?.expected ?? 0) }
+    }
+
+    func urlSession(_: URLSession, task: URLSessionTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        defer { completionHandler(.allow) }
+        guard let id = task.taskDescription else { return }
+        let expected = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "x-bjorn-total-length").flatMap(Int64.init) ?? response.expectedContentLength
+        guard expected > 0 else { return }
+        Task { @MainActor in downloads[id] = DownloadStatus(state: .downloading, downloaded: downloads[id]?.downloaded ?? 0, expected: expected) }
     }
 
     func urlSession(_: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo temporaryURL: URL) {

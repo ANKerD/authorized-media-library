@@ -136,7 +136,7 @@ async def proxy_tunnel(node_id: str, path: str, token: str = Query(min_length=1)
     if event["status"] not in {200, 206}:
         tunnel.responses.pop(event["id"], None)
         raise HTTPException(event["status"], "mídia não encontrada")
-    headers = {key: value for key, value in event.get("headers", {}).items() if key.lower() in {"content-length", "accept-ranges", "content-range"}}
+    headers = {key: value for key, value in event.get("headers", {}).items() if key.lower() in {"content-length", "accept-ranges", "content-range", "x-bjorn-total-length"}}
     return StreamingResponse(body, status_code=event["status"], media_type=event.get("content_type", "application/octet-stream"), headers=headers)
 
 
