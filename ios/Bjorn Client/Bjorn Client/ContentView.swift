@@ -886,7 +886,7 @@ struct ContentView: View {
         }
         .buttonStyle(.borderless)
         .padding(.leading, 8)
-        .padding(.vertical, 4)
+        .padding(.bottom, 4)
         .frame(minHeight: 76)
         .listRowInsets(EdgeInsets())
         .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
