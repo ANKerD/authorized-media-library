@@ -651,12 +651,12 @@ struct ContentView: View {
                 Button { folderPath.append(folder) } label: { Label("Abrir", systemImage: "folder") }
                 if downloadedCount < contents.count { Button { Task { await cache.download(contents, allowsCellular: true) } } label: { Label("Baixar tudo", systemImage: "arrow.down.to.line") }.disabled(contents.isEmpty) }
                 if downloadedCount > 0 { Button(role: .destructive) { removalFolder = folder } label: { Label("Remover downloads", systemImage: "trash") } }
-            } label: { Image(systemName: "ellipsis").foregroundStyle(.tertiary).frame(width: 44, height: 44) }
+            } label: { Image(systemName: "ellipsis.vertical").foregroundStyle(.tertiary).frame(width: 44, height: 44) }
                 .accessibilityLabel("Opções de \(folder.name)")
                 .font(.title3.weight(.light))
         }
         .buttonStyle(.borderless)
-        .padding(.horizontal, 8)
+        .padding(.leading, 8)
         .frame(minHeight: 72)
         .listRowInsets(EdgeInsets())
         .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
@@ -695,7 +695,7 @@ struct ContentView: View {
                 .accessibilityLabel("Arraste para reordenar \(item.title)")
         }
         .buttonStyle(.borderless)
-        .padding(.horizontal, 8)
+        .padding(.leading, 8)
         .frame(minHeight: 72)
         .listRowInsets(EdgeInsets())
         .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
