@@ -619,7 +619,7 @@ struct ContentView: View {
     private func folderRow(_ folder: Folder) -> some View {
         let contents = folderContents(in: folder)
         let downloadedCount = contents.count { cache.localURL(for: $0) != nil }
-        return HStack(spacing: 12) {
+        return HStack(spacing: 8) {
             Button { folderPath.append(folder) } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "folder.fill")
@@ -685,7 +685,6 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .accessibilityLabel(isPlaying ? "Pausar ou retomar \(item.title)" : isDownloaded ? "Reproduzir \(item.title)" : "Baixar \(item.title)")
-            mediaAction(item, download)
             Image(systemName: "ellipsis.vertical")
                 .foregroundStyle(.tertiary)
                 .font(.title3.weight(.light))
@@ -693,10 +692,12 @@ struct ContentView: View {
                 .contentShape(Rectangle())
                 .draggable(item.id)
                 .accessibilityLabel("Arraste para reordenar \(item.title)")
+            mediaAction(item, download)
         }
         .buttonStyle(.borderless)
         .padding(.leading, 8)
-        .frame(minHeight: 72)
+        .padding(.vertical, 4)
+        .frame(minHeight: 76)
         .listRowInsets(EdgeInsets())
         .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
         .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
@@ -742,7 +743,7 @@ struct ContentView: View {
         else { Image(systemName: item.content_type.hasPrefix("audio/") ? "waveform" : "film").foregroundStyle(.secondary).frame(width: 44, height: 44).background(.quaternary, in: RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
         VStack(alignment: .leading, spacing: 3) {
             Text(item.title)
-                .font(.body.weight(.medium))
+                .font(.subheadline.weight(.medium))
                 .lineLimit(nil)
                 .fixedSize(horizontal: false, vertical: true)
             if download.state == .downloading || download.state == .queued {
