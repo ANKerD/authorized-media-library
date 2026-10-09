@@ -12,6 +12,7 @@ let state;
 let routes = new Map();
 let queue = [];
 let active = new Set();
+let aborters = new Map();
 let cachePort;
 const maximumDownloads = 6;
 
@@ -19,7 +20,7 @@ const readJSON = (file, fallback) => { try { return JSON.parse(readFileSync(file
 const writeJSON = (file, value) => writeFileSync(file, JSON.stringify(value, null, 2));
 const dataFile = (name) => join(app.getPath("userData"), name);
 const baseSettings = () => ({ cloudURLs: cloudDefault, cloudToken: "", manualServer: "", quotaGB: 0, autoSync: true, libraryPath: join(app.getPath("downloads"), "Bjorn") });
-const baseState = () => ({ deviceID: randomUUID(), items: [], folders: [], files: {}, wanted: [], removed: [], downloads: {} });
+const baseState = () => ({ deviceID: randomUUID(), items: [], folders: [], files: {}, wanted: [], removed: [], downloads: {}, progress: {} });
 const save = () => { writeJSON(dataFile("settings.json"), settings); writeJSON(dataFile("state.json"), state); };
 const tell = () => window?.webContents.send("download:progress", { downloads: state.downloads, localURLs: Object.fromEntries(Object.entries(state.files).filter(([, file]) => existsSync(file.path)).map(([id]) => [id, localURL(id)])), queue, active: [...active] });
 const trim = (value) => String(value || "").replace(/\/$/, "");
@@ -52,9 +53,10 @@ const deleteExpired = () => {
   for (const [id, file] of Object.entries(state.files)) if (file.completedAt && file.completedAt < cutoff) remove(id, false);
 };
 const remove = (id, manual = true) => {
+  aborters.get(id)?.abort(); aborters.delete(id); queue = queue.filter((value) => value !== id);
   const file = state.files[id];
   if (file?.path && existsSync(file.path)) rmSync(file.path, { force: true });
-  delete state.files[id]; delete state.downloads[id];
+  delete state.files[id]; delete state.downloads[id]; delete state.progress[id];
   state.wanted = state.wanted.filter((value) => value !== id);
   if (manual && !state.removed.includes(id)) state.removed.push(id);
   save(); tell();
@@ -149,7 +151,9 @@ async function download(item) {
   let partial;
   try {
     mkdirSync(settings.libraryPath, { recursive: true });
-    const response = await request(itemURL(item), { timeout: 30000 });
+    const controller = new AbortController(); aborters.set(item.id, controller);
+    const response = await fetch(itemURL(item), { signal: controller.signal });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const expected = Number(response.headers.get("x-bjorn-total-length") || response.headers.get("content-length") || 0);
     deleteExpired();
     if (cacheBytes() + expected > quotaBytes()) throw new Error("Cota atingida — remova downloads antes de baixar outro arquivo");
@@ -160,23 +164,27 @@ async function download(item) {
       size += chunk.length; state.downloads[item.id] = { state: "downloading", downloaded: size, expected }; tell();
     }
     await new Promise((resolve, reject) => output.end((error) => error ? reject(error) : resolve()));
+    if (!state.wanted.includes(item.id)) throw new DOMException("Cancelado", "AbortError");
     renameSync(partial, mediaPath(item));
     state.files[item.id] = { path: mediaPath(item), size, completedAt: null, accessedAt: Date.now() };
     delete state.downloads[item.id];
     await saveWanted(item.server_id);
   } catch (error) {
     if (partial && existsSync(partial)) rmSync(partial, { force: true });
-    state.downloads[item.id] = { state: "failed", downloaded: 0, expected: 0, error: error.message };
-  }
+    if (error.name === "AbortError") delete state.downloads[item.id];
+    else state.downloads[item.id] = { state: "failed", downloaded: 0, expected: 0, error: error.message };
+  } finally { aborters.delete(item.id); }
 }
 
 async function saveProgress(id, seconds) {
-  const item = state.items.find((value) => value.id === id); const route = item && routes.get(item.server_id); if (!item || !route?.controlBase) return;
-  try { await request(`${route.controlBase}/api/media/${id}/progress`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ owner_id: item.server_id, seconds }) }); } catch { /* Progress is retried by the next playback update. */ }
+  const item = state.items.find((value) => value.id === id); if (!item) return;
+  const next = Math.max(state.progress[id] || 0, seconds); state.progress[id] = next; save();
+  const route = routes.get(item.server_id); if (!route?.controlBase) return;
+  try { await request(`${route.controlBase}/api/media/${id}/progress`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ owner_id: item.server_id, seconds: next }) }); } catch { /* The local value remains available offline. */ }
 }
 async function loadProgress(id) {
-  const item = state.items.find((value) => value.id === id); const route = item && routes.get(item.server_id); if (!item || !route?.controlBase) return 0;
-  try { const url = new URL(`${route.controlBase}/api/media/${id}/progress`); url.searchParams.set("owner_id", item.server_id); return (await (await request(url)).json()).seconds || 0; } catch { return 0; }
+  const item = state.items.find((value) => value.id === id); const local = state.progress[id] || 0; const route = item && routes.get(item.server_id); if (!item || !route?.controlBase) return local;
+  try { const url = new URL(`${route.controlBase}/api/media/${id}/progress`); url.searchParams.set("owner_id", item.server_id); const seconds = Math.max(local, (await (await request(url)).json()).seconds || 0); state.progress[id] = seconds; save(); return seconds; } catch { return local; }
 }
 function completed(id) {
   if (state.files[id]) { state.files[id].completedAt = Date.now(); save(); }

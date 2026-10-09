@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "description": "Bjorn media client for Steam Deck",
   "author": "Anderson Kleber Dantas",
+  "desktopName": "Bjorn Deck",
   "private": true,
   "main": "src/main.js",
   "scripts": {
@@ -12,7 +13,7 @@
   "build": {
     "appId": "com.andisodantas.bjorndeck",
     "productName": "Bjorn Deck",
-    "linux": { "target": ["AppImage"], "category": "AudioVideo" }
+    "linux": { "target": ["AppImage"], "syncDesktopName": true, "category": "AudioVideo" }
   },
   "devDependencies": {
     "electron": "44.7.0",
