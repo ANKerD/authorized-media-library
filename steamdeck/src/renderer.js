@@ -7,6 +7,24 @@ const folderContents = (id) => { const ids = new Set([id]); let changed = true; 
 const currentID = () => state.path.at(-1)?.id || null;
 const statusLabel = (status) => status.state === "downloading" ? `${Math.round(status.downloaded / Math.max(status.expected, 1) * 100)}%` : status.state === "queued" ? "Na fila" : status.state === "failed" ? "Falhou" : "";
 const progress = (status) => status.state === "downloading" || status.state === "queued" ? `<div class="progress"><i style="width:${status.expected ? Math.min(100, status.downloaded / status.expected * 100) : 12}%"></i></div>` : "";
+const focusable = () => [...document.querySelectorAll("[data-controller], button:not([disabled]), input:not([disabled])")].filter((element) => !element.closest("[hidden]") && !element.closest("dialog:not([open])"));
+const focusStep = (direction) => { const targets = focusable(); const index = targets.indexOf(document.activeElement); targets[(index + direction + targets.length) % targets.length]?.focus(); };
+const goBack = () => { if (queueDialog.open) queueDialog.close(); else if (state.path.length) { state.path.pop(); render(); } else if (!playerBox.hidden) { state.player?.pause(); playerBox.hidden = true; } };
+const gamepad = { buttons: [], vertical: 0 };
+const nudgeRange = (direction) => { const input = document.activeElement; if (input?.matches('input[type="range"]')) { input[direction > 0 ? "stepUp" : "stepDown"](); input.dispatchEvent(new Event("input", { bubbles: true })); return true; } return false; };
+
+function pollGamepad() {
+  const pad = navigator.getGamepads && [...navigator.getGamepads()].find(Boolean);
+  if (pad) {
+    const pressed = (index) => Boolean(pad.buttons[index]?.pressed);
+    const once = (index, action) => { if (pressed(index) && !gamepad.buttons[index]) action(); gamepad.buttons[index] = pressed(index); };
+    once(0, () => document.activeElement?.click()); once(1, goBack); once(3, () => playerBox.querySelector("video")?.requestFullscreen()); once(9, openQueue);
+    once(12, () => focusStep(-1)); once(13, () => focusStep(1)); once(14, () => nudgeRange(-1) || goBack()); once(15, () => nudgeRange(1) || document.activeElement?.click());
+    const vertical = Math.abs(pad.axes[1] || 0) > .65 ? Math.sign(pad.axes[1]) : 0;
+    if (vertical && !gamepad.vertical) focusStep(vertical); gamepad.vertical = vertical;
+  }
+  requestAnimationFrame(pollGamepad);
+}
 
 async function refresh() {
   connection.textContent = "Atualizando…";
@@ -36,10 +54,11 @@ function render() {
 
 function folderRow(folder) {
   const contents = folderContents(folder.id); const count = contents.filter((item) => item.status.state === "downloaded").length;
-  const row = document.createElement("div"); row.className = "row folder";
+  const row = document.createElement("div"); row.className = "row folder"; row.tabIndex = 0; row.dataset.controller = "";
   row.innerHTML = `<div class="thumb">▰</div><div class="details"><div class="title">${escape(folder.name)}</div><div class="sub">${count}/${contents.length} disponíveis offline</div></div>${count ? icon({ title: "Remover downloads", symbol: "⌫" }) : ""}${count < contents.length ? icon({ title: "Baixar pasta", symbol: "⇩" }) : ""}<button class="icon" aria-label="Abrir ${escape(folder.name)}">›</button>`;
   const buttons = row.querySelectorAll("button"); const open = () => { state.path.push(folder); render(); };
   row.onclick = (event) => { if (!event.target.closest("button")) open(); };
+  row.onkeydown = (event) => { if (["Enter", " "].includes(event.key)) { event.preventDefault(); open(); } };
   const last = buttons[buttons.length - 1]; last.onclick = open;
   if (count) buttons[0].onclick = (event) => { event.stopPropagation(); window.bjorn.removeFolder(folder.id); };
   if (count < contents.length) buttons[count ? 1 : 0].onclick = (event) => { event.stopPropagation(); window.bjorn.downloadFolder(folder.id); };
@@ -47,11 +66,12 @@ function folderRow(folder) {
 }
 
 function mediaRow(item) {
-  const row = document.createElement("div"); const status = item.status; row.className = `row ${state.playing?.id === item.id ? "playing" : ""}`; row.draggable = true;
+  const row = document.createElement("div"); const status = item.status; row.className = `row ${state.playing?.id === item.id ? "playing" : ""}`; row.draggable = true; row.tabIndex = 0; row.dataset.controller = "";
   const thumb = item.thumbnail_id ? `<img src="${escape(item.streamURL?.replace(`/api/media/${item.id}`, `/api/media/${item.thumbnail_id}`))}" />` : item.content_type.startsWith("audio/") ? "♬" : "▶";
   const action = status.state === "downloaded" ? icon({ title: "Remover download", symbol: "⌫" }) : status.state === "downloading" || status.state === "queued" ? icon({ title: status.state === "downloading" ? "Baixando" : "Na fila", symbol: "↻", className: "spinning" }) : icon({ title: status.state === "failed" ? "Tentar novamente" : "Baixar", symbol: status.state === "failed" ? "⇩̸" : "⇩" });
   row.innerHTML = `<div class="thumb">${thumb}</div><div class="details"><div class="title">${escape(item.title)}</div><div class="sub">${statusLabel(status)}</div>${progress(status)}</div>${action}<button class="icon" aria-label="Ordenar">⋮</button>`;
   row.onclick = (event) => { if (!event.target.closest("button")) play(item); };
+  row.onkeydown = (event) => { if (["Enter", " "].includes(event.key)) { event.preventDefault(); play(item); } };
   const buttons = row.querySelectorAll("button"); if (["downloaded", "notDownloaded", "failed"].includes(status.state)) buttons[0].onclick = (event) => { event.stopPropagation(); status.state === "downloaded" ? window.bjorn.remove(item.id) : window.bjorn.download(item.id); };
   row.ondragstart = () => { state.dragging = item; }; row.ondragover = (event) => event.preventDefault(); row.ondrop = async (event) => { event.preventDefault(); if (!state.dragging || state.dragging.id === item.id) return; const ordered = state.items.filter((value) => value.folder_id === item.folder_id); ordered.splice(ordered.indexOf(state.dragging), 1); ordered.splice(ordered.indexOf(item), 0, state.dragging); await window.bjorn.reorder(item.folder_id, ordered.map((value) => value.id)); await refresh(); };
   return row;
@@ -83,4 +103,7 @@ function fillSettings(value) { ["manualServer", "cloudURLs", "cloudToken", "quot
 $("#save").onclick = async () => { const value = Object.fromEntries(["manualServer", "cloudURLs", "cloudToken", "quotaGB"].map((key) => [key, $(`#${key}`).value])); value.autoSync = $("#autoSync").checked; await window.bjorn.saveSettings(value); notice.textContent = "Configuração salva"; refresh(); };
 $("#closeQueue").onclick = () => queueDialog.close();
 window.bjorn.onDownload((update) => { state.downloads = update.downloads; state.queue = update.queue || []; state.items = state.items.map((item) => ({ ...item, localURL: update.localURLs[item.id] || null, status: update.localURLs[item.id] ? { state: "downloaded" } : update.downloads[item.id] || { state: "notDownloaded" } })); render(); if (queueDialog.open) openQueue(); });
+window.addEventListener("gamepadconnected", () => { notice.textContent = "Controle conectado · A seleciona · B volta"; });
+window.addEventListener("gamepaddisconnected", () => { notice.textContent = "Controle desconectado"; gamepad.buttons = []; gamepad.vertical = 0; });
+pollGamepad();
 (async () => { fillSettings(await window.bjorn.settings()); refresh(); })();
