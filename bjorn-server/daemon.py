@@ -219,7 +219,8 @@ class BjornDaemon:
         folder = root / title
         if folder.exists() and not folder.is_dir(): raise ValueError("Já existe um arquivo com o nome da playlist.")
         folder.mkdir(exist_ok=True)
-        return {"folder": folder, "title": title, "count": len(info.get("entries") or [])}
+        entries = info.get("entries") or []
+        return {"folder": folder, "title": title, "count": len(entries), "items": [{"index": index, "title": str(entry.get("title") or f"Vídeo {index}"), "state": "queued", "progress": 0} for index, entry in enumerate(entries, 1)]}
 
     def _download(self, root: Path, url: str):
         profile = self.settings().get("chrome_profile", "")
@@ -232,7 +233,7 @@ class BjornDaemon:
         if playlist:
             folder, count = playlist["folder"], playlist["count"]
             command.extend(["--paths", str(folder), "--output", "%(playlist_index)03d - %(title)s.%(ext)s"])
-            self.download_state |= {"state": "downloading", "folder": folder.name, "playlist_title": playlist["title"], "playlist_count": count, "completed_count": 0, "message": f"{playlist['title']} — {count} vídeos na fila"}
+            self.download_state |= {"state": "downloading", "folder": folder.name, "playlist_title": playlist["title"], "playlist_count": count, "completed_count": 0, "items": playlist["items"], "message": f"{playlist['title']} — {count} vídeos na fila"}
         else:
             folder = None
             command.extend(["--paths", str(root)])
@@ -245,6 +246,9 @@ class BjornDaemon:
             logs = self.download_state.setdefault("logs", []); logs.append(line); del logs[:-120]
             if match := re.search(r"Downloading item (\d+) of (\d+)", line):
                 item_index, count = int(match.group(1)), int(match.group(2))
+                items = self.download_state.get("items", [])
+                if item_index > 1 and items[item_index - 2]["state"] == "downloading": items[item_index - 2] |= {"state": "downloaded", "progress": 100}
+                if item_index <= len(items): items[item_index - 1] |= {"state": "downloading", "progress": 0}
                 completed = max(self.download_state.get("completed_count", 0), item_index - 1)
                 self.download_state |= {"completed_count": completed, "playlist_count": count, "progress": completed / count * 100}
             if match := re.search(r"Finished downloading item (\d+) of (\d+)", line):
@@ -257,6 +261,8 @@ class BjornDaemon:
                     item_index = int(parts[1]) if parts[1].isdigit() else None
                     item_count = int(parts[2]) if parts[2].isdigit() else None
                     completed = self.download_state.get("completed_count", 0)
+                    items = self.download_state.get("items", [])
+                    if item_index and item_index <= len(items): items[item_index - 1] |= {"state": "downloading", "progress": progress}
                     overall = (completed / item_count * 100) if item_count else progress
                     position = f"Arquivo {item_index} de {item_count} — " if item_index and item_count else ""
                     message = f"{position}{parts[3]} — {progress:.1f}%"
@@ -264,10 +270,16 @@ class BjornDaemon:
                     self.download_state |= {"progress": overall, "file_progress": progress, "completed_count": completed, "message": message, "playlist_index": item_index, "playlist_count": item_count, "item_title": parts[3]}
         if process.wait():
             error = next((line for line in reversed(output) if line), "Não foi possível baixar o vídeo ou playlist.")
+            if index := self.download_state.get("playlist_index"):
+                items = self.download_state.get("items", [])
+                if index <= len(items): items[index - 1]["state"] = "failed"
             message = "O YouTube bloqueou o download. Escolha um perfil Chrome com uma conta secundária e tente novamente." if "Sign in to confirm you’re not a bot" in error else error
             self.download_status = message
             self.download_state |= {"state": "failed", "message": message, "error": error}
         else:
+            if index := self.download_state.get("playlist_index"):
+                items = self.download_state.get("items", [])
+                if index <= len(items): items[index - 1] |= {"state": "downloaded", "progress": 100}
             self.download_status = f"Playlist concluída em {folder.name}." if folder else "Download concluído."
             self.download_state |= {"state": "completed", "message": self.download_status, "progress": 100, **({"completed_count": self.download_state["playlist_count"]} if self.download_state.get("playlist_count") else {})}
 

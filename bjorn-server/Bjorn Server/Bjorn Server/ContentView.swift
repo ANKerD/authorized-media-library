@@ -39,6 +39,15 @@ private struct DownloadState: Decodable {
     let item_title: String?
     let file_progress: Double?
     let logs: [String]?
+    let items: [DownloadQueueItem]?
+}
+
+private struct DownloadQueueItem: Decodable, Identifiable {
+    let index: Int
+    let title: String
+    let state: String
+    let progress: Double
+    var id: Int { index }
 }
 
 private struct ChromeProfile: Decodable, Identifiable {
@@ -361,6 +370,26 @@ struct ContentView: View {
                         let completed = download.completed_count ?? 0
                         Text("\(completed) de \(count) vídeos baixados").font(.footnote).foregroundStyle(.secondary)
                         ProgressView(value: Double(completed), total: Double(count))
+                    }
+                    if let items = download.items, !items.isEmpty {
+                        ScrollView {
+                            LazyVStack(spacing: 0) {
+                                ForEach(items) { item in
+                                    HStack(spacing: 8) {
+                                        Image(systemName: item.state == "downloaded" ? "checkmark.circle" : item.state == "failed" ? "exclamationmark.circle" : item.state == "downloading" ? "arrow.down.circle" : "clock")
+                                            .foregroundStyle(item.state == "failed" ? .red : item.state == "downloaded" ? .green : .secondary)
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text("\(item.index). \(item.title)").lineLimit(1)
+                                            ProgressView(value: item.progress, total: 100)
+                                        }
+                                        Text("\(Int(item.progress))%").font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                                    }
+                                    .padding(.vertical, 6)
+                                    Divider()
+                                }
+                            }
+                        }
+                        .frame(maxHeight: 280)
                     }
                     if let title = download.item_title { Text(title).lineLimit(1).font(.footnote).foregroundStyle(.secondary) }
                     if download.state == "downloading", let progress = download.file_progress, download.playlist_count != nil { Text("Arquivo atual: \(Int(progress))%").font(.footnote).foregroundStyle(.secondary) }
