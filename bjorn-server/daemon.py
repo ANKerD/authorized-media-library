@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+from typing import Optional
 from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException
@@ -160,22 +161,55 @@ class BjornDaemon:
             raise ValueError("Escolha uma pasta de mídia e informe uma URL HTTPS do YouTube.")
         if self.download_state["state"] == "downloading": raise ValueError("Já há um download em andamento.")
         self.download_status = "Baixando do YouTube…"
-        self.download_state = {"state": "downloading", "url": url, "message": self.download_status}
+        self.download_state = {"state": "downloading", "url": url, "message": self.download_status, "progress": 0}
         threading.Thread(target=self._download, args=(root, url), daemon=True).start()
+
+    def yt_dlp_command(self, profile: str):
+        command = [PYTHON, "-m", "yt_dlp", "--no-warnings", "--format", "best[ext=mp4]/best"]
+        if profile: command.extend(["--cookies-from-browser", f"chrome:{profile}"])
+        return command
+
+    def playlist_folder(self, root: Path, command: list[str], url: str) -> Optional[Path]:
+        probe = subprocess.run(command + ["--flat-playlist", "--skip-download", "--dump-single-json", url], text=True, capture_output=True)
+        try: info = json.loads(probe.stdout)
+        except json.JSONDecodeError: return None
+        if info.get("_type") != "playlist" and not info.get("entries"): return None
+        title = re.sub(r'[\\/:\x00]', "-", str(info.get("title") or "Playlist")).strip()[:120] or "Playlist"
+        folder = root / title
+        if folder.exists() and not folder.is_dir(): raise ValueError("Já existe um arquivo com o nome da playlist.")
+        folder.mkdir(exist_ok=True)
+        return folder
 
     def _download(self, root: Path, url: str):
         profile = self.settings().get("chrome_profile", "")
-        command = [PYTHON, "-m", "yt_dlp", "--no-progress", "--no-warnings", "--format", "best[ext=mp4]/best", "--paths", str(root)]
-        if profile: command.extend(["--cookies-from-browser", f"chrome:{profile}"])
-        result = subprocess.run(command + [url], text=True, capture_output=True)
-        if result.returncode:
-            error = next((line for line in reversed(result.stderr.splitlines()) if line.strip()), "Não foi possível baixar o vídeo ou playlist.")
+        command = self.yt_dlp_command(profile)
+        try: folder = self.playlist_folder(root, command, url)
+        except ValueError as error:
+            self.download_status = str(error)
+            self.download_state |= {"state": "failed", "message": self.download_status, "error": self.download_status}
+            return
+        if folder:
+            command.extend(["--paths", str(folder), "--output", "%(playlist_index)03d - %(title)s.%(ext)s"])
+            self.download_state |= {"folder": folder.name, "message": f"Baixando playlist em {folder.name}…"}
+        else:
+            command.extend(["--paths", str(root)])
+        process = subprocess.Popen(command + ["--yes-playlist", "--newline", "--progress-template", "download:%(progress._percent_str)s", url], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        output = []
+        for raw in process.stdout or []:
+            line = raw.strip(); output.append(line)
+            if match := re.search(r"download:\s*(\d+(?:\.\d+)?)%", line):
+                progress = float(match.group(1))
+                message = f"Baixando {folder.name if folder else 'vídeo'} — {progress:.1f}%"
+                self.download_status = message
+                self.download_state |= {"progress": progress, "message": message}
+        if process.wait():
+            error = next((line for line in reversed(output) if line), "Não foi possível baixar o vídeo ou playlist.")
             message = "O YouTube bloqueou o download. Escolha um perfil Chrome com uma conta secundária e tente novamente." if "Sign in to confirm you’re not a bot" in error else error
             self.download_status = message
-            self.download_state = {"state": "failed", "url": url, "message": message, "error": error}
+            self.download_state |= {"state": "failed", "message": message, "error": error}
         else:
-            self.download_status = "Download concluído."
-            self.download_state = {"state": "completed", "url": url, "message": self.download_status}
+            self.download_status = f"Playlist concluída em {folder.name}." if folder else "Download concluído."
+            self.download_state |= {"state": "completed", "message": self.download_status, "progress": 100}
 
 
 daemon = BjornDaemon()

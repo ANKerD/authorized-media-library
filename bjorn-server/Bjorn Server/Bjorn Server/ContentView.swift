@@ -30,6 +30,8 @@ private struct DownloadState: Decodable {
     let state: String
     let url: String
     let message: String
+    let progress: Double?
+    let folder: String?
 }
 
 private struct ChromeProfile: Decodable, Identifiable {
@@ -199,7 +201,7 @@ struct ContentView: View {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Biblioteca").font(.system(size: 28, weight: .bold))
-                    Text("Baixe e organize conteúdos em (model.configuration.library_name).").foregroundStyle(.secondary)
+                    Text("Baixe e organize conteúdos em \(model.configuration.library_name).").foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Configuração") { showsLibrary = false }
@@ -212,6 +214,8 @@ struct ContentView: View {
                 }
                 Button("Salvar perfil") { Task { await model.saveAndStart() } }
             }
+
+            downloadQueue
 
             HStack {
                 TextField("URL de vídeo ou playlist do YouTube", text: $model.youtubeURL)
@@ -246,9 +250,29 @@ struct ContentView: View {
 
     private var statusLine: some View {
         HStack(spacing: 8) {
-            ProgressView().opacity(model.isWorking ? 1 : 0)
             Text(model.status).foregroundStyle(.secondary)
             Spacer()
+        }
+    }
+
+    private var downloadQueue: some View {
+        GroupBox("Fila de downloads") {
+            let download = model.download
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Image(systemName: download?.state == "downloading" ? "arrow.down.circle.fill" : "tray")
+                        .foregroundStyle(download?.state == "failed" ? .red : .accentColor)
+                    Text(download?.state == "downloading" ? "Em andamento" : download?.state == "failed" ? "Falhou" : download?.state == "completed" ? "Concluído" : "Nenhum download na fila")
+                    Spacer()
+                    if let progress = download?.progress { Text("\(Int(progress))%").monospacedDigit().foregroundStyle(.secondary) }
+                }
+                if let download, !download.url.isEmpty {
+                    Text(download.url).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                    if let folder = download.folder { Text("Destino: \(folder)").font(.footnote).foregroundStyle(.secondary) }
+                    if download.state == "downloading", let progress = download.progress { ProgressView(value: progress, total: 100) }
+                }
+            }
+            .padding(.top, 4)
         }
     }
 
