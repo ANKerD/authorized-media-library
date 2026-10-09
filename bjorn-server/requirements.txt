@@ -1,5 +1,5 @@
 fastapi==0.115.12
 uvicorn[standard]==0.34.2
-yt-dlp==2025.10.14
+yt-dlp @ https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest/download/yt-dlp.tar.gz
 zeroconf==0.148.0
 websockets==15.0.1

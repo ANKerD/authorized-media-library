@@ -206,8 +206,8 @@ class BjornDaemon:
         threading.Thread(target=self._download, args=(root, url), daemon=True).start()
 
     def yt_dlp_command(self, profile: str):
-        command = [PYTHON, "-m", "yt_dlp", "--no-warnings", "--format", "best[ext=mp4]/best"]
-        if profile: command.extend(["--cookies-from-browser", f"chrome:{profile}"])
+        command = [PYTHON, "-m", "yt_dlp", "--no-warnings", "--format", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best"]
+        if profile: command.extend(["--cookies-from-browser", f"chrome:{profile}", "--extractor-args", "youtube:player_client=default,web_embedded"])
         return command
 
     def playlist_folder(self, root: Path, command: list[str], url: str):
@@ -243,13 +243,20 @@ class BjornDaemon:
         for raw in process.stdout or []:
             line = raw.strip(); output.append(line)
             logs = self.download_state.setdefault("logs", []); logs.append(line); del logs[:-120]
+            if match := re.search(r"Downloading item (\d+) of (\d+)", line):
+                item_index, count = int(match.group(1)), int(match.group(2))
+                completed = max(self.download_state.get("completed_count", 0), item_index - 1)
+                self.download_state |= {"completed_count": completed, "playlist_count": count, "progress": completed / count * 100}
+            if match := re.search(r"Finished downloading item (\d+) of (\d+)", line):
+                completed, count = int(match.group(1)), int(match.group(2))
+                self.download_state |= {"completed_count": completed, "playlist_count": count, "progress": completed / count * 100}
             if "bjorn-progress:" in line:
                 parts = line.split("bjorn-progress:", 1)[1].split("|", 3)
                 if len(parts) == 4 and (match := re.fullmatch(r"\s*(\d+(?:\.\d+)?)%", parts[0])):
                     progress = float(match.group(1))
                     item_index = int(parts[1]) if parts[1].isdigit() else None
                     item_count = int(parts[2]) if parts[2].isdigit() else None
-                    completed = max(self.download_state.get("completed_count", 0), item_index if item_index and progress >= 100 else (item_index - 1 if item_index else 0))
+                    completed = self.download_state.get("completed_count", 0)
                     overall = (completed / item_count * 100) if item_count else progress
                     position = f"Arquivo {item_index} de {item_count} — " if item_index and item_count else ""
                     message = f"{position}{parts[3]} — {progress:.1f}%"
@@ -262,7 +269,7 @@ class BjornDaemon:
             self.download_state |= {"state": "failed", "message": message, "error": error}
         else:
             self.download_status = f"Playlist concluída em {folder.name}." if folder else "Download concluído."
-            self.download_state |= {"state": "completed", "message": self.download_status, "progress": 100}
+            self.download_state |= {"state": "completed", "message": self.download_status, "progress": 100, **({"completed_count": self.download_state["playlist_count"]} if self.download_state.get("playlist_count") else {})}
 
 
 daemon = BjornDaemon()

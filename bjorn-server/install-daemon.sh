@@ -2,6 +2,8 @@
 set -euo pipefail
 
 SERVER_DIR="$(cd "$(dirname "$0")" && pwd)"
+BOOTSTRAP_PYTHON="${BJORN_PYTHON:-/opt/homebrew/bin/python3.11}"
+if [ ! -x "$BOOTSTRAP_PYTHON" ]; then BOOTSTRAP_PYTHON="$(command -v python3)"; fi
 PYTHON="$SERVER_DIR/.venv/bin/python"
 LABEL="com.andisodantas.bjorn-server"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
@@ -13,8 +15,9 @@ else
 fi
 
 mkdir -p "$HOME/Library/LaunchAgents" "$LOG_DIR"
-if [ ! -x "$PYTHON" ]; then
-  /usr/bin/python3 -m venv "$SERVER_DIR/.venv"
+if [ ! -x "$PYTHON" ] || ! "$PYTHON" -c 'import sys; assert sys.version_info >= (3, 10)' >/dev/null 2>&1; then
+  rm -rf "$SERVER_DIR/.venv"
+  "$BOOTSTRAP_PYTHON" -m venv "$SERVER_DIR/.venv"
 fi
 if ! "$PYTHON" -c 'import fastapi, uvicorn, yt_dlp, zeroconf, websockets' >/dev/null 2>&1; then
   "$PYTHON" -m pip install -r "$SERVER_DIR/requirements.txt"
