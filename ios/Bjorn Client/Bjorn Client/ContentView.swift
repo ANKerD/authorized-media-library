@@ -236,6 +236,8 @@ struct ContentView: View {
     @State private var showsPlaylist = false
     @State private var showsLandscapeControls = true
     @State private var landscapeControlsID = UUID()
+    @State private var showsAudioControls = true
+    @State private var audioControlsID = UUID()
     @State private var playbackPosition = 0.0
     @State private var playbackDuration = 0.0
     @State private var isBuffering = false
@@ -524,25 +526,35 @@ struct ContentView: View {
     private func playerSection(_ player: AVPlayer, _ item: MediaItem) -> some View {
         Section {
             if item.content_type.hasPrefix("audio/") {
-                Button { togglePlayback() } label: {
-                    ZStack {
-                        if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill().blur(radius: 16).opacity(0.35) } placeholder: { Color.black } }
-                        AudioVisualizer(style: AudioVisualizerStyle(rawValue: audioVisualizer) ?? .aurora, isPlaying: player.timeControlStatus == .playing, position: playbackPosition, level: audioMeter.level)
-                        if isBuffering { ProgressView().controlSize(.large).tint(.white) }
-                        else { Image(systemName: player.timeControlStatus == .playing ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 52)).symbolRenderingMode(.hierarchical).foregroundStyle(.white) }
+                ZStack {
+                    if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill().blur(radius: 16).opacity(0.35) } placeholder: { Color.black } }
+                    AudioVisualizer(style: AudioVisualizerStyle(rawValue: audioVisualizer) ?? .aurora, isPlaying: player.timeControlStatus == .playing, position: playbackPosition, level: audioMeter.level)
+                    Color.clear.contentShape(Rectangle()).onTapGesture { showAudioControls() }
+                    if isBuffering { ProgressView().controlSize(.large).tint(.white) }
+                    if showsAudioControls, !isBuffering {
+                        Button { togglePlayback(); showAudioControls() } label: {
+                            Image(systemName: player.timeControlStatus == .playing ? "pause.fill" : "play.fill")
+                                .font(.system(size: 30, weight: .medium))
+                                .frame(width: 64, height: 64)
+                                .background(.black.opacity(0.45), in: Circle())
+                        }
+                        .foregroundStyle(.white)
+                        .accessibilityLabel(player.timeControlStatus == .playing ? "Pausar" : "Reproduzir")
+                        .transition(.opacity)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 180)
-                    .clipShape(RoundedRectangle(cornerRadius: BjornDesign.cardCornerRadius))
                 }
-                .buttonStyle(.plain)
-                .contentShape(Rectangle())
-                .accessibilityLabel(player.timeControlStatus == .playing ? "Pausar" : "Reproduzir")
-                Menu {
-                    Picker("Visualizador", selection: $audioVisualizer) {
-                        ForEach(AudioVisualizerStyle.allCases) { style in Label(style.title, systemImage: style.icon).tag(style.rawValue) }
+                .frame(maxWidth: .infinity, minHeight: 180)
+                .clipShape(RoundedRectangle(cornerRadius: BjornDesign.cardCornerRadius))
+                .onAppear { showAudioControls() }
+                .animation(.easeInOut(duration: 0.2), value: showsAudioControls)
+                if showsAudioControls {
+                    Menu {
+                        Picker("Visualizador", selection: $audioVisualizer) {
+                            ForEach(AudioVisualizerStyle.allCases) { style in Label(style.title, systemImage: style.icon).tag(style.rawValue) }
+                        }
+                    } label: {
+                        Label("Visualizador", systemImage: (AudioVisualizerStyle(rawValue: audioVisualizer) ?? .aurora).icon)
                     }
-                } label: {
-                    Label("Visualizador", systemImage: (AudioVisualizerStyle(rawValue: audioVisualizer) ?? .aurora).icon)
                 }
                 #if targetEnvironment(simulator)
                 if playbackDuration > 0 { playbackTimeline(player) }
@@ -630,6 +642,17 @@ struct ContentView: View {
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             guard landscapeControlsID == id, !isScrubbing else { return }
             withAnimation { showsLandscapeControls = false }
+        }
+    }
+
+    private func showAudioControls() {
+        let id = UUID()
+        audioControlsID = id
+        withAnimation { showsAudioControls = true }
+        Task {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard audioControlsID == id else { return }
+            withAnimation { showsAudioControls = false }
         }
     }
 
