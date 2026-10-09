@@ -35,10 +35,15 @@ private struct ConnectionNotice: Equatable {
 }
 
 struct ContentView: View {
+    private static let bundledTunnelToken: String = {
+        let token = Bundle.main.object(forInfoDictionaryKey: "BjornTunnelToken") as? String ?? ""
+        return token.hasPrefix("$(") ? "" : token
+    }()
+
     @StateObject private var cache = MediaCache()
     @AppStorage("api-base") private var apiBase = ""
     @AppStorage("cloud-urls") private var cloudURLs = "https://authorized-media-library-970382168972.southamerica-east1.run.app"
-    @AppStorage("cloud-token") private var cloudToken = ""
+    @AppStorage("cloud-token") private var cloudToken = bundledTunnelToken
     @AppStorage("quota-mb") private var quotaMB = 0
     @AppStorage("sync-on-wifi") private var syncOnWiFi = true
     @AppStorage("sync-on-cellular") private var syncOnCellular = false
@@ -69,6 +74,8 @@ struct ContentView: View {
     @State private var showsDownloadQueue = false
     @State private var playWhenReadyID: String?
     @Environment(\.scenePhase) private var scenePhase
+
+    private var effectiveCloudToken: String { cloudToken.isEmpty ? Self.bundledTunnelToken : cloudToken }
 
     var body: some View {
         GeometryReader { geometry in
@@ -224,15 +231,15 @@ struct ContentView: View {
                 }
             }
             .listStyle(.plain)
-            .task(id: "\(apiBase)|\(cloudURLs)|\(cloudToken)") {
+            .task(id: "\(apiBase)|\(cloudURLs)|\(effectiveCloudToken)") {
                 while !Task.isCancelled {
-                    let loaded = await cache.load(base: apiBase, cloudURLs: cloudURLs, cloudToken: cloudToken, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular)
+                    let loaded = await cache.load(base: apiBase, cloudURLs: cloudURLs, cloudToken: effectiveCloudToken, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular)
                     try? await Task.sleep(nanoseconds: loaded ? 30_000_000_000 : 5_000_000_000)
                 }
             }
             .onChange(of: scenePhase) { phase in
                 if phase != .active { savePosition() }
-                else { Task { await cache.load(base: apiBase, cloudURLs: cloudURLs, cloudToken: cloudToken, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular) } }
+                else { Task { await cache.load(base: apiBase, cloudURLs: cloudURLs, cloudToken: effectiveCloudToken, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular) } }
             }
             .onChange(of: syncOnWiFi) { enabled in if enabled { cache.syncDesiredDownloads(allowsCellular: syncOnCellular) } }
             .onChange(of: syncOnCellular) { enabled in if enabled { cache.syncDesiredDownloads(allowsCellular: true) } }
@@ -265,7 +272,7 @@ struct ContentView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     SecureField("Chave do túnel", text: $cloudToken).textInputAutocapitalization(.never)
-                    Button("Atualizar biblioteca") { Task { await cache.load(base: apiBase, cloudURLs: cloudURLs, cloudToken: cloudToken, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular) } }
+                    Button("Atualizar biblioteca") { Task { await cache.load(base: apiBase, cloudURLs: cloudURLs, cloudToken: effectiveCloudToken, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular) } }
                 }
                 if !cache.status.isEmpty { Section { Text(cache.status).foregroundStyle(.secondary) } }
             }
