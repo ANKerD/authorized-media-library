@@ -23,13 +23,12 @@ class Settings:
     library_name: str
     port: int
     control_plane_url: str = ""
-    tunnel_id: str = ""
     tunnel_secret: str = ""
     server_id: str = ""
 
     @classmethod
     def from_env(cls):
-        return cls(Path(os.environ["MEDIA_ROOT"]).expanduser().resolve(), os.environ.get("LIBRARY_NAME", "Bjorn"), int(os.environ.get("PORT", "8081")), os.environ.get("CONTROL_PLANE_URL", "").rstrip("/"), os.environ.get("BJORN_TUNNEL_ID", ""), os.environ.get("BJORN_TUNNEL_SECRET", ""), os.environ.get("BJORN_SERVER_ID", ""))
+        return cls(Path(os.environ["MEDIA_ROOT"]).expanduser().resolve(), os.environ.get("LIBRARY_NAME", "Bjorn"), int(os.environ.get("PORT", "8081")), os.environ.get("CONTROL_PLANE_URL", "").rstrip("/"), os.environ.get("BJORN_TUNNEL_SECRET", ""), os.environ.get("BJORN_SERVER_ID", os.environ.get("BJORN_TUNNEL_ID", "")))
 
 
 class OrderInput(BaseModel):
@@ -41,7 +40,7 @@ class CloudTunnel:
     def __init__(self, settings: Settings, handler): self.settings, self.handler = settings, handler
 
     async def run(self):
-        url = self.settings.control_plane_url.replace("https://", "wss://").replace("http://", "ws://") + f"/api/tunnel/connect?node_id={self.settings.tunnel_id}"
+        url = self.settings.control_plane_url.replace("https://", "wss://").replace("http://", "ws://") + f"/api/tunnel/connect?node_id={self.settings.server_id}"
         while True:
             try:
                 async with connect(url, additional_headers={"x-bjorn-tunnel-secret": self.settings.tunnel_secret}, max_size=None, ping_interval=20) as websocket:
@@ -69,7 +68,7 @@ class CloudTunnel:
 def create_app(settings: Settings) -> FastAPI:
     if not settings.root.is_dir(): raise ValueError("MEDIA_ROOT must be an existing directory")
     app = FastAPI(title="Bjorn Server")
-    node_id = settings.tunnel_id or settings.server_id or sha256(str(settings.root).encode()).hexdigest()
+    node_id = settings.server_id or sha256(str(settings.root).encode()).hexdigest()
 
     def orders():
         try: return json.loads((settings.root / ".bjorn-order.json").read_text())
@@ -166,7 +165,7 @@ def create_app(settings: Settings) -> FastAPI:
         service = ServiceInfo(service_type, f"{settings.library_name}.{service_type}", port=settings.port, properties={"name": settings.library_name, "node_id": node_id}, server=f"{host}.local.", parsed_addresses=addresses())
         app.state.zeroconf, app.state.service = AsyncZeroconf(), service
         await app.state.zeroconf.async_register_service(service, allow_name_change=True)
-        if settings.control_plane_url and settings.tunnel_id and settings.tunnel_secret:
+        if settings.control_plane_url and settings.server_id and settings.tunnel_secret:
             app.state.tunnel_task = asyncio.create_task(CloudTunnel(settings, tunnel_request).run())
 
     @app.on_event("shutdown")

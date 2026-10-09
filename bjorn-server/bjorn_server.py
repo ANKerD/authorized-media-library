@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -21,10 +22,9 @@ class BjornServer(tk.Tk):
         saved = self.load_settings()
         self.root_path = tk.StringVar(value=saved.get("root_path", ""))
         self.library_name = tk.StringVar(value=saved.get("library_name", "Bjorn"))
-        self.server_id = saved.get("server_id") or str(uuid.uuid4())
+        self.server_id = tk.StringVar(value=os.environ.get("BJORN_SERVER_ID", saved.get("server_id") or saved.get("tunnel_id") or f"server-{uuid.uuid4().hex[:12]}"))
         self.control_plane_url = tk.StringVar(value=os.environ.get("CONTROL_PLANE_URL", saved.get("control_plane_url", "")))
-        self.tunnel_id = tk.StringVar(value=os.environ.get("BJORN_TUNNEL_ID", saved.get("tunnel_id", "")))
-        self.tunnel_secret = tk.StringVar(value=os.environ.get("BJORN_TUNNEL_SECRET", self.load_secret(saved.get("tunnel_id", ""))))
+        self.tunnel_secret = tk.StringVar(value=os.environ.get("BJORN_TUNNEL_SECRET", self.load_secret(self.server_id.get()) or self.load_secret(saved.get("tunnel_id", ""))))
         self.youtube_url = tk.StringVar()
         self.status = tk.StringVar(value="Parado")
         self._build()
@@ -38,7 +38,7 @@ class BjornServer(tk.Tk):
         self._field(frame, "Pasta de mídia", self.root_path, 2, choose=True)
         self._field(frame, "Nome da biblioteca", self.library_name, 3)
         self._field(frame, "URL do Cloud Run", self.control_plane_url, 4)
-        self._field(frame, "ID do servidor", self.tunnel_id, 5)
+        self._field(frame, "ID do servidor", self.server_id, 5)
         self._field(frame, "Chave do túnel", self.tunnel_secret, 6, secret=True)
         self._field(frame, "YouTube", self.youtube_url, 7)
         self.download_button = ttk.Button(frame, text="Baixar vídeo ou playlist", command=self.download)
@@ -67,9 +67,9 @@ class BjornServer(tk.Tk):
 
     def save_settings(self):
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
-        self.config_path.write_text(json.dumps({"root_path": self.root_path.get(), "library_name": self.library_name.get(), "server_id": self.server_id, "control_plane_url": self.control_plane_url.get(), "tunnel_id": self.tunnel_id.get()}))
+        self.config_path.write_text(json.dumps({"root_path": self.root_path.get(), "library_name": self.library_name.get(), "server_id": self.server_id.get(), "control_plane_url": self.control_plane_url.get()}))
         os.chmod(self.config_path, 0o600)
-        if self.tunnel_secret.get(): subprocess.run(["security", "add-generic-password", "-U", "-s", "Bjorn Server Tunnel", "-a", self.tunnel_id.get(), "-w", self.tunnel_secret.get()], check=True)
+        if self.tunnel_secret.get(): subprocess.run(["security", "add-generic-password", "-U", "-s", "Bjorn Server Tunnel", "-a", self.server_id.get(), "-w", self.tunnel_secret.get()], check=True)
 
     def choose_folder(self):
         folder = filedialog.askdirectory(title="Escolha a pasta da biblioteca")
@@ -99,12 +99,15 @@ class BjornServer(tk.Tk):
             root = Path(self.root_path.get()).expanduser().resolve()
             name = self.library_name.get().strip()
             if not root.is_dir() or not name: raise ValueError("Preencha uma pasta existente e o nome da biblioteca.")
-            remote = [self.control_plane_url.get().strip(), self.tunnel_id.get().strip(), self.tunnel_secret.get().strip()]
-            if any(remote) and not all(remote): raise ValueError("Para o fallback remoto, preencha URL do Cloud Run, ID do servidor e chave do túnel.")
+            server_id = self.server_id.get().strip().lower()
+            if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,127}", server_id): raise ValueError("O ID deve ter letras minúsculas, números, hífen ou sublinhado.")
+            self.server_id.set(server_id)
+            remote = [self.control_plane_url.get().strip(), self.tunnel_secret.get().strip()]
+            if any(remote) and not all(remote): raise ValueError("Para o fallback remoto, preencha URL do Cloud Run e chave do túnel.")
             self.save_settings()
             python = self.runtime()
-            environment = os.environ | {"MEDIA_ROOT": str(root), "LIBRARY_NAME": name, "BJORN_SERVER_ID": self.server_id, "PORT": "8081"}
-            if all(remote): environment |= {"CONTROL_PLANE_URL": remote[0], "BJORN_TUNNEL_ID": remote[1], "BJORN_TUNNEL_SECRET": remote[2]}
+            environment = os.environ | {"MEDIA_ROOT": str(root), "LIBRARY_NAME": name, "BJORN_SERVER_ID": server_id, "PORT": "8081"}
+            if all(remote): environment |= {"CONTROL_PLANE_URL": remote[0], "BJORN_TUNNEL_SECRET": remote[1]}
             self.process = subprocess.Popen([str(python), "-m", "uvicorn", "core:app_from_env", "--factory", "--host", "0.0.0.0", "--port", "8081", "--log-level", "warning"], cwd=Path(__file__).parent, env=environment)
             self.status.set("Iniciando Bonjour e túnel remoto…" if all(remote) else "Iniciando e anunciando na rede local…")
             self.start_button.configure(state="disabled"); self.stop_button.configure(state="normal")

@@ -111,7 +111,7 @@ def health():
 
 
 @app.websocket("/api/tunnel/connect")
-async def connect_tunnel(websocket: WebSocket, node_id: str = Query(min_length=16, max_length=128)):
+async def connect_tunnel(websocket: WebSocket, node_id: str = Query(min_length=1, max_length=128, pattern=r"^[a-z0-9][a-z0-9_-]*$")):
     if not TUNNEL_SECRET or not hmac.compare_digest(websocket.headers.get("x-bjorn-tunnel-secret", ""), TUNNEL_SECRET):
         await websocket.close(code=1008)
         return

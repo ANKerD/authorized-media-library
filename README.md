@@ -31,23 +31,23 @@ O relay é automático para um Bjorn Client provisionado: o app tenta Bonjour pr
 O relay requer uma chave compartilhada. Gere-a uma vez, configure-a no Cloud Run e guarde-a no Keychain do Mac — nunca no repositório:
 
 ```bash
-export BJORN_TUNNEL_ID="$(uuidgen | tr '[:upper:]' '[:lower:]')"
+export BJORN_SERVER_ID='andisso'
 export BJORN_TUNNEL_SECRET="$(openssl rand -hex 32)"
 gcloud run deploy authorized-media-library --image=SEU_IMAGE --region=southamerica-east1 --allow-unauthenticated --min-instances=1 --max-instances=1 --timeout=3600 --set-env-vars="BJORN_TUNNEL_SECRET=$BJORN_TUNNEL_SECRET"
 ```
 
 #### Configuração do Bjorn Server
 
-Abra o Bjorn Server e preencha **URL do Cloud Run**, **ID do servidor** e **Chave do túnel** antes de iniciar. O app salva a URL, ID e pasta em `~/Library/Application Support/Bjorn Server/settings.json` (sem a chave); a chave fica no Keychain do macOS. Em reinicializações futuras basta abrir o Bjorn Server e escolher **Iniciar servidor**. O túnel reconecta automaticamente após uma queda ou reciclagem do Cloud Run.
+Abra o Bjorn Server e preencha **URL do Cloud Run**, **ID do servidor** e **Chave do túnel** antes de iniciar. O ID é a identidade pública usada tanto no Bonjour quanto no relay; escolha um valor único com letras minúsculas, números, hífen ou sublinhado (por exemplo, `andisso`). O app salva a URL, ID e pasta em `~/Library/Application Support/Bjorn Server/settings.json` (sem a chave); a chave fica no Keychain do macOS. Em reinicializações futuras basta abrir o Bjorn Server e escolher **Iniciar servidor**. O túnel reconecta automaticamente após uma queda ou reciclagem do Cloud Run.
 
 Para configurar uma instalação sem abrir a tela novamente, use o mesmo ID para o Keychain e para as variáveis do processo:
 
 ```bash
-security add-generic-password -U -s 'Bjorn Server Tunnel' -a "$BJORN_TUNNEL_ID" -w "$BJORN_TUNNEL_SECRET"
+security add-generic-password -U -s 'Bjorn Server Tunnel' -a "$BJORN_SERVER_ID" -w "$BJORN_TUNNEL_SECRET"
 cd bjorn-server
 CONTROL_PLANE_URL='https://SEU-RELAY.run.app' \
-BJORN_TUNNEL_ID="$BJORN_TUNNEL_ID" \
-BJORN_TUNNEL_SECRET="$(security find-generic-password -s 'Bjorn Server Tunnel' -a "$BJORN_TUNNEL_ID" -w)" \
+BJORN_SERVER_ID="$BJORN_SERVER_ID" \
+BJORN_TUNNEL_SECRET="$(security find-generic-password -s 'Bjorn Server Tunnel' -a "$BJORN_SERVER_ID" -w)" \
 MEDIA_ROOT='/caminho/para/midias' \
 python3 bjorn_server.py
 ```
@@ -57,7 +57,7 @@ python3 bjorn_server.py
 O URL oficial do relay já vem como padrão no cliente. Para não pedir chave ao usuário, injete a chave apenas no build pessoal; `Info.plist` usa `$(BJORN_TUNNEL_TOKEN)`, portanto nenhum segredo é versionado:
 
 ```bash
-export BJORN_TUNNEL_TOKEN="$(security find-generic-password -s 'Bjorn Server Tunnel' -a "$BJORN_TUNNEL_ID" -w)"
+export BJORN_TUNNEL_TOKEN="$(security find-generic-password -s 'Bjorn Server Tunnel' -a "$BJORN_SERVER_ID" -w)"
 xcodebuild -project 'ios/Bjorn Client/Bjorn Client.xcodeproj' \
   -scheme 'Bjorn Client' -configuration Debug \
   -destination 'platform=iOS,name=SEU_IPHONE' \
@@ -71,10 +71,10 @@ Não distribua esse `.app` ou IPA: esse build contém a credencial do relay. Par
 Com o Bjorn Server iniciado, confirme que o Cloud Run enxerga o túnel e consegue buscar a biblioteca. O retorno deve conter o seu ID e uma resposta JSON da biblioteca:
 
 ```bash
-curl --get --data-urlencode "token=$(security find-generic-password -s 'Bjorn Server Tunnel' -a "$BJORN_TUNNEL_ID" -w)" \
+curl --get --data-urlencode "token=$(security find-generic-password -s 'Bjorn Server Tunnel' -a "$BJORN_SERVER_ID" -w)" \
   'https://SEU-RELAY.run.app/api/tunnels'
-curl --get --data-urlencode "token=$(security find-generic-password -s 'Bjorn Server Tunnel' -a "$BJORN_TUNNEL_ID" -w)" \
-  "https://SEU-RELAY.run.app/api/tunnel/$BJORN_TUNNEL_ID/api/library"
+curl --get --data-urlencode "token=$(security find-generic-password -s 'Bjorn Server Tunnel' -a "$BJORN_SERVER_ID" -w)" \
+  "https://SEU-RELAY.run.app/api/tunnel/$BJORN_SERVER_ID/api/library"
 ```
 
 No Bjorn Server, informe uma URL de vídeo, Short ou playlist pública/não listada do YouTube no campo **YouTube** e escolha **Baixar vídeo ou playlist**. O app pede confirmação e executa `yt-dlp` localmente; os arquivos ficam na pasta de mídia escolhida e entram na biblioteca automaticamente.
