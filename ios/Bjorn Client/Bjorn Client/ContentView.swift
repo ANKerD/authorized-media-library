@@ -941,35 +941,37 @@ struct ContentView: View {
 
     @ViewBuilder
     private func mediaDetails(_ item: MediaItem, _ download: DownloadStatus) -> some View {
-        if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill() } placeholder: { Color.secondary.opacity(0.1) }.frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
-        else if item.content_type.hasPrefix("video/"), let preview = cache.previewURL(for: item) { VideoPreview(url: preview).frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
-        else { Image(systemName: item.content_type.hasPrefix("audio/") ? "waveform" : "film").foregroundStyle(.secondary).frame(width: 44, height: 44).background(.quaternary, in: RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
-        VStack(alignment: .leading, spacing: 3) {
-            Text(item.title)
-                .font(.subheadline.weight(.medium))
-                .lineLimit(nil)
-                .fixedSize(horizontal: false, vertical: true)
-            if download.state == .downloading || download.state == .queued {
-                ProgressView(value: Double(download.downloaded), total: Double(max(download.expected, 1)))
-                    .progressViewStyle(.linear)
-                    .tint(BjornDesign.accent)
-                    .accessibilityLabel(download.expected > 0 ? "Baixando \(Int(Double(download.downloaded) / Double(download.expected) * 100))%" : "Baixando")
-            } else if cache.watchedProgress(for: item) >= 0.9 {
-                Text("Visto")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(.secondary.opacity(0.12), in: Capsule())
-            } else if cache.watchedProgress(for: item) > 0 {
-                ProgressView(value: cache.watchedProgress(for: item))
-                    .progressViewStyle(.linear)
-                    .tint(.secondary)
-                    .accessibilityLabel("Assistido \(Int(cache.watchedProgress(for: item) * 100))%")
+        HStack(alignment: .top, spacing: 12) {
+            if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill() } placeholder: { Color.secondary.opacity(0.1) }.frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
+            else if item.content_type.hasPrefix("video/"), let preview = cache.previewURL(for: item) { VideoPreview(url: preview).frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
+            else { Image(systemName: item.content_type.hasPrefix("audio/") ? "waveform" : "film").foregroundStyle(.secondary).frame(width: 44, height: 44).background(.quaternary, in: RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.title)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+                if download.state == .downloading || download.state == .queued {
+                    ProgressView(value: Double(download.downloaded), total: Double(max(download.expected, 1)))
+                        .progressViewStyle(.linear)
+                        .tint(BjornDesign.accent)
+                        .accessibilityLabel(download.expected > 0 ? "Baixando \(Int(Double(download.downloaded) / Double(download.expected) * 100))%" : "Baixando")
+                } else if cache.watchedProgress(for: item) >= 0.9 {
+                    Text("Visto")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(.secondary.opacity(0.12), in: Capsule())
+                } else if cache.watchedProgress(for: item) > 0 {
+                    ProgressView(value: cache.watchedProgress(for: item))
+                        .progressViewStyle(.linear)
+                        .tint(.secondary)
+                        .accessibilityLabel("Assistido \(Int(cache.watchedProgress(for: item) * 100))%")
+                }
+                if playWhenReadyID == item.id { Text("Reproduzir assim que baixar").font(.caption).foregroundStyle(.secondary) }
             }
-            if playWhenReadyID == item.id { Text("Reproduzir assim que baixar").font(.caption).foregroundStyle(.secondary) }
+            Spacer(minLength: 0)
         }
-        Spacer()
     }
 
     @ViewBuilder
