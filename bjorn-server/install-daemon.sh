@@ -8,6 +8,12 @@ PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 LOG_DIR="$HOME/Library/Logs/Bjorn Server"
 
 mkdir -p "$HOME/Library/LaunchAgents" "$LOG_DIR"
+if [ ! -x "$PYTHON" ]; then
+  /usr/bin/python3 -m venv "$SERVER_DIR/.venv"
+fi
+if ! "$PYTHON" -c 'import fastapi, uvicorn, yt_dlp, zeroconf, websockets' >/dev/null 2>&1; then
+  "$PYTHON" -m pip install -r "$SERVER_DIR/requirements.txt"
+fi
 cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

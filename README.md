@@ -15,14 +15,9 @@ O app tenta a rede local primeiro e só usa o relay quando ela não está dispon
 
 Crie uma pasta fora deste repositório com suas mídias autorizadas. Subpastas viram pastas na biblioteca automaticamente; arquivos na raiz ficam em **Sem pasta**. Uma imagem chamada `__thumb__` (por exemplo, `__thumb__.jpg`) numa pasta é a capa dos áudios e vídeos dela e não aparece como item da biblioteca. Sem capa, o cliente gera uma prévia de um frame do vídeo com contraste alto.
 
-```bash
-cd bjorn-server
-/usr/bin/python3 bjorn_server.py
-```
+Abra [`Bjorn Server.xcodeproj`](bjorn-server/Bjorn%20Server/Bjorn%20Server.xcodeproj) no Xcode e execute o app macOS **Bjorn Server**. Escolha a pasta de mídias e use **Instalar / atualizar daemon** uma vez: o app copia o runtime para `~/Library/Application Support/Bjorn Server/runtime`, registra um LaunchAgent do usuário, inicia no login e mantém o Bjorn Server ativo mesmo com a janela fechada. A UI macOS passa a administrar o daemon em `127.0.0.1:8082`; o processo de mídia continua em `0.0.0.0:8081` e anuncia-se automaticamente ao iPhone na mesma rede. Cada servidor tem uma identidade própria; o iPhone descobre todos os servidores na LAN e preserva-os para usar o túnel remoto quando estiverem fora da mesma rede. Não exponha a porta do Mac: o acesso remoto usa uma conexão de saída autenticada.
 
-Na primeira inicialização, o app cria seu ambiente Python local. Escolha a pasta de mídias e use **Instalar daemon** uma vez: ele registra um LaunchAgent do usuário, inicia no login e mantém o Bjorn Server ativo mesmo com a janela fechada. A UI passa a administrar o daemon em `127.0.0.1:8082`; o processo de mídia continua em `0.0.0.0:8081` e anuncia-se automaticamente ao iPhone na mesma rede. Cada servidor tem uma identidade própria; o iPhone descobre todos os servidores na LAN e preserva-os para usar o túnel remoto quando estiverem fora da mesma rede. Não exponha a porta do Mac: o acesso remoto usa uma conexão de saída autenticada.
-
-Após atualizar o código, abra a UI e escolha **Reiniciar daemon**. Ela encerra o processo de mídia, substitui o daemon e inicia a versão nova sem exigir logout. Os logs ficam em `~/Library/Logs/Bjorn Server/`.
+Após atualizar o código, execute o app macOS e escolha **Instalar / atualizar daemon**; em seguida, use **Reiniciar daemon**. Ele encerra o processo de mídia e inicia a versão nova sem exigir logout. Os logs ficam em `~/Library/Logs/Bjorn Server/`.
 
 > O daemon roda como LaunchAgent do usuário para manter o acesso ao Keychain. O macOS pode restringir pastas protegidas, como `Documentos`, quando acessadas por processos em segundo plano. Para funcionamento sem intervenção, mantenha a biblioteca em uma pasta não protegida pelo TCC (por exemplo `~/Bjorn Media`) ou conceda acesso ao interpretador do Bjorn quando o macOS solicitar.
 
