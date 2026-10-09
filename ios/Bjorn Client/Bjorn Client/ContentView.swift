@@ -78,6 +78,9 @@ struct ContentView: View {
     private var effectiveCloudToken: String { cloudToken.isEmpty ? Self.bundledTunnelToken : cloudToken }
 
     var body: some View {
+#if TRUST_ANCHOR
+        ContentUnavailableView("Pronto", systemImage: "checkmark.shield", description: Text("Este app mantém o perfil de desenvolvedor ativo neste iPhone."))
+#else
         GeometryReader { geometry in
             Group {
                 if geometry.size.width > geometry.size.height, let player, playingItem?.content_type.hasPrefix("video/") == true {
@@ -134,6 +137,7 @@ struct ContentView: View {
         .sheet(isPresented: $showsPlaylist) { playlistPicker }
         .sheet(isPresented: $showsQuotaPicker) { quotaPicker }
         .sheet(isPresented: $showsDownloadQueue) { downloadQueue }
+#endif
     }
 
     @ViewBuilder
