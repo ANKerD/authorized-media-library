@@ -714,8 +714,12 @@ struct ContentView: View {
                     .disabled(contents.isEmpty)
                     .font(.title3.weight(.light))
             }
-            Button { folderPath.append(folder) } label: { Image(systemName: "chevron.right").foregroundStyle(.tertiary).frame(width: 44, height: 44) }
-                .accessibilityLabel("Abrir \(folder.name)")
+            Menu {
+                Button { folderPath.append(folder) } label: { Label("Abrir", systemImage: "folder") }
+                if downloadedCount < contents.count { Button { Task { await cache.download(contents, allowsCellular: true) } } label: { Label("Baixar tudo", systemImage: "arrow.down.to.line") }.disabled(contents.isEmpty) }
+                if downloadedCount > 0 { Button(role: .destructive) { removalFolder = folder } label: { Label("Remover downloads", systemImage: "trash") } }
+            } label: { Image(systemName: "ellipsis").foregroundStyle(.tertiary).frame(width: 44, height: 44) }
+                .accessibilityLabel("Opções de \(folder.name)")
                 .font(.title3.weight(.light))
         }
         .buttonStyle(.borderless)
