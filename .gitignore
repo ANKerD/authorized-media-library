@@ -9,3 +9,5 @@ build/
 xcuserdata/
 steamdeck/node_modules/
 steamdeck/dist/
+/dist/*
+!/dist/README.md

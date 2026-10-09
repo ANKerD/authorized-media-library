@@ -204,8 +204,7 @@ private final class ServerModel: ObservableObject {
     }
 
     private func runtimeDirectory() throws -> URL {
-        guard let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { throw URLError(.cannotCreateFile) }
-        return support.appendingPathComponent("Bjorn Server/runtime", isDirectory: true)
+        BjornRuntime.directory
     }
 
     private struct ErrorResponse: Decodable { let detail: String }
