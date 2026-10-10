@@ -34,6 +34,7 @@ class ConfigInput(BaseModel):
 class DownloadInput(BaseModel):
     url: str
     media_kind: str = "video"
+    include_video: bool = False
 
 
 class FolderInput(BaseModel):
@@ -244,7 +245,7 @@ class BjornDaemon:
             raise ValueError("O daemon não tem acesso a esta pasta. Em Privacidade e Segurança, conceda Acesso Total ao Disco ao Bjorn Server.")
         return {"items": entries, "tree": tree}
 
-    def download(self, url: str, media_kind="video"):
+    def download(self, url: str, media_kind="video", include_video=False):
         settings = self.settings()
         root = Path(settings.get("root_path", "")).expanduser()
         parsed = urlparse(url)
@@ -255,9 +256,10 @@ class BjornDaemon:
             raise ValueError("Escolha uma pasta de mídia e informe uma URL HTTPS do YouTube.")
         if self.download_state["state"] in {"prefetching", "downloading"}: raise ValueError("Já há um download em andamento.")
         self.download_status = "Preparando documento…" if media_kind == "document" else "Identificando conteúdo do YouTube…"
-        self.download_state = {"state": "prefetching", "url": url, "media_kind": media_kind, "audio_only": media_kind != "video", "message": self.download_status, "progress": 0, "logs": []}
+        self.download_state = {"state": "prefetching", "url": url, "media_kind": media_kind, "include_video": include_video, "audio_only": media_kind in {"music", "podcast"} and not (media_kind == "podcast" and include_video), "message": self.download_status, "progress": 0, "logs": []}
         target = self._download_document if media_kind == "document" else self._download
-        threading.Thread(target=target, args=(root, url, media_kind), daemon=True).start()
+        arguments = (root, url, media_kind) if media_kind == "document" else (root, url, media_kind, include_video)
+        threading.Thread(target=target, args=arguments, daemon=True).start()
 
     def _download_document(self, root: Path, url: str, media_kind: str):
         temporary = None
@@ -408,8 +410,8 @@ class BjornDaemon:
         self.download_status = "100 músicas clássicas organizadas por compositor."
         self.download_state |= {"state": "completed", "message": self.download_status, "progress": 100, "completed_count": 100}
 
-    def _download(self, root: Path, url: str, media_kind="video"):
-        audio_only = media_kind != "video"
+    def _download(self, root: Path, url: str, media_kind="video", include_video=False):
+        audio_only = media_kind != "video" and not (media_kind == "podcast" and include_video)
         profile = self.settings().get("chrome_profile", "")
         try: command = self.yt_dlp_command(profile, audio_only)
         except ValueError as error:
@@ -520,7 +522,7 @@ def stop():
 @app.post("/api/admin/download")
 def download(payload: DownloadInput):
     try:
-        daemon.download(payload.url, payload.media_kind)
+        daemon.download(payload.url, payload.media_kind, payload.include_video)
         return daemon.status()
     except ValueError as error:
         raise HTTPException(422, str(error))

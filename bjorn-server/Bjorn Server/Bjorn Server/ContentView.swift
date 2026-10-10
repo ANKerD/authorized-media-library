@@ -41,11 +41,13 @@ private struct DownloadState: Decodable {
     let logs: [String]?
     let items: [DownloadQueueItem]?
     let media_kind: String?
+    let include_video: Bool?
 }
 
 private struct DownloadRequest: Encodable {
     let url: String
     let media_kind: String
+    let include_video: Bool
 }
 
 private struct DownloadQueueItem: Decodable, Identifiable {
@@ -88,6 +90,7 @@ private final class ServerModel: ObservableObject {
     @Published var configuration = Configuration()
     @Published var youtubeURL = ""
     @Published var mediaKind = "video"
+    @Published var includeVideo = false
     @Published var status = "Procurando o daemon local…"
     @Published var download: DownloadState?
     @Published var chromeProfiles: [ChromeProfile] = []
@@ -157,7 +160,11 @@ private final class ServerModel: ObservableObject {
     }
     func stop() async { await work("Parando biblioteca…") { let _: Status = try await request("stop", method: "POST") } }
     func restart() async { await work("Reiniciando daemon…") { let _: Restart = try await request("restart", method: "POST"); try await Task.sleep(for: .seconds(1)) } }
-    func download() async { await work("Enviando para a fila…") { let _: Status = try await request("download", method: "POST", body: try JSONEncoder().encode(DownloadRequest(url: youtubeURL, media_kind: mediaKind))) } }
+    func download() async { await work("Enviando para a fila…") { let _: Status = try await request("download", method: "POST", body: try JSONEncoder().encode(DownloadRequest(url: youtubeURL, media_kind: mediaKind, include_video: mediaKind == "podcast" && includeVideo))) } }
+    func showInFinder(_ path: String) {
+        let url = URL(fileURLWithPath: configuration.root_path).appendingPathComponent(path)
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
     func createFolder(named name: String) async {
         let path = selectedFolder == "." ? name : "\(selectedFolder)/\(name)"
         await work("Criando pasta…") { let _: OperationResult = try await request("folders", method: "POST", body: try JSONEncoder().encode(["path": path])) }
@@ -322,6 +329,10 @@ struct ContentView: View {
                 }
                 .pickerStyle(.segmented)
                 .help("Vídeo salva imagem e áudio. Música e podcast salvam apenas áudio. Documentos abrem no leitor externo.")
+                if model.mediaKind == "podcast" {
+                    Toggle("Incluir vídeo", isOn: $model.includeVideo)
+                        .toggleStyle(.checkbox)
+                }
                 HStack {
                     TextField(model.mediaKind == "document" ? "URL direta do arquivo PDF, EPUB, CBZ, CBR ou TXT" : "URL de vídeo ou playlist do YouTube", text: $model.youtubeURL)
                     Button("Baixar") { Task { await model.download() } }.disabled(model.youtubeURL.isEmpty)
@@ -333,7 +344,7 @@ struct ContentView: View {
 
             statusLine
             if let download = model.download, download.state == "failed" {
-                Button("Tentar novamente") { model.youtubeURL = download.url; model.mediaKind = download.media_kind ?? "video"; Task { await model.download() } }
+                Button("Tentar novamente") { model.youtubeURL = download.url; model.mediaKind = download.media_kind ?? "video"; model.includeVideo = download.include_video ?? false; Task { await model.download() } }
             }
             Spacer()
         }
@@ -475,6 +486,7 @@ struct ContentView: View {
                     .tag(item.path)
                     .draggable(item.path)
                     .contextMenu {
+                        Button("Mostrar no Finder", systemImage: "folder") { model.showInFinder(item.path) }
                         Button("Excluir", systemImage: "trash", role: .destructive) { itemToDelete = item }
                     }
                     .dropDestination(for: String.self) { paths, _ in item.isFolder && move(paths, to: item.path) }
@@ -491,6 +503,7 @@ struct ContentView: View {
                 }
             }
             .toolbar {
+                Button { model.showInFinder(model.selectedFolder) } label: { Label("Mostrar no Finder", systemImage: "folder") }
                 Button { isCreatingFolder = true } label: { Label("Nova pasta", systemImage: "folder.badge.plus") }
                 Button(role: .destructive) { itemToDelete = model.libraryItems.first { $0.path == selectedItemPath } } label: { Label("Apagar", systemImage: "trash") }
                     .disabled(selectedItemPath == nil)
