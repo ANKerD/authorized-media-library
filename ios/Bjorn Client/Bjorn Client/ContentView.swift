@@ -1279,8 +1279,14 @@ struct ContentView: View {
         let position = if let resumeAt { resumeAt } else { await cache.resumePosition(for: item) }
         guard playbackRequest == request else { return }
         #if !os(macOS)
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-        try? AVAudioSession.sharedInstance().setActive(true)
+        do {
+            let video = item.content_type.hasPrefix("video/")
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: video ? .moviePlayback : .default, policy: video ? .longFormVideo : .longFormAudio, options: [])
+            try AVAudioSession.sharedInstance().setActive(true)
+        } catch {
+            playbackError = "Não foi possível preparar a saída de reprodução: \(error.localizedDescription)"
+            return
+        }
         #endif
         player?.pause()
         savePosition()
@@ -1392,6 +1398,10 @@ struct ContentView: View {
     private func tracePlayback(_ event: String, player: AVPlayer) {
         #if DEBUG
         let error = player.currentItem?.error as NSError?
+        #if os(iOS)
+        let session = AVAudioSession.sharedInstance()
+        print("Bjorn route: policy=\(session.routeSharingPolicy.rawValue); outputs=\(session.currentRoute.outputs.map { $0.portType.rawValue })")
+        #endif
         print("Bjorn playback: \(event); item=\(playingItem?.id ?? "none"); local=\(playbackSource?.isFileURL ?? false); host=\(playbackSource?.host ?? "local"); status=\(player.currentItem?.status.rawValue ?? -1); control=\(player.timeControlStatus.rawValue); rate=\(player.rate); time=\(player.currentTime().seconds); external=\(player.isExternalPlaybackActive); waiting=\(player.reasonForWaitingToPlay?.rawValue ?? "none"); error=\(error?.domain ?? "none"):\(error?.code ?? 0)")
         #endif
     }
