@@ -203,6 +203,15 @@ class BjornDaemon:
             current = source.stat()
             if stopped.is_set(): return
             if (current.st_size, current.st_mtime_ns, current.st_ino) != (original.st_size, original.st_mtime_ns, original.st_ino): raise ValueError("Original alterado durante a conversão")
+            originals = source.parent / ".bjorn-originals"
+            if originals.is_symlink(): raise ValueError("A pasta de originais não pode ser um link simbólico")
+            originals.mkdir(exist_ok=True)
+            backup = originals / source.name
+            # A hard link preserves the exact original without a second copy during conversion.
+            try: os.link(source, backup)
+            except FileExistsError:
+                if backup.is_symlink() or not backup.samefile(source):
+                    raise ValueError(f"Já existe um original preservado de {source.name}")
             if target == source: output.replace(target)
             else:
                 os.link(output, target)
@@ -418,6 +427,7 @@ class BjornDaemon:
     def clear_playlist_folder(self, folder: Path):
         folder.mkdir(exist_ok=True)
         for child in folder.iterdir():
+            if child.name == ".bjorn-originals": continue
             if child.is_file() and child.stem == "__thumb__": continue
             if child.is_dir(): shutil.rmtree(child)
             else: child.unlink()
