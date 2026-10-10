@@ -42,19 +42,25 @@ class FolderMediaKindInput(BaseModel):
 
 
 class CloudTunnel:
-    def __init__(self, settings: Settings, handler): self.settings, self.handler = settings, handler
+    def __init__(self, settings: Settings, handler, connected): self.settings, self.handler, self.connected = settings, handler, connected
 
     async def run(self):
         url = self.settings.control_plane_url.replace("https://", "wss://").replace("http://", "ws://") + f"/api/tunnel/connect?node_id={self.settings.server_id}"
+        delay = 1
         while True:
             try:
                 async with connect(url, additional_headers={"x-bjorn-tunnel-secret": self.settings.tunnel_secret}, max_size=None, ping_interval=20) as websocket:
+                    self.connected(True)
+                    delay = 1
                     async for raw in websocket:
                         if isinstance(raw, bytes): continue
                         request = json.loads(raw)
                         if request.get("type") == "request": asyncio.create_task(self.forward(websocket, request))
             except asyncio.CancelledError: raise
-            except Exception: await asyncio.sleep(3)
+            except Exception: pass
+            finally: self.connected(False)
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 30)
 
     async def forward(self, websocket, request):
         request_id = request["id"]
@@ -190,9 +196,10 @@ def create_app(settings: Settings) -> FastAPI:
         host = socket.gethostname().removesuffix(".local")
         service = ServiceInfo(service_type, f"{settings.library_name}.{service_type}", port=settings.port, properties={"name": settings.library_name, "node_id": node_id}, server=f"{host}.local.", parsed_addresses=addresses())
         app.state.zeroconf, app.state.service = AsyncZeroconf(), service
+        app.state.tunnel_connected = False
         app.state.register_task = asyncio.create_task(app.state.zeroconf.async_register_service(service, allow_name_change=True))
         if settings.control_plane_url and settings.server_id and settings.tunnel_secret:
-            app.state.tunnel_task = asyncio.create_task(CloudTunnel(settings, tunnel_request).run())
+            app.state.tunnel_task = asyncio.create_task(CloudTunnel(settings, tunnel_request, lambda value: setattr(app.state, "tunnel_connected", value)).run())
 
     @app.on_event("shutdown")
     async def stop_advertising():
@@ -206,7 +213,7 @@ def create_app(settings: Settings) -> FastAPI:
         await app.state.zeroconf.async_close()
 
     @app.get("/api/health")
-    def health(): return {"ok": True, "name": "Bjorn Server"}
+    def health(): return {"ok": True, "name": "Bjorn Server", "tunnel_connected": app.state.tunnel_connected}
 
     @app.get("/api/library")
     def library():

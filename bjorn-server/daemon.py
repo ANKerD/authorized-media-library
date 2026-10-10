@@ -61,6 +61,8 @@ class BjornDaemon:
         self.library_revision = 0
         self.watch_stop = threading.Event()
         self.watch_thread: threading.Thread | None = None
+        self.supervisor_stop = threading.Event()
+        self.supervisor_thread: threading.Thread | None = None
 
     def settings(self):
         try:
@@ -95,6 +97,8 @@ class BjornDaemon:
         with self.lock:
             self.watch_stop.set()
             self.watch_thread = None
+            self.supervisor_stop.set()
+            self.supervisor_thread = None
             if self.process and self.process.poll() is None:
                 self.process.terminate()
                 try: self.process.wait(timeout=5)
@@ -111,6 +115,35 @@ class BjornDaemon:
         self.watch_thread = threading.Thread(target=self.watch_library, args=(root,), daemon=True)
         self.watch_thread.start()
 
+    def launch(self, root: Path, settings: dict):
+        server_id = settings.get("server_id", "")
+        environment = os.environ | {"MEDIA_ROOT": str(root.resolve()), "LIBRARY_NAME": settings.get("library_name", "Bjorn"), "BJORN_SERVER_ID": server_id, "PORT": "8081"}
+        if control_url := settings.get("control_plane_url", ""):
+            environment |= {"CONTROL_PLANE_URL": control_url, "BJORN_TUNNEL_SECRET": self.secret(server_id)}
+        self.process = subprocess.Popen([PYTHON, "-m", "uvicorn", "core:app_from_env", "--factory", "--host", "0.0.0.0", "--port", "8081", "--log-level", "warning"], cwd=SERVER_DIR, env=environment)
+
+    def supervise(self):
+        delay = 2
+        while not self.supervisor_stop.wait(delay):
+            with self.lock:
+                if self.process and self.process.poll() is None:
+                    delay = 2
+                    continue
+                settings = self.settings()
+                root = Path(settings.get("root_path", "")).expanduser()
+                if not settings.get("enabled") or not root.is_dir():
+                    self.download_status = "Servidor parado: escolha uma pasta de mídia válida."
+                    delay = 30
+                    continue
+                self.download_status = "Reiniciando Bjorn Server…"
+                self.launch(root, settings)
+                delay = min(delay * 2, 30)
+
+    def start_supervisor(self):
+        self.supervisor_stop = threading.Event()
+        self.supervisor_thread = threading.Thread(target=self.supervise, daemon=True)
+        self.supervisor_thread.start()
+
     def start(self):
         with self.lock:
             settings = self.settings()
@@ -121,12 +154,9 @@ class BjornDaemon:
                 self.download_status = "Escolha uma pasta de mídia válida na UI do Bjorn Server."
                 return
             self.stop()
-            server_id = settings.get("server_id", "")
-            environment = os.environ | {"MEDIA_ROOT": str(root.resolve()), "LIBRARY_NAME": settings.get("library_name", "Bjorn"), "BJORN_SERVER_ID": server_id, "PORT": "8081"}
-            if control_url := settings.get("control_plane_url", ""):
-                environment |= {"CONTROL_PLANE_URL": control_url, "BJORN_TUNNEL_SECRET": self.secret(server_id)}
-            self.process = subprocess.Popen([PYTHON, "-m", "uvicorn", "core:app_from_env", "--factory", "--host", "0.0.0.0", "--port", "8081", "--log-level", "warning"], cwd=SERVER_DIR, env=environment)
+            self.launch(root, settings)
             self.start_watcher(root)
+            self.start_supervisor()
 
     def configure(self, value: ConfigInput):
         with self.lock:

@@ -17,7 +17,7 @@ Crie uma pasta fora deste repositório com suas mídias autorizadas. Subpastas v
 
 Abra [`Bjorn Server.xcodeproj`](bjorn-server/Bjorn%20Server/Bjorn%20Server.xcodeproj) no Xcode e execute o app macOS **Bjorn Server**. Em um checkout local, **Instalar / atualizar daemon** coloca o runtime em `dist/bjorn-server/runtime`, registra um LaunchAgent do usuário, inicia no login e mantém o Bjorn Server ativo mesmo com a janela fechada. Uma instalação distribuída fora do checkout usa `~/Library/Application Support/Bjorn Server/runtime` como fallback. A UI macOS passa a administrar o daemon em `127.0.0.1:8082`; o processo de mídia continua em `0.0.0.0:8081` e anuncia-se automaticamente ao iPhone na mesma rede. Cada servidor tem uma identidade própria; o iPhone descobre todos os servidores na LAN e preserva-os para usar o túnel remoto quando estiverem fora da mesma rede. Não exponha a porta do Mac: o acesso remoto usa uma conexão de saída autenticada.
 
-Após atualizar o código, execute o app macOS e escolha **Instalar / atualizar daemon**; em seguida, use **Reiniciar daemon**. Ele encerra o processo de mídia e inicia a versão nova sem exigir logout. Os logs ficam em `~/Library/Logs/Bjorn Server/`.
+Após atualizar o código, execute o app macOS e escolha **Instalar / atualizar daemon**; em seguida, use **Reiniciar daemon**. Ele encerra o processo de mídia e inicia a versão nova sem exigir logout. O LaunchAgent mantém o daemon vivo e ele supervisiona o processo de mídia, reiniciando-o após uma queda com espera progressiva. Os logs ficam em `~/Library/Logs/Bjorn Server/`.
 
 > O daemon roda como LaunchAgent do usuário para manter o acesso ao Keychain. O macOS pode restringir pastas protegidas, como `Documentos`, quando acessadas por processos em segundo plano. Para funcionamento sem intervenção, mantenha a biblioteca em uma pasta não protegida pelo TCC (por exemplo `~/Bjorn Media`) ou conceda acesso ao interpretador do Bjorn quando o macOS solicitar.
 
@@ -37,7 +37,7 @@ gcloud run deploy authorized-media-library --image=SEU_IMAGE --region=southameri
 
 #### Configuração do Bjorn Server
 
-Abra o Bjorn Server e preencha **URL do Cloud Run**, **ID do servidor** e **Chave do túnel** antes de iniciar. O ID é a identidade pública usada tanto no Bonjour quanto no relay; escolha um valor único com letras minúsculas, números, hífen ou sublinhado (por exemplo, `andisso`). O app salva a URL, ID e pasta em `~/Library/Application Support/Bjorn Server/settings.json` (sem a chave); a chave fica no Keychain do macOS. Em reinicializações futuras basta abrir o Bjorn Server e escolher **Iniciar servidor**. O túnel reconecta automaticamente após uma queda ou reciclagem do Cloud Run.
+Abra o Bjorn Server e preencha **URL do Cloud Run**, **ID do servidor** e **Chave do túnel** antes de iniciar. O ID é a identidade pública usada tanto no Bonjour quanto no relay; escolha um valor único com letras minúsculas, números, hífen ou sublinhado (por exemplo, `andisso`). O app salva a URL, ID e pasta em `~/Library/Application Support/Bjorn Server/settings.json` (sem a chave); a chave fica no Keychain do macOS. Em reinicializações futuras basta abrir o Bjorn Server e escolher **Iniciar servidor**. O túnel reconecta automaticamente após uma queda ou reciclagem do Cloud Run, com espera progressiva de 1 a 30 segundos. O endpoint local `/api/health` informa `tunnel_connected` para diagnóstico.
 
 Para configurar uma instalação sem abrir a tela novamente, use o mesmo ID para o Keychain e para as variáveis do processo:
 
