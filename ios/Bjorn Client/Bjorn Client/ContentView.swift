@@ -277,9 +277,6 @@ struct ContentView: View {
     @State private var playbackQueue: [MediaItem] = []
     @State private var playbackQueueIndex = 0
     @State private var shuffleMusic = false
-    @State private var queueSwipeID: String?
-    @State private var queueSwipeOffset: CGFloat = 0
-    @State private var queueSwipeArmed = false
     @State private var showsLandscapeControls = true
     @State private var landscapeControlsID = UUID()
     @State private var showsAudioControls = true
@@ -289,7 +286,6 @@ struct ContentView: View {
     @State private var isBuffering = false
     @State private var isScrubbing = false
     @State private var lastSavedPosition = 0.0
-    @State private var removalItem: MediaItem?
     @State private var removalFolder: Folder?
     @State private var pendingBulkDownload: PendingBulkDownload?
     @State private var folderPath: [Folder] = []
@@ -341,9 +337,6 @@ struct ContentView: View {
                 }
             }
         }
-        .confirmationDialog("Remover download?", item: $removalItem, titleVisibility: .visible) { item in
-            Button("Remover", role: .destructive) { cache.removeDownload(item) }
-        } message: { item in Text("\(item.title) não será sincronizado automaticamente novamente.") }
         .confirmationDialog("Remover downloads da pasta?", item: $removalFolder, titleVisibility: .visible) { folder in
             Button("Remover", role: .destructive) { folderContents(in: folder).forEach(cache.removeDownload) }
         } message: { folder in Text("Os downloads em \(folder.name) e suas subpastas serão removidos deste dispositivo.") }
@@ -937,10 +930,6 @@ struct ContentView: View {
                     .disabled(contents.isEmpty)
                     .font(.title3.weight(.light))
             }
-            if downloadedCount > 0 {
-                Button(role: .destructive) { removalFolder = folder } label: { LibraryActionIcon(name: "trash") }
-                    .accessibilityLabel("Remover downloads de \(folder.name) e subpastas")
-            }
             }
         }
         .buttonStyle(.borderless)
@@ -951,7 +940,17 @@ struct ContentView: View {
             Button { addToPlaybackQueue(contents) } label: { Label("Adicionar conteúdos à fila", systemImage: "text.badge.plus") }
             if !allContentsScheduled { Button { requestBulkDownload(contents) } label: { Label("Baixar tudo", systemImage: "arrow.down.to.line") } }
             if hasPendingDownloads { Button { cache.cancelDownloads(contents) } label: { Label("Cancelar downloads", systemImage: "xmark.circle") } }
-            if downloadedCount > 0 { Button(role: .destructive) { removalFolder = folder } label: { Label("Remover downloads", systemImage: "trash") } }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            if downloadedCount > 0 {
+                Button(role: .destructive) { removalFolder = folder } label: { Label("Remover downloads", systemImage: "trash") }
+            }
+        }
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            if !contents.isEmpty && contents.allSatisfy(canQueueBySwipe) {
+                Button { enqueueBySwipe(contents) } label: { Label("Enfileirar", systemImage: "text.badge.plus") }
+                    .tint(BjornDesign.accent)
+            }
         }
         .listRowInsets(EdgeInsets())
         .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
@@ -972,9 +971,7 @@ struct ContentView: View {
         let isDownloaded = cache.localURL(for: item) != nil
         let isUnavailable = (item.isAvailable == false || cache.connection == .offline) && !isDownloaded
         let isPlaying = playingItem?.id == item.id
-        return ZStack {
-            queueSwipeBackground(for: item)
-            HStack(alignment: .top, spacing: 8) {
+        return HStack(alignment: .top, spacing: 8) {
                 Button {
                     if isPlaying { togglePlayback() }
                     else { open(item) }
@@ -987,8 +984,6 @@ struct ContentView: View {
                 LibraryRowActions {
                 mediaAction(item, download)
                 }
-            }
-            .offset(x: queueSwipeID == item.id ? queueSwipeOffset : 0)
         }
         .buttonStyle(.borderless)
         .opacity(isUnavailable ? 0.55 : 1)
@@ -1010,9 +1005,17 @@ struct ContentView: View {
             reorder(sourceID, before: item)
             return true
         }
-        .simultaneousGesture(DragGesture(minimumDistance: 12)
-            .onChanged { updateQueueSwipe(item, with: $0.translation) }
-            .onEnded { _ in finishQueueSwipe(for: item) })
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            if isDownloaded {
+                Button(role: .destructive) { cache.removeDownload(item) } label: { Label("Remover download", systemImage: "trash") }
+            }
+        }
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            if canQueueBySwipe(item) {
+                Button { enqueueBySwipe([item]) } label: { Label("Enfileirar", systemImage: "text.badge.plus") }
+                    .tint(BjornDesign.accent)
+            }
+        }
         .listRowBackground(playingItem?.id == item.id ? BjornDesign.accent.opacity(0.12) : Color.clear)
     }
 
@@ -1027,53 +1030,17 @@ struct ContentView: View {
         Task { await cache.reorder(contents.map(\.id), folderID: destination.folder_id) }
     }
 
-    @ViewBuilder
-    private func queueSwipeBackground(for item: MediaItem) -> some View {
-        if queueSwipeID == item.id, queueSwipeOffset != 0 {
-            HStack {
-                if queueSwipeOffset > 0 { Image(systemName: "text.badge.plus").padding(.leading, 20) }
-                Spacer()
-                if queueSwipeOffset < 0 { Image(systemName: "text.badge.plus").padding(.trailing, 20) }
-            }
-            .font(.title3.weight(.medium))
-            .foregroundStyle(.white)
-            .opacity(min(abs(queueSwipeOffset) / 72, 1))
-            .background(BjornDesign.accent)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
-
     private func canQueueBySwipe(_ item: MediaItem) -> Bool {
         guard !isReaderDocument(item) else { return false }
         guard let playingItem else { return playbackQueue.isEmpty }
         return mediaKind(for: item) == mediaKind(for: playingItem)
     }
 
-    private func updateQueueSwipe(_ item: MediaItem, with translation: CGSize) {
-        guard canQueueBySwipe(item), abs(translation.width) > max(8, abs(translation.height)) else { return }
-        queueSwipeID = item.id
-        queueSwipeOffset = min(max(translation.width, -96), 96)
-        let armed = abs(translation.width) >= 72
-        if armed && !queueSwipeArmed {
-            #if !os(macOS)
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            #endif
-        }
-        queueSwipeArmed = armed
-    }
-
-    private func finishQueueSwipe(for item: MediaItem) {
-        let shouldQueue = queueSwipeID == item.id && queueSwipeArmed
-        withAnimation(.spring(duration: 0.22)) {
-            queueSwipeID = nil; queueSwipeOffset = 0; queueSwipeArmed = false
-        }
-        guard shouldQueue else { return }
-        if playbackQueue.isEmpty {
-            playbackQueue = [item]; playbackQueueIndex = 0; shuffleMusic = false
-            Task { await playOrStream(item) }
-        } else {
-            addToPlaybackQueue([item])
-        }
+    private func enqueueBySwipe(_ items: [MediaItem]) {
+        guard let first = items.first, items.allSatisfy(canQueueBySwipe) else { return }
+        let startsPlayback = playbackQueue.isEmpty
+        addToPlaybackQueue(items)
+        if startsPlayback { Task { await playOrStream(first) } }
     }
 
     private func open(_ item: MediaItem) {
@@ -1174,8 +1141,7 @@ struct ContentView: View {
         Group {
             switch status.state {
             case .downloaded:
-                Button(role: .destructive) { removalItem = item } label: { LibraryActionIcon(name: "trash") }
-                    .accessibilityLabel("Remover \(item.title)")
+                EmptyView()
             case .downloading, .queued:
                 Button { cache.cancelDownloads([item]) } label: { LibraryActionIcon(name: "xmark.circle") }
                     .accessibilityLabel("Cancelar download de \(item.title)")
