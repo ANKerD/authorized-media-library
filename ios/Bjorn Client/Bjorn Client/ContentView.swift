@@ -30,6 +30,26 @@ private var platformBackground: Color {
     #endif
 }
 
+private struct LibraryRowActions<Content: View>: View {
+    @ViewBuilder let content: Content
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) { content }
+            .fixedSize(horizontal: true, vertical: false)
+            .font(.title3.weight(.light))
+    }
+}
+
+private struct LibraryActionIcon: View {
+    let name: String
+    var body: some View {
+        Image(systemName: name == "ellipsis.vertical" ? "ellipsis" : name)
+            .rotationEffect(.degrees(name == "ellipsis.vertical" ? 90 : 0))
+            .frame(width: 24, height: 24)
+            .frame(width: 44, height: 44, alignment: .top)
+            .contentShape(Rectangle())
+    }
+}
+
 #if os(macOS)
 private struct AirPlayPicker: NSViewRepresentable {
     let player: AVPlayer
@@ -359,7 +379,7 @@ struct ContentView: View {
                     }
                     if let current = active.first {
                         let status = cache.downloadStatus(for: current)
-                        ProgressView(value: Double(status.downloaded), total: Double(max(status.expected, 1)))
+                        ProgressView(value: status.fractionCompleted)
                             .progressViewStyle(.linear)
                             .tint(BjornDesign.accent)
                     }
@@ -382,14 +402,17 @@ struct ContentView: View {
                     Section("Baixando agora") {
                         ForEach(cache.activeDownloads) { item in
                             let status = cache.downloadStatus(for: item)
-                            HStack(spacing: 12) {
+                            HStack(alignment: .top, spacing: 12) {
                                 VStack(alignment: .leading, spacing: 6) {
-                                    Text(item.title).font(.body.weight(.medium)).lineLimit(1)
-                                    ProgressView(value: Double(status.downloaded), total: Double(max(status.expected, 1)))
+                                    Text(item.title).font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+                                    Text(status.expected > 0 ? "Download \(min(100, Int(Double(status.downloaded) / Double(status.expected) * 100)))%" : "Baixando…")
+                                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                    ProgressView(value: status.fractionCompleted)
                                         .progressViewStyle(.linear)
                                         .tint(BjornDesign.accent)
-                                }
-                                Button(role: .destructive) { cache.removeDownload(item) } label: { Image(systemName: "trash") }
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                                Button(role: .destructive) { cache.removeDownload(item) } label: { LibraryActionIcon(name: "xmark.circle") }
+                                    .buttonStyle(.borderless)
                                     .accessibilityLabel("Cancelar download de \(item.title)")
                             }
                         }
@@ -398,13 +421,16 @@ struct ContentView: View {
                 if !cache.queuedDownloads.isEmpty {
                     Section("A seguir") {
                         ForEach(cache.queuedDownloads) { item in
-                            HStack(spacing: 12) {
-                                Text(item.title).lineLimit(1)
-                                Spacer()
+                            HStack(alignment: .top, spacing: 12) {
+                                Text(item.title).font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                LibraryRowActions {
                                 Button("Priorizar") { cache.prioritize(item) }
                                     .buttonStyle(.bordered)
-                                Button(role: .destructive) { cache.removeDownload(item) } label: { Image(systemName: "trash") }
+                                Button(role: .destructive) { cache.removeDownload(item) } label: { LibraryActionIcon(name: "xmark.circle") }
+                                    .buttonStyle(.borderless)
                                     .accessibilityLabel("Remover \(item.title) da fila")
+                                }
                             }
                         }
                     }
@@ -886,46 +912,45 @@ struct ContentView: View {
         }
         return HStack(alignment: .top, spacing: 8) {
             Button { folderPath.append(folder) } label: {
-                HStack(alignment: .top, spacing: 12) {
+                HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "folder.fill")
                         .font(.title2)
-                        .frame(width: 44, height: 44, alignment: .topLeading)
+                        .frame(width: 32, height: 44, alignment: .topLeading)
                     Text(folder.name)
-                        .font(.body.weight(.medium))
+                        .font(.subheadline.weight(.medium))
                         .lineLimit(nil)
                         .fixedSize(horizontal: false, vertical: true)
-                    Spacer()
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
                 .buttonStyle(.plain)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
-            if downloadedCount > 0 {
-                Button(role: .destructive) { removalFolder = folder } label: { Image(systemName: "trash") }
-                    .accessibilityLabel("Remover downloads de \(folder.name) e subpastas")
-                    .font(.title3.weight(.light))
-                    .frame(width: 44, height: 44)
-            }
+            LibraryRowActions {
             Menu {
                 Button { folderPath.append(folder) } label: { Label("Abrir", systemImage: "folder") }
                 Button { addToPlaybackQueue(folderContents(in: folder)) } label: { Label("Adicionar conteúdos à fila", systemImage: "text.badge.plus") }
                 if !allContentsScheduled { Button { requestBulkDownload(contents) } label: { Label("Baixar tudo", systemImage: "arrow.down.to.line") } }
                 if hasPendingDownloads { Button { cache.cancelDownloads(contents) } label: { Label("Cancelar downloads", systemImage: "xmark.circle") } }
                 if downloadedCount > 0 { Button(role: .destructive) { removalFolder = folder } label: { Label("Remover downloads", systemImage: "trash") } }
-            } label: { Image(systemName: "ellipsis.vertical").foregroundStyle(.tertiary).frame(width: 44, height: 44) }
+            } label: { LibraryActionIcon(name: "ellipsis.vertical").foregroundStyle(.secondary) }
                 .accessibilityLabel("Opções de \(folder.name)")
                 .font(.title3.weight(.light))
             if hasPendingDownloads {
-                Button { cache.cancelDownloads(contents) } label: { Image(systemName: "xmark.circle") }
+                Button { cache.cancelDownloads(contents) } label: { LibraryActionIcon(name: "xmark.circle") }
                     .accessibilityLabel("Cancelar downloads de \(folder.name) e subpastas")
                     .font(.title3.weight(.light))
-                    .frame(width: 60, height: 60)
             } else if !allContentsScheduled {
-                Button { requestBulkDownload(contents) } label: { Image(systemName: "arrow.down.to.line") }
+                Button { requestBulkDownload(contents) } label: { LibraryActionIcon(name: "arrow.down.to.line") }
                     .accessibilityLabel("Baixar \(folder.name) e subpastas")
                     .disabled(contents.isEmpty)
                     .font(.title3.weight(.light))
-                    .frame(width: 60, height: 60)
+            }
+            if downloadedCount > 0 {
+                Button(role: .destructive) { removalFolder = folder } label: { LibraryActionIcon(name: "trash") }
+                    .accessibilityLabel("Remover downloads de \(folder.name) e subpastas")
+            }
             }
         }
         .buttonStyle(.borderless)
@@ -960,20 +985,21 @@ struct ContentView: View {
                 .buttonStyle(.plain)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
+                .disabled(isUnavailable)
                 .accessibilityLabel(isPlaying ? "Pausar ou retomar \(item.title)" : isDownloaded ? "Reproduzir \(item.title)" : "Baixar \(item.title)")
-                Image(systemName: "ellipsis.vertical")
+                LibraryRowActions {
+                LibraryActionIcon(name: "ellipsis.vertical")
                     .foregroundStyle(.tertiary)
                     .font(.title3.weight(.light))
-                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
                     .draggable(item.id)
                     .accessibilityLabel("Arraste para reordenar \(item.title)")
                 mediaAction(item, download)
+                }
             }
             .offset(x: queueSwipeID == item.id ? queueSwipeOffset : 0)
         }
         .buttonStyle(.borderless)
-        .disabled(isUnavailable)
         .opacity(isUnavailable ? 0.55 : 1)
         .padding(.leading, 8)
         .padding(.bottom, 4)
@@ -1105,11 +1131,11 @@ struct ContentView: View {
     @ViewBuilder
     private func mediaDetails(_ item: MediaItem, _ download: DownloadStatus) -> some View {
         let isDownloaded = cache.localURL(for: item) != nil
-        HStack(alignment: .top, spacing: 12) {
-            if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill() } placeholder: { Color.secondary.opacity(0.1) }.frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
-            else if isReaderDocument(item) { Image(systemName: "doc.text").foregroundStyle(.secondary).frame(width: 44, height: 44).background(.quaternary, in: RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
-            else if item.content_type.hasPrefix("video/"), let preview = cache.previewURL(for: item) { VideoPreview(url: preview).frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
-            else { Image(systemName: item.content_type.hasPrefix("audio/") ? "waveform" : "film").foregroundStyle(.secondary).frame(width: 44, height: 44).background(.quaternary, in: RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
+        HStack(alignment: .top, spacing: 8) {
+            if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill() } placeholder: { Color.secondary.opacity(0.1) }.frame(width: 32, height: 32).clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
+            else if isReaderDocument(item) { Image(systemName: "doc.text").foregroundStyle(.secondary).frame(width: 32, height: 32).background(.quaternary, in: RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
+            else if item.content_type.hasPrefix("video/"), let preview = cache.previewURL(for: item) { VideoPreview(url: preview).frame(width: 32, height: 32).clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
+            else { Image(systemName: item.content_type.hasPrefix("audio/") ? "waveform" : "film").foregroundStyle(.secondary).frame(width: 32, height: 32).background(.quaternary, in: RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.title)
                     .font(.subheadline.weight(.medium))
@@ -1124,7 +1150,10 @@ struct ContentView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else if download.state == .downloading || download.state == .queued {
-                    ProgressView(value: Double(download.downloaded), total: Double(max(download.expected, 1)))
+                    Text(download.state == .queued ? "Na fila de download" : download.expected > 0 ? "Download \(min(100, Int(Double(download.downloaded) / Double(download.expected) * 100)))%" : "Baixando…")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    ProgressView(value: download.fractionCompleted)
                         .progressViewStyle(.linear)
                         .tint(BjornDesign.accent)
                         .accessibilityLabel(download.expected > 0 ? "Baixando \(Int(Double(download.downloaded) / Double(download.expected) * 100))%" : "Baixando")
@@ -1153,15 +1182,16 @@ struct ContentView: View {
         Group {
             switch status.state {
             case .downloaded:
-                Button(role: .destructive) { removalItem = item } label: { Image(systemName: "trash") }
+                Button(role: .destructive) { removalItem = item } label: { LibraryActionIcon(name: "trash") }
                     .accessibilityLabel("Remover \(item.title)")
             case .downloading, .queued:
-                EmptyView()
+                Button { cache.cancelDownloads([item]) } label: { LibraryActionIcon(name: "xmark.circle") }
+                    .accessibilityLabel("Cancelar download de \(item.title)")
             case .notDownloaded:
                 if item.isAvailable != false { downloadButton(item) }
             case .failed:
                 if item.isAvailable != false { Button { Task { await cache.download(item, allowsCellular: true, overrideManualRemoval: true) } } label: {
-                    Image(systemName: "arrow.down.to.line").overlay { Image(systemName: "slash.forward").font(.caption.bold()).foregroundStyle(platformBackground) }
+                    LibraryActionIcon(name: "arrow.down.to.line").overlay { Image(systemName: "slash.forward").font(.caption.bold()).foregroundStyle(platformBackground) }
                 }
                     .accessibilityLabel("Tentar baixar \(item.title) novamente")
                 }
@@ -1169,11 +1199,10 @@ struct ContentView: View {
         }
         .font(.title3.weight(.light))
         .foregroundStyle(.primary)
-        .frame(width: 60, height: 60)
     }
 
     private func downloadButton(_ item: MediaItem) -> some View {
-        Button { Task { await cache.download(item, allowsCellular: true, overrideManualRemoval: true) } } label: { Image(systemName: "arrow.down.to.line") }
+        Button { Task { await cache.download(item, allowsCellular: true, overrideManualRemoval: true) } } label: { LibraryActionIcon(name: "arrow.down.to.line") }
             .accessibilityLabel("Baixar \(item.title)")
     }
 

@@ -22,6 +22,7 @@ struct DownloadStatus: Equatable {
     var state: State
     var downloaded: Int64 = 0
     var expected: Int64 = 0
+    var fractionCompleted: Double { expected > 0 ? min(1, max(0, Double(downloaded) / Double(expected))) : 0 }
 }
 
 private struct LibraryResponse: Codable { let server_id: String; let media: [MediaItem]; let folders: [Folder] }
@@ -131,7 +132,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     private var activeRequests: [String: DownloadRequest] = [:]
     private let maxConcurrentDownloads = 6
 
-    var activeDownloads: [MediaItem] { items.filter { downloads[$0.id]?.state == .downloading } }
+    var activeDownloads: [MediaItem] { items.filter { activeDownloadIDs.contains($0.id) && downloads[$0.id]?.state == .downloading && localURL(for: $0) == nil } }
     var visibleItems: [MediaItem] { items }
 
     override init() {
@@ -375,7 +376,10 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
     func urlSession(_: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         guard let id = downloadTask.taskDescription else { return }
-        Task { @MainActor in downloads[id] = DownloadStatus(state: .downloading, downloaded: totalBytesWritten, expected: totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : downloads[id]?.expected ?? 0) }
+        Task { @MainActor in
+            guard activeDownloadIDs.contains(id), downloads[id]?.state == .downloading else { return }
+            downloads[id] = DownloadStatus(state: .downloading, downloaded: totalBytesWritten, expected: totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : downloads[id]?.expected ?? 0)
+        }
     }
 
     func urlSession(_: URLSession, task: URLSessionTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
@@ -383,7 +387,10 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         guard let id = task.taskDescription else { return }
         let expected = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "x-bjorn-total-length").flatMap(Int64.init) ?? response.expectedContentLength
         guard expected > 0 else { return }
-        Task { @MainActor in downloads[id] = DownloadStatus(state: .downloading, downloaded: downloads[id]?.downloaded ?? 0, expected: expected) }
+        Task { @MainActor in
+            guard activeDownloadIDs.contains(id), downloads[id]?.state == .downloading else { return }
+            downloads[id] = DownloadStatus(state: .downloading, downloaded: downloads[id]?.downloaded ?? 0, expected: expected)
+        }
     }
 
     func urlSession(_: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo temporaryURL: URL) {
