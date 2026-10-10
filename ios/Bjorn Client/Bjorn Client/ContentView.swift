@@ -950,22 +950,19 @@ struct ContentView: View {
             }
         }
         return HStack(alignment: .top, spacing: 8) {
-            Button { folderPath.append(folder) } label: {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "folder.fill")
-                        .font(.title2)
-                        .frame(width: 32, height: 44, alignment: .topLeading)
-                    Text(folder.name)
-                        .font(.subheadline.weight(.medium))
-                        .lineLimit(nil)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "folder.fill")
+                    .font(.title2)
+                    .frame(width: 32, height: 44, alignment: .topLeading)
+                Text(folder.name)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-                .buttonStyle(.plain)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
             LibraryRowActions {
             if hasPendingDownloads {
                 Button { cache.cancelDownloads(contents) } label: { LibraryActionIcon(name: "xmark.circle") }
@@ -982,6 +979,13 @@ struct ContentView: View {
         .buttonStyle(.borderless)
         .padding(.leading, 8)
         .frame(minHeight: 72)
+        .background {
+            Button { folderPath.append(folder) } label: {
+                Color.clear.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Abrir \(folder.name)")
+        }
         .contextMenu {
             Button { folderPath.append(folder) } label: { Label("Abrir", systemImage: "folder") }
             Button { addToPlaybackQueue(contents) } label: { Label("Adicionar conteúdos à fila", systemImage: "text.badge.plus") }
@@ -1020,15 +1024,10 @@ struct ContentView: View {
         let isUnavailable = (item.isAvailable == false || cache.connection == .offline) && !isDownloaded
         let isPlaying = playingItem?.id == item.id
         return HStack(alignment: .top, spacing: 8) {
-                Button {
-                    if isPlaying { togglePlayback() }
-                    else { open(item) }
-                } label: { mediaDetails(item, download) }
-                .buttonStyle(.plain)
+                mediaDetails(item, download)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-                .disabled(isUnavailable)
-                .accessibilityLabel(isPlaying ? "Pausar ou retomar \(item.title)" : isDownloaded ? "Reproduzir \(item.title)" : "Baixar \(item.title)")
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
                 LibraryRowActions {
                 mediaAction(item, download)
                 }
@@ -1038,6 +1037,14 @@ struct ContentView: View {
         .padding(.leading, 8)
         .padding(.bottom, 4)
         .frame(minHeight: 76)
+        .background {
+            Button { open(item) } label: {
+                Color.clear.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isUnavailable)
+            .accessibilityLabel(isPlaying ? "Pausar ou retomar \(item.title)" : isReaderDocument(item) ? "Abrir \(item.title)" : "Reproduzir \(item.title)")
+        }
         .listRowInsets(EdgeInsets())
         .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
         .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
