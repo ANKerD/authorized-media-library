@@ -25,7 +25,7 @@ struct BjornServerApp: App {
 
     var body: some Scene {
         WindowGroup { ContentView() }
-            .defaultSize(width: 760, height: 760)
+            .defaultSize(width: 1280, height: 820)
             .windowResizability(.contentSize)
     }
 }

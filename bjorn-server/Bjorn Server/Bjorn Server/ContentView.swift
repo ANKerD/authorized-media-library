@@ -227,18 +227,24 @@ private final class ServerModel: ObservableObject {
 
 struct ContentView: View {
     @StateObject private var model = ServerModel()
-    @State private var showsLibrary = false
     @State private var isCreatingFolder = false
     @State private var newFolderName = ""
     @State private var selectedItemPath: String?
     @State private var itemToDelete: LibraryItem?
 
     var body: some View {
-        Group {
-            if showsLibrary { libraryScreen } else { setupScreen }
+        HSplitView {
+            ScrollView {
+                setupScreen.padding(20)
+            }
+            .frame(minWidth: 360, idealWidth: 400, maxWidth: 480)
+            .background(.quaternary.opacity(0.3))
+            ScrollView {
+                libraryScreen.padding(20)
+            }
+            .frame(minWidth: 660, maxWidth: .infinity)
         }
-        .padding(28)
-        .frame(minWidth: 860, minHeight: 620)
+        .frame(minWidth: 1060, minHeight: 720)
         .alert("Bjorn Server", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) { Button("OK", role: .cancel) {} } message: { Text(model.error ?? "") }
         .alert("Nova pasta", isPresented: $isCreatingFolder) {
             TextField("Nome", text: $newFolderName)
@@ -255,8 +261,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 20) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Configurar Bjorn Server").font(.system(size: 28, weight: .bold))
-                    Text("Defina onde a biblioteca fica e como o daemon se conecta.").foregroundStyle(.secondary)
+                    Text("Servidor").font(.title2.bold())
                 }
                 Spacer()
                 Label(model.isRunning ? "Online" : "Parado", systemImage: model.isRunning ? "checkmark.circle.fill" : "pause.circle")
@@ -265,37 +270,39 @@ struct ContentView: View {
 
             diskAccessStep
 
-            Form {
-                LabeledContent("Pasta de mídia") {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Pasta de mídia").font(.caption).foregroundStyle(.secondary)
                     HStack {
                         TextField("Escolha uma pasta", text: $model.configuration.root_path)
                         Button("Escolher") { chooseFolder() }
                     }
-                }
+                Text("Nome da biblioteca").font(.caption).foregroundStyle(.secondary)
                 TextField("Nome da biblioteca", text: $model.configuration.library_name)
+                Text("URL do Cloud Run").font(.caption).foregroundStyle(.secondary)
                 TextField("URL do Cloud Run", text: $model.configuration.control_plane_url)
+                Text("ID do servidor").font(.caption).foregroundStyle(.secondary)
                 TextField("ID do servidor", text: $model.configuration.server_id)
+                Text("Chave do túnel").font(.caption).foregroundStyle(.secondary)
                 SecureField("Chave do túnel", text: $model.configuration.tunnel_secret)
+                Picker("Perfil do Chrome", selection: $model.configuration.chrome_profile) {
+                    Text("Sem login").tag("")
+                    ForEach(model.chromeProfiles) { profile in Text(profile.name).tag(profile.id) }
+                }
             }
             .textFieldStyle(.roundedBorder)
 
-            HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 10) {
                 Button("Instalar / atualizar daemon") { Task { await model.install() } }
-                Button("Salvar e abrir biblioteca") { Task { await model.saveAndStart(); if model.error == nil { showsLibrary = true } } }.buttonStyle(.borderedProminent)
+                Button("Salvar e iniciar") { Task { await model.saveAndStart() } }.buttonStyle(.borderedProminent)
+                HStack(spacing: 10) {
                 Button("Parar") { Task { await model.stop() } }.disabled(!model.isRunning)
                 Button("Reiniciar daemon") { Task { await model.restart() } }
                 Spacer()
                 Button { Task { await model.refresh() } } label: { Image(systemName: "arrow.clockwise") }.help("Atualizar estado")
+                }
             }
-
-            if model.isRunning {
-                Button("Abrir biblioteca") { showsLibrary = true }
-                    .buttonStyle(.bordered)
-            }
-            statusLine
             Text("O daemon inicia no login. Para operação persistente, prefira uma pasta fora de Documentos; o macOS pode limitar processos em segundo plano nessa área.")
                 .font(.footnote).foregroundStyle(.secondary)
-            Spacer()
         }
     }
 
@@ -307,18 +314,7 @@ struct ContentView: View {
                     Text("Baixe e organize conteúdos em \(model.configuration.library_name).").foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Configuração") { showsLibrary = false }
             }
-
-            Form {
-                Picker("Perfil do Chrome", selection: $model.configuration.chrome_profile) {
-                    Text("Sem login").tag("")
-                    ForEach(model.chromeProfiles) { profile in Text(profile.name).tag(profile.id) }
-                }
-                Button("Salvar perfil") { Task { await model.saveAndStart() } }
-            }
-
-            downloadQueue
 
             VStack(alignment: .leading, spacing: 10) {
                 Picker("Tipo de mídia", selection: $model.mediaKind) {
@@ -352,11 +348,25 @@ struct ContentView: View {
 
             libraryBrowser
 
+            DisclosureGroup {
+                downloadQueue
+            } label: {
+                HStack {
+                    Text("Fila de downloads")
+                    Spacer()
+                    if let count = model.download?.playlist_count {
+                        Text("\(model.download?.completed_count ?? 0) de \(count)").monospacedDigit().foregroundStyle(.secondary)
+                    }
+                    if let progress = model.download?.progress {
+                        Text("\(Int(progress))%").monospacedDigit().foregroundStyle(.secondary)
+                    }
+                }
+            }
+
             statusLine
             if let download = model.download, download.state == "failed" {
                 Button("Tentar novamente") { model.youtubeURL = download.url; model.mediaKind = download.media_kind ?? "video"; model.includeVideo = download.include_video ?? false; Task { await model.download() } }
             }
-            Spacer()
         }
         .task {
             while !Task.isCancelled {
@@ -367,8 +377,9 @@ struct ContentView: View {
     }
 
     private var diskAccessStep: some View {
-        GroupBox("1. Permita o acesso aos arquivos") {
-            HStack(spacing: 12) {
+        GroupBox("Acesso aos arquivos") {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 12) {
                 Image(systemName: model.diskAccess == true ? "checkmark.shield.fill" : "lock.shield")
                     .font(.title2)
                     .foregroundStyle(model.diskAccess == true ? .green : .orange)
@@ -378,11 +389,13 @@ struct ContentView: View {
                     Text(model.diskAccess == true ? "O daemon consegue ler a pasta selecionada." : "Use o botão + na tela do macOS para adicionar Bjorn Server e ative a permissão.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-                Spacer()
+                }
                 Button("Abrir permissões") { openDiskAccess() }
+                HStack {
                 Button("Mostrar Bjorn Server") { NSWorkspace.shared.selectFile(Bundle.main.bundleURL.path, inFileViewerRootedAtPath: "") }
                 Button { Task { await model.checkDiskAccess() } } label: { Image(systemName: "arrow.clockwise") }
                     .help("Verificar acesso")
+                }
             }
             .padding(.vertical, 4)
         }
@@ -519,7 +532,7 @@ struct ContentView: View {
                     .disabled(selectedItemPath == nil)
             }
         }
-        .frame(minHeight: 300)
+        .frame(height: 340)
     }
 
     private func move(_ paths: [String], to destination: String) -> Bool {
