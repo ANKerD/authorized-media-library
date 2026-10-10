@@ -152,7 +152,7 @@ private struct VideoSurface: UIViewRepresentable {
 private enum AudioVisualizerStyle: String, CaseIterable, Identifiable {
     case aurora, orbit, spectrum
     var id: String { rawValue }
-    var title: String { switch self { case .aurora: "Aurora"; case .orbit: "Órbita"; case .spectrum: "Espectro" } }
+    var title: String { switch self { case .aurora: "Caleidoscópio"; case .orbit: "Vórtice"; case .spectrum: "Nebulosa" } }
     var icon: String { switch self { case .aurora: "wave.3.right"; case .orbit: "circle.hexagongrid"; case .spectrum: "chart.bar.xaxis" } }
 }
 
@@ -196,56 +196,63 @@ private struct AudioVisualizer: View {
     let isPlaying: Bool
     let position: Double
     let level: Double
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var positionUpdated = Date()
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: !isPlaying)) { timeline in
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: !isPlaying || reduceMotion || scenePhase != .active)) { timeline in
             Canvas { context, size in
-                let time = position + (isPlaying ? timeline.date.timeIntervalSinceReferenceDate : 0)
+                let time = reduceMotion ? 0 : position + (isPlaying ? min(0.25, max(0, timeline.date.timeIntervalSince(positionUpdated))) : 0)
                 let frame = CGRect(origin: .zero, size: size)
-                let energy = CGFloat(0.14 + level * 0.86)
-                context.fill(Path(frame), with: .linearGradient(Gradient(colors: [.black, Color(red: 0.02, green: 0.03, blue: 0.16), Color(red: 0.1, green: 0.0, blue: 0.24)]), startPoint: .zero, endPoint: CGPoint(x: size.width, y: size.height)))
+                let energy = reduceMotion ? 0.35 : min(1, max(0, level))
                 let center = CGPoint(x: size.width / 2, y: size.height / 2)
-                for glow in 0..<4 {
-                    let radius = min(size.width, size.height) * (0.16 + CGFloat(glow) * 0.13 + energy * 0.1)
-                    let rect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
-                    context.fill(Path(ellipseIn: rect), with: .radialGradient(Gradient(colors: [Color(hue: 0.53 + Double(glow) * 0.09, saturation: 0.9, brightness: 1).opacity(0.23), .clear]), center: center, startRadius: 0, endRadius: radius))
-                }
-                switch style {
-                case .aurora:
-                    for band in 0..<7 {
-                        var path = Path(); let offset = Double(band) * 0.63
-                        path.move(to: CGPoint(x: 0, y: center.y))
-                        for x in stride(from: 0.0, through: size.width, by: 5) {
-                            let envelope = sin(Double(x) / Double(size.width) * .pi)
-                            let wave = sin(x / 28 + time * (1.8 + Double(band) * 0.09) + offset) + cos(x / 11 - time * 0.7 + offset) * 0.42
-                            path.addLine(to: CGPoint(x: x, y: center.y + wave * (14 + CGFloat(band) * 5) * energy * envelope))
+                let scale = min(size.width, size.height) * 0.46
+                context.fill(Path(frame), with: .radialGradient(Gradient(colors: [Color(red: 0.055, green: 0.01, blue: 0.12), .black]), center: center, startRadius: 0, endRadius: max(size.width, size.height) * 0.65))
+                // Bounded ribbons and additive light, without frame buffers or work on the audio thread.
+                context.blendMode = .plusLighter
+                for ribbon in 0..<36 {
+                    let depth = Double(ribbon) / 35
+                    let phase = time * 0.26 - depth * 3.5
+                    var path = Path()
+                    for point in 0...160 {
+                        let angle = Double(point) / 160 * .pi * 2
+                        let radius: Double
+                        let rotation: Double
+                        let stretch: Double
+                        switch style {
+                        case .aurora:
+                            let petals = cos(angle * 6 + sin(phase) * 2)
+                            radius = (0.12 + depth * 1.08) * (1 + petals * (0.19 + energy * 0.2) + sin(angle * 12 - phase * 2) * 0.06)
+                            rotation = phase * 0.35 + depth * 0.7
+                            stretch = 1
+                        case .orbit:
+                            radius = (0.06 + pow(depth, 1.65) * 1.65) * (1 + sin(angle * 3 + phase * 3) * (0.12 + energy * 0.18))
+                            rotation = phase + depth * 2
+                            stretch = 0.68 + depth * 0.3
+                        case .spectrum:
+                            radius = 0.65 + sin(angle * 3 + phase * 1.4) * 0.22 + cos(angle * 5 - phase) * (0.08 + energy * 0.14) + (depth - 0.5) * 0.38
+                            rotation = phase * 0.3
+                            stretch = 0.75
                         }
-                        context.stroke(path, with: .color([Color.cyan, .mint, .purple, .pink, .blue, .teal, .indigo][band].opacity(0.5 + energy * 0.4)), lineWidth: 1.5 + energy * 2)
+                        let drift = style == .orbit ? (1 - depth) * scale * 0.35 : 0
+                        let p = CGPoint(x: center.x + cos(angle + rotation) * radius * scale + sin(time * 0.3) * drift,
+                                        y: center.y + sin(angle + rotation) * radius * scale * stretch + cos(time * 0.23) * drift)
+                        if point == 0 { path.move(to: p) } else { path.addLine(to: p) }
                     }
-                case .orbit:
-                    for ring in 1...8 {
-                        let radius = min(size.width, size.height) * (CGFloat(ring) / 18 + energy * 0.1)
-                        context.stroke(Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)), with: .color(Color(hue: 0.5 + Double(ring) / 30, saturation: 0.9, brightness: 1).opacity(0.18 + energy * 0.22)), lineWidth: 1 + energy)
-                    }
-                    for point in 0..<56 {
-                        let angle = Double(point) / 56 * .pi * 2 + time * (point.isMultiple(of: 2) ? 0.9 : -0.65)
-                        let radius = min(size.width, size.height) * (0.12 + 0.28 * (0.5 + 0.5 * sin(time * 2 + Double(point))) * energy)
-                        let dot = CGPoint(x: center.x + cos(angle) * radius, y: center.y + sin(angle) * radius)
-                        let dotSize = 1.5 + energy * 3
-                        context.fill(Path(ellipseIn: CGRect(x: dot.x - dotSize, y: dot.y - dotSize, width: dotSize * 2, height: dotSize * 2)), with: .color(Color(hue: Double(point) / 80 + 0.48, saturation: 0.8, brightness: 1).opacity(0.9)))
-                    }
-                case .spectrum:
-                    for bar in 0..<48 {
-                        let harmonic = 0.28 + 0.72 * abs(sin(time * (1.9 + Double(bar % 5) * 0.13) + Double(bar) * 0.51))
-                        let height = size.height * (0.05 + 0.88 * energy * harmonic)
-                        let width = size.width / 68
-                        let x = size.width * CGFloat(bar + 10) / 68
-                        let rect = CGRect(x: x, y: (size.height - height) / 2, width: width, height: height)
-                        context.fill(Path(roundedRect: rect, cornerRadius: width / 2), with: .color(Color(hue: Double(bar) / 58 + 0.47, saturation: 0.9, brightness: 1).opacity(0.72 + energy * 0.28)))
-                    }
+                    path.closeSubpath()
+                    let hue = (0.52 + depth * 0.38 + sin(time * 0.07) * 0.12).truncatingRemainder(dividingBy: 1)
+                    let color = Color(hue: hue, saturation: 0.8, brightness: 1)
+                    context.stroke(path, with: .color(color.opacity(0.025 + energy * 0.025)), lineWidth: 12)
+                    context.stroke(path, with: .color(color.opacity(0.1)), lineWidth: 4)
+                    context.stroke(path, with: .color(color.opacity(0.4 + energy * 0.35)), lineWidth: 0.7 + depth * 0.7)
                 }
+                context.blendMode = .normal
+                context.fill(Path(frame), with: .radialGradient(Gradient(colors: [.clear, .black.opacity(0.7)]), center: center, startRadius: scale * 0.65, endRadius: max(size.width, size.height) * 0.65))
             }
         }
+        .onChange(of: position) { _ in positionUpdated = .now }
+        .clipped()
         .accessibilityHidden(true)
     }
 }
@@ -596,7 +603,6 @@ struct ContentView: View {
         Section {
             if item.content_type.hasPrefix("audio/") {
                 ZStack {
-                    if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill().blur(radius: 16).opacity(0.35) } placeholder: { Color.black } }
                     AudioVisualizer(style: AudioVisualizerStyle(rawValue: audioVisualizer) ?? .aurora, isPlaying: player.timeControlStatus == .playing, position: playbackPosition, level: audioMeter.level)
                     Color.clear.contentShape(Rectangle()).onTapGesture { showAudioControls() }
                     if isBuffering { ProgressView().controlSize(.large).tint(.white) }
@@ -657,7 +663,11 @@ struct ContentView: View {
     private func landscapePlayer(_ player: AVPlayer) -> some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            VideoSurface(player: player).ignoresSafeArea()
+            if playingItem?.content_type.hasPrefix("audio/") == true {
+                AudioVisualizer(style: AudioVisualizerStyle(rawValue: audioVisualizer) ?? .aurora, isPlaying: player.timeControlStatus == .playing, position: playbackPosition, level: audioMeter.level).ignoresSafeArea()
+            } else {
+                VideoSurface(player: player).ignoresSafeArea()
+            }
             Color.clear
                 .contentShape(Rectangle())
                 .onTapGesture { toggleLandscapeControls() }
