@@ -328,11 +328,15 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     func prioritize(_ item: MediaItem) {
-        guard let index = downloadQueue.firstIndex(where: { $0.item.id == item.id }) else { return }
-        let request = downloadQueue.remove(at: index)
-        downloadQueue.append(request)
-        refreshQueuedDownloads()
-        startPriorityDownload()
+        if let index = downloadQueue.firstIndex(where: { $0.item.id == item.id }) {
+            let request = downloadQueue.remove(at: index)
+            downloadQueue.append(request)
+            refreshQueuedDownloads()
+            startPriorityDownload()
+        }
+        guard let task = activeRequests[item.id]?.task else { return }
+        for request in activeRequests.values { request.task?.priority = URLSessionTask.defaultPriority }
+        task.priority = URLSessionTask.highPriority
     }
 
     func resumePosition(for item: MediaItem) async -> Double {

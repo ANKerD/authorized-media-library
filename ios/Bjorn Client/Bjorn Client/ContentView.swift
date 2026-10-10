@@ -997,6 +997,9 @@ struct ContentView: View {
         .contextMenu {
             Button { open(item) } label: { Label(isReaderDocument(item) ? "Abrir no leitor" : "Abrir", systemImage: isReaderDocument(item) ? "doc" : "play.fill") }
             if !isReaderDocument(item) { Button { addToPlaybackQueue([item]) } label: { Label("Adicionar à fila", systemImage: "text.badge.plus") } }
+            if download.state == .queued || download.state == .downloading {
+                Button { cache.prioritize(item) } label: { Label("Priorizar download", systemImage: "arrow.up.to.line") }
+            }
             Button { Task { await cache.download(item, allowsCellular: true, overrideManualRemoval: true) } } label: { Label("Baixar arquivo", systemImage: "arrow.down.to.line") }
             Button { requestBulkDownload(downloadsStarting(at: item)) } label: { Label("Baixar este e todos os arquivos adiante", systemImage: "arrow.down.to.line.compact") }
             if isDownloaded { Button(role: .destructive) { cache.removeDownload(item) } label: { Label("Remover download", systemImage: "trash") } }
