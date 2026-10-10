@@ -235,8 +235,8 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         guard !manuallyRemoved.contains(item.id) || overrideManualRemoval else { return }
         if overrideManualRemoval { manuallyRemoved.remove(item.id); saveManualRemovals() }
         desiredDownloads.insert(item.id); saveDesiredDownloads()
-        await saveDesiredDownloadsToServer()
         enqueue([item], allowsCellular: allowsCellular, priority: priority)
+        await saveDesiredDownloadsToServer()
     }
 
     func reorder(_ mediaIDs: [String], folderID: String?) async {
@@ -257,8 +257,8 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     func download(_ items: [MediaItem], allowsCellular: Bool) async {
         manuallyRemoved.subtract(items.map(\.id)); saveManualRemovals()
         desiredDownloads.formUnion(items.map(\.id)); saveDesiredDownloads()
-        await saveDesiredDownloadsToServer()
         enqueue(items, allowsCellular: allowsCellular)
+        await saveDesiredDownloadsToServer()
     }
 
     func syncDesiredDownloads(allowsCellular: Bool) {
