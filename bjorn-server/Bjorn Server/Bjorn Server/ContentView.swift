@@ -462,10 +462,21 @@ struct ContentView: View {
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
+                        Button(role: .destructive) { itemToDelete = item } label: {
+                            Image(systemName: "trash")
+                                .frame(width: 28, height: 28)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Excluir \(item.name)")
+                        .accessibilityLabel("Excluir \(item.name)")
                     }
                     .contentShape(Rectangle())
                     .tag(item.path)
                     .draggable(item.path)
+                    .contextMenu {
+                        Button("Excluir", systemImage: "trash", role: .destructive) { itemToDelete = item }
+                    }
                     .dropDestination(for: String.self) { paths, _ in item.isFolder && move(paths, to: item.path) }
                 }
             }
