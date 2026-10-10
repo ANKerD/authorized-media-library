@@ -75,6 +75,16 @@ Não distribua esse `.app` ou IPA: esse build contém a credencial do relay. Par
 
 #### Verificação
 
+Para detectar downloads incompletos e regressões no HTTP Range, compare os arquivos servidos com os arquivos da biblioteca:
+
+```bash
+python3 bjorn-server/check-downloads.py http://localhost:8081 '/caminho/para/midias' 'Nome da pasta'
+BJORN_TUNNEL_TOKEN="$(security find-generic-password -s 'Bjorn Server Tunnel' -a "$BJORN_SERVER_ID" -w)" \
+  python3 bjorn-server/check-downloads.py "https://SEU-RELAY.run.app/api/tunnel/$BJORN_SERVER_ID" '/caminho/para/midias' 'Nome da pasta'
+```
+
+O teste não altera a biblioteca: verifica tamanho e SHA-256 de cada download inteiro e de um range completo, com até quatro transferências simultâneas. Pelo relay, transfere duas vezes o conteúdo da pasta e pode gerar cobrança de tráfego. Isso valida o transporte, não substitui a reprodução no iPhone real.
+
 Com o Bjorn Server iniciado, confirme que o Cloud Run enxerga o túnel e consegue buscar a biblioteca. O retorno deve conter o seu ID e uma resposta JSON da biblioteca:
 
 ```bash
