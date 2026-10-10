@@ -158,6 +158,12 @@ private final class ServerModel: ObservableObject {
         }
         await work("Salvando biblioteca…") { let _: Status = try await request("config", method: "PUT", body: try JSONEncoder().encode(configuration)) }
     }
+    func selectChromeProfile(_ profile: String) async {
+        await work("Salvando perfil…") {
+            let _: Status = try await request("chrome-profiles", method: "PUT", body: try JSONEncoder().encode(["profile": profile]))
+        }
+        if error != nil { await refresh() }
+    }
     func stop() async { await work("Parando biblioteca…") { let _: Status = try await request("stop", method: "POST") } }
     func restart() async { await work("Reiniciando daemon…") { let _: Restart = try await request("restart", method: "POST"); try await Task.sleep(for: .seconds(1)) } }
     func download() async { await work("Enviando para a fila…") { let _: Status = try await request("download", method: "POST", body: try JSONEncoder().encode(DownloadRequest(url: youtubeURL, media_kind: mediaKind, include_video: mediaKind == "podcast" && includeVideo))) } }
@@ -288,10 +294,14 @@ struct ContentView: View {
                 TextField("ID do servidor", text: $model.configuration.server_id)
                 Text("Chave do túnel").font(.caption).foregroundStyle(.secondary)
                 SecureField("Chave do túnel", text: $model.configuration.tunnel_secret)
-                Picker("Perfil do Chrome", selection: $model.configuration.chrome_profile) {
+                Picker("Perfil do Chrome", selection: Binding(get: { model.configuration.chrome_profile }, set: { profile in
+                    model.configuration.chrome_profile = profile
+                    Task { await model.selectChromeProfile(profile) }
+                })) {
                     Text("Sem login").tag("")
                     ForEach(model.chromeProfiles) { profile in Text(profile.name).tag(profile.id) }
                 }
+                .disabled(model.isWorking)
             }
             .textFieldStyle(.roundedBorder)
 

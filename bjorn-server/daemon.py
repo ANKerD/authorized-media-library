@@ -10,7 +10,7 @@ from typing import Optional
 from urllib.parse import unquote, urlparse
 from urllib.request import urlopen
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Body, FastAPI, HTTPException
 from pydantic import BaseModel
 from watchfiles import watch
 
@@ -180,6 +180,15 @@ class BjornDaemon:
         try: names = json.loads((chrome / "Local State").read_text()).get("profile", {}).get("info_cache", {})
         except Exception: names = {}
         return [{"id": path.name, "name": names.get(path.name, {}).get("name", path.name)} for path in chrome.iterdir() if path.is_dir() and (path.name == "Default" or path.name.startswith("Profile "))] if chrome.is_dir() else []
+
+    def select_chrome_profile(self, profile: str):
+        if profile and profile not in {item["id"] for item in self.chrome_profiles()}:
+            raise ValueError("Escolha um perfil Chrome existente.")
+        with self.lock:
+            settings = self.settings()
+            settings["chrome_profile"] = profile
+            CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+            CONFIG_PATH.write_text(json.dumps(settings)); os.chmod(CONFIG_PATH, 0o600)
 
     def root_path(self) -> Path:
         root = Path(self.settings().get("root_path", "")).expanduser().resolve()
@@ -540,6 +549,15 @@ def import_classical_top_100():
 @app.get("/api/admin/chrome-profiles")
 def chrome_profiles():
     return {"profiles": daemon.chrome_profiles()}
+
+
+@app.put("/api/admin/chrome-profiles")
+def select_chrome_profile(profile: str = Body(embed=True)):
+    try:
+        daemon.select_chrome_profile(profile)
+        return daemon.status()
+    except ValueError as error:
+        raise HTTPException(422, str(error))
 
 
 @app.post("/api/admin/access")
