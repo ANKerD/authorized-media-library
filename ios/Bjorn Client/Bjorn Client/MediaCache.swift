@@ -32,7 +32,7 @@ private struct PlaybackProgressInput: Encodable { let owner_id: String; let seco
 private struct DeviceDownloads: Codable { let media_ids: [String]; let configured: Bool }
 private struct DeviceDownloadsInput: Encodable { let owner_id: String; let media_ids: [String] }
 private struct TunnelList: Decodable { let node_ids: [String] }
-private struct DownloadRequest { let item: MediaItem; let allowsCellular: Bool }
+private struct DownloadRequest { let item: MediaItem; let allowsCellular: Bool; var task: URLSessionDownloadTask? = nil }
 private struct CachedFile: Codable { let id: String; let server_id: String?; let path: String; var accessedAt: Date; var completedAt: Date?; let size: Int64 }
 
 private struct DiscoveredServer { let id: String; let endpoint: String }
@@ -128,6 +128,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     private var desiredDownloads: Set<String> = []
     private var downloadQueue: [DownloadRequest] = []
     private var activeDownloadIDs: Set<String> = []
+    private var activeRequests: [String: DownloadRequest] = [:]
     private let maxConcurrentDownloads = 6
 
     var activeDownloads: [MediaItem] { items.filter { downloads[$0.id]?.state == .downloading } }
@@ -330,6 +331,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         let request = downloadQueue.remove(at: index)
         downloadQueue.append(request)
         refreshQueuedDownloads()
+        startPriorityDownload()
     }
 
     func resumePosition(for item: MediaItem) async -> Double {
@@ -417,6 +419,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
                 if desiredDownloads.contains(id) { status = "Download falhou: \(error.localizedDescription)" }
             }
             activeDownloadIDs.remove(id)
+            activeRequests.removeValue(forKey: id)
             startNextDownloads()
         }
     }
@@ -434,6 +437,22 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             downloadQueue.append(DownloadRequest(item: item, allowsCellular: allowsCellular))
         }
         refreshQueuedDownloads()
+        if priority, let item = items.last, downloadQueue.last?.item.id == item.id { startPriorityDownload() }
+        else { startNextDownloads() }
+    }
+
+    private func startPriorityDownload() {
+        guard !downloadQueue.isEmpty else { return }
+        if activeDownloadIDs.count >= maxConcurrentDownloads,
+           let request = activeRequests.values.min(by: {
+               (downloads[$0.item.id]?.downloaded ?? 0) < (downloads[$1.item.id]?.downloaded ?? 0)
+           }), let task = request.task {
+            task.suspend()
+            activeDownloadIDs.remove(request.item.id)
+            activeRequests.removeValue(forKey: request.item.id)
+            downloadQueue.insert(request, at: 0)
+            downloads[request.item.id]?.state = .queued
+        }
         startNextDownloads()
     }
 
@@ -441,13 +460,17 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
     private func startNextDownloads() {
         while activeDownloadIDs.count < maxConcurrentDownloads, !downloadQueue.isEmpty {
-            let request = downloadQueue.removeLast()
+            var request = downloadQueue.removeLast()
             refreshQueuedDownloads()
             do {
-                let task = (request.allowsCellular ? cellularSession : wifiSession).downloadTask(with: try mediaURL(for: request.item))
+                let task: URLSessionDownloadTask
+                if let suspended = request.task { task = suspended }
+                else { task = (request.allowsCellular ? cellularSession : wifiSession).downloadTask(with: try mediaURL(for: request.item)) }
+                request.task = task
                 task.taskDescription = request.item.id
                 activeDownloadIDs.insert(request.item.id)
-                downloads[request.item.id] = DownloadStatus(state: .downloading)
+                activeRequests[request.item.id] = request
+                downloads[request.item.id] = DownloadStatus(state: .downloading, downloaded: downloads[request.item.id]?.downloaded ?? 0, expected: downloads[request.item.id]?.expected ?? 0)
                 task.resume()
             } catch {
                 downloads[request.item.id] = DownloadStatus(state: .failed)
@@ -521,9 +544,18 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     private func restoreDownloadStatus(from session: URLSession) {
         session.getAllTasks { [weak self] tasks in Task { @MainActor in
             for task in tasks where task.state == .running || task.state == .suspended {
-                if let id = task.taskDescription {
-                    self?.downloads[id] = DownloadStatus(state: .downloading)
-                    self?.activeDownloadIDs.insert(id)
+                if let self, let id = task.taskDescription,
+                   let item = self.items.first(where: { $0.id == id }),
+                   let task = task as? URLSessionDownloadTask {
+                    let request = DownloadRequest(item: item, allowsCellular: session === self.cellularSession, task: task)
+                    if task.state == .suspended {
+                        self.downloadQueue.insert(request, at: 0)
+                        self.downloads[id] = DownloadStatus(state: .queued)
+                    } else {
+                        self.downloads[id] = DownloadStatus(state: .downloading)
+                        self.activeDownloadIDs.insert(id)
+                        self.activeRequests[id] = request
+                    }
                 }
             }
             self?.startNextDownloads()
