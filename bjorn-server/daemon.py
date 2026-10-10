@@ -202,7 +202,7 @@ class BjornDaemon:
         folder = (root / path).resolve()
         if not folder.is_relative_to(root) or not folder.is_dir(): raise ValueError("Pasta não encontrada.")
         def item(entry: Path):
-            return {"name": entry.name, "path": str(entry.relative_to(root)), "kind": "folder" if entry.is_dir() else "file"}
+            return {"name": entry.name, "path": str(entry.relative_to(root)), "kind": "folder" if entry.is_dir() else "file", "size": None if entry.is_dir() else entry.stat().st_size}
         def branch(folder: Path):
             children = [branch(entry) for entry in sorted(folder.iterdir(), key=lambda value: value.name.lower()) if entry.is_dir() and not entry.name.startswith(".")]
             return {"name": folder.name, "path": str(folder.relative_to(root)), "children": children}

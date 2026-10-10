@@ -67,6 +67,7 @@ private struct LibraryItem: Decodable, Identifiable {
     let name: String
     let path: String
     let kind: String
+    let size: Int64?
     var id: String { path }
     var isFolder: Bool { kind == "folder" }
 }
@@ -454,6 +455,11 @@ struct ContentView: View {
                             .foregroundStyle(item.isFolder ? .yellow : .secondary)
                         Text(item.name)
                         Spacer()
+                        if let size = item.size {
+                            Text(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     .contentShape(Rectangle())
                     .tag(item.path)
