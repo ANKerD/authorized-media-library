@@ -333,9 +333,19 @@ struct ContentView: View {
                     Toggle("Incluir vídeo", isOn: $model.includeVideo)
                         .toggleStyle(.checkbox)
                 }
-                HStack {
+                Text(model.mediaKind == "document" ? "Link do arquivo" : "Link do vídeo ou playlist")
+                    .font(.subheadline.weight(.semibold))
+                HStack(spacing: 12) {
                     TextField(model.mediaKind == "document" ? "URL direta do arquivo PDF, EPUB, CBZ, CBR ou TXT" : "URL de vídeo ou playlist do YouTube", text: $model.youtubeURL)
-                    Button("Baixar") { Task { await model.download() } }.disabled(model.youtubeURL.isEmpty)
+                        .textFieldStyle(.plain)
+                        .font(.body)
+                        .padding(12)
+                        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.25)))
+                    Button("Baixar") { Task { await model.download() } }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        .disabled(model.youtubeURL.isEmpty)
                 }
             }
             .textFieldStyle(.roundedBorder)
