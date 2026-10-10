@@ -170,7 +170,10 @@ private final class AudioLevelMeter: ObservableObject {
 private nonisolated(unsafe) func processAudioMeter(_ tap: MTAudioProcessingTap, _ frameCount: CMItemCount, _ flags: MTAudioProcessingTapFlags, _ bufferList: UnsafeMutablePointer<AudioBufferList>, _ framesOut: UnsafeMutablePointer<CMItemCount>, _ flagsOut: UnsafeMutablePointer<MTAudioProcessingTapFlags>) {
     var sourceFlags = MTAudioProcessingTapFlags()
     var timeRange = CMTimeRange()
-    guard MTAudioProcessingTapGetSourceAudio(tap, frameCount, bufferList, &sourceFlags, &timeRange, framesOut) == noErr else { return }
+    framesOut.pointee = 0
+    let result = MTAudioProcessingTapGetSourceAudio(tap, frameCount, bufferList, &sourceFlags, &timeRange, framesOut)
+    flagsOut.pointee = sourceFlags
+    guard result == noErr else { return }
     var sum: Float = 0; var count = 0
     for buffer in UnsafeMutableAudioBufferListPointer(bufferList) {
         guard let data = buffer.mData else { continue }
@@ -1353,7 +1356,12 @@ struct ContentView: View {
         Task {
             let asset = item.asset
             guard let track = try? await asset.loadTracks(withMediaType: .audio).first else { return }
-            var callbacks = MTAudioProcessingTapCallbacks(version: kMTAudioProcessingTapCallbacksVersion_0, clientInfo: Unmanaged.passUnretained(audioMeter).toOpaque(), init: nil, finalize: nil, prepare: nil, unprepare: nil, process: processAudioMeter)
+            // The tap can outlive the view; it must initialize and own its callback storage.
+            var callbacks = MTAudioProcessingTapCallbacks(version: kMTAudioProcessingTapCallbacksVersion_0, clientInfo: Unmanaged.passUnretained(audioMeter).toOpaque(), init: { _, clientInfo, storage in
+                storage.pointee = Unmanaged<AudioLevelMeter>.fromOpaque(clientInfo!).retain().toOpaque()
+            }, finalize: { tap in
+                Unmanaged<AudioLevelMeter>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).release()
+            }, prepare: nil, unprepare: nil, process: processAudioMeter)
             var tap: MTAudioProcessingTap?
             guard MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PostEffects, &tap) == noErr,
                   let tap else { return }

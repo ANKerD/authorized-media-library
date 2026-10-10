@@ -30,6 +30,12 @@ O `URLSession` em background permite ao iOS continuar ou retomar transferências
 
 Ao abrir uma mídia não baixada, o app inicia streaming e prioriza o download. Ao concluir, o mesmo `AVPlayer` troca para o arquivo local, preservando posição, velocidade e pausa. Downloads HTTP inválidos ou incompletos não são publicados no cache. Se o servidor estiver offline, a biblioteca permanece visível e arquivos locais continuam disponíveis; atualização do app não deve remover o cache. AirPlay utiliza o seletor nativo e a sessão de áudio de reprodução em segundo plano.
 
+### Verificação de áudio local
+
+Regressão de áudio local: `python3 ios/check-audio-playback.py '/caminho/para/audio.m4a'` compila e executa o medidor e a instalação do tap extraídos do código de produção. Verifica inicialização do armazenamento, retenção do medidor e avanço do player com seek inicial, sem servidor. A reprodução do teste é silenciada; a saída de som e o AirPlay ainda exigem conferência no iPhone.
+
+Sem argumento, gera um WAV temporário de três segundos. O workflow **Local audio playback** executa esse teste em pushes e pull requests que alteram o iOS.
+
 ### AirPlay para TV
 
 Inicie a mídia e use o botão AirPlay do player para selecionar a TV/Apple TV. O vídeo é enviado como reprodução externa, separado da interface do iPhone: mantém sua proporção na tela da TV, independentemente da orientação do celular (vídeos verticais continuam verticais, sem corte). O player solicita continuidade em segundo plano; é possível abrir outro app ou bloquear o iPhone sem encerrar a transmissão. Não force o encerramento do Bjorn. Ligações, outro app assumindo o áudio e perda da conexão podem interromper a reprodução.

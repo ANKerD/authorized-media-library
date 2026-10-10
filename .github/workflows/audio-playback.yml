@@ -1,0 +1,13 @@
+name: Local audio playback
+on:
+  push:
+    paths: ['ios/**', '.github/workflows/audio-playback.yml']
+  pull_request:
+    paths: ['ios/**', '.github/workflows/audio-playback.yml']
+jobs:
+  audio:
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 ios/check-audio-playback.py
