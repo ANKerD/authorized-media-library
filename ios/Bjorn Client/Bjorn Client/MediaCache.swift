@@ -276,14 +276,6 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     func streamingURL(for item: MediaItem) throws -> URL { try mediaURL(for: item) }
-    func externalPlaybackURL(for item: MediaItem) throws -> URL {
-        // The TV cannot use the iPhone's USB/link-local route to a multihomed server.
-        guard let cloudBase = routes[item.server_id]?.controlBase, !cloudToken.isEmpty else { return try streamingURL(for: item) }
-        guard var components = URLComponents(string: cloudBase + "/api/tunnel/\(item.server_id)/api/media/\(item.id)") else { throw URLError(.badURL) }
-        components.queryItems = [URLQueryItem(name: "token", value: cloudToken)]
-        guard let url = components.url else { throw URLError(.badURL) }
-        return url
-    }
     func playbackURL(for item: MediaItem) -> URL? { localURL(for: item) ?? (try? streamingURL(for: item)) }
 
     func thumbnailURL(for item: MediaItem) -> URL? { item.thumbnail_id.flatMap { endpointURL("/api/media/\($0)", serverID: item.server_id) } }

@@ -1273,7 +1273,7 @@ struct ContentView: View {
 
     private func play(_ item: MediaItem, url: URL? = nil, resumeAt: Double? = nil, paused: Bool = false) async {
         requestedPlaybackID = item.id
-        guard let url = url ?? (player?.isExternalPlaybackActive == true && cache.connection != .offline ? try? cache.externalPlaybackURL(for: item) : nil) ?? cache.playbackURL(for: item) else { return }
+        guard let url = url ?? cache.playbackURL(for: item) else { return }
         let request = UUID()
         playbackRequest = request
         let position = if let resumeAt { resumeAt } else { await cache.resumePosition(for: item) }
@@ -1314,10 +1314,6 @@ struct ContentView: View {
         externalPlaybackObserver = player.observe(\.isExternalPlaybackActive, options: [.initial, .new]) { observed, _ in
             Task { @MainActor in
                 tracePlayback("external playback changed", player: observed)
-                guard observed.currentItem === itemToPlay, observed.isExternalPlaybackActive,
-                      cache.connection != .offline,
-                      let url = try? cache.externalPlaybackURL(for: item), playbackSource != url else { return }
-                await play(item, url: url, resumeAt: observed.currentTime().seconds, paused: observed.timeControlStatus == .paused && itemToPlay.status == .readyToPlay)
             }
         }
         playbackQueueIndex = playbackQueue.firstIndex(where: { $0.id == item.id }) ?? 0
