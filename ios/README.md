@@ -30,4 +30,10 @@ O `URLSession` em background permite ao iOS continuar ou retomar transferências
 
 Ao abrir uma mídia não baixada, o app inicia streaming e prioriza o download. Ao concluir, o mesmo `AVPlayer` troca para o arquivo local, preservando posição, velocidade e pausa. Downloads HTTP inválidos ou incompletos não são publicados no cache. Se o servidor estiver offline, a biblioteca permanece visível e arquivos locais continuam disponíveis; atualização do app não deve remover o cache. AirPlay utiliza o seletor nativo e a sessão de áudio de reprodução em segundo plano.
 
+### AirPlay para TV
+
+Inicie a mídia e use o botão AirPlay do player para selecionar a TV/Apple TV. O vídeo é enviado como reprodução externa, separado da interface do iPhone: mantém sua proporção na tela da TV, independentemente da orientação do celular (vídeos verticais continuam verticais, sem corte). O player solicita continuidade em segundo plano; é possível abrir outro app ou bloquear o iPhone sem encerrar a transmissão. Não force o encerramento do Bjorn. Ligações, outro app assumindo o áudio e perda da conexão podem interromper a reprodução.
+
+Validação em aparelho real: reproduzir um vídeo horizontal em uma TV AirPlay, manter o iPhone em retrato, abrir outro app e bloquear/desbloquear a tela; confirmar imagem e áudio na TV, controles da tela bloqueada e retorno ao player. Repetir com um arquivo local e streaming, incluindo o término do download durante a transmissão. O simulador e o build não comprovam esse comportamento no receptor.
+
 O daemon prepara MP4/M4A com `faststart` e converte codecs incompatíveis, preservando o original em `.bjorn-originals` (oculto do catálogo). O túnel respeita o intervalo de bytes solicitado pelo player, sem truncá-lo. O relay e o daemon usam uma janela de quatro blocos de 64 KiB por transferência e cancelamento explícito: um consumidor parado não pode bloquear os demais. Atualize os dois componentes juntos para habilitar esse controle de fluxo.

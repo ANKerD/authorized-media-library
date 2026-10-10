@@ -1273,6 +1273,12 @@ struct ContentView: View {
         player.replaceCurrentItem(with: itemToPlay)
         player.automaticallyWaitsToMinimizeStalling = true
         player.allowsExternalPlayback = true
+        player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
+        #if os(iOS)
+        // Send the media, not the portrait phone interface, to the external screen.
+        player.usesExternalPlaybackWhileExternalScreenIsActive = true
+        player.externalPlaybackVideoGravity = .resizeAspect
+        #endif
         player.isMuted = false; player.volume = 1
         player.defaultRate = Float(speed)
         cache.markPlayed(item)
