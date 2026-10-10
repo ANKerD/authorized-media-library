@@ -4,3 +4,10 @@ ios
 bjorn-server
 steamdeck
 README.md
+dist
+work
+.env
+.env.*
+**/.venv
+**/__pycache__
+**/*.xcuserstate

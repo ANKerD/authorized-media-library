@@ -54,11 +54,11 @@ private final class LocalNetworkPermission {
     }
 }
 
-private final class LocalServerDiscovery: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
+@MainActor private final class LocalServerDiscovery: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
     private let browser = NetServiceBrowser()
     private var continuation: CheckedContinuation<[DiscoveredServer], Never>?
     private var timeout: Task<Void, Never>?
-    private var ids: [String: String] = [:]
+    private var services: [NetService] = []
     private var endpoints: [String: String] = [:]
 
     func servers() async -> [DiscoveredServer] {
@@ -79,12 +79,12 @@ private final class LocalServerDiscovery: NSObject, NetServiceBrowserDelegate, N
     }
 
     func netServiceBrowser(_: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
-        let txt = NetService.dictionary(fromTXTRecord: service.txtRecordData() ?? Data())
-        guard let data = txt["node_id"], let id = String(data: data, encoding: .utf8), !id.isEmpty else { return }
-        ids[service.name] = id; service.delegate = self; service.resolve(withTimeout: 2)
+        services.append(service)
+        service.delegate = self; service.resolve(withTimeout: 2)
     }
     func netServiceDidResolveAddress(_ service: NetService) {
-        guard let id = ids[service.name], let host = service.hostName else { return }
+        let txt = NetService.dictionary(fromTXTRecord: service.txtRecordData() ?? Data())
+        guard let data = txt["node_id"], let id = String(data: data, encoding: .utf8), !id.isEmpty, let host = service.hostName else { return }
         endpoints[id] = "http://\(host):\(service.port)"
     }
     func netService(_: NetService, didNotResolve errorDict: [String : NSNumber]) {}
@@ -92,6 +92,7 @@ private final class LocalServerDiscovery: NSObject, NetServiceBrowserDelegate, N
     private func finish() {
         guard let continuation else { return }
         self.continuation = nil; timeout?.cancel(); timeout = nil; browser.stop()
+        services.forEach { $0.stop() }; services.removeAll()
         continuation.resume(returning: endpoints.map { DiscoveredServer(id: $0.key, endpoint: $0.value) })
     }
 }
@@ -152,6 +153,13 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         cellular.allowsCellularAccess = true
         cellularSession = URLSession(configuration: cellular, delegate: self, delegateQueue: nil)
         files = (try? JSONDecoder().decode([CachedFile].self, from: UserDefaults.standard.data(forKey: metadataKey) ?? Data())) ?? []
+        // iOS can change the sandbox's absolute path when updating the app.
+        if let directory = try? cacheDirectory() {
+            files = files.map { file in
+                CachedFile(id: file.id, server_id: file.server_id, path: directory.appendingPathComponent(URL(fileURLWithPath: file.path).lastPathComponent).path, accessedAt: file.accessedAt, completedAt: file.completedAt, size: file.size)
+            }
+            saveMetadata()
+        }
         items = (try? JSONDecoder().decode([MediaItem].self, from: UserDefaults.standard.data(forKey: itemsKey) ?? Data())) ?? []
         folders = (try? JSONDecoder().decode([Folder].self, from: UserDefaults.standard.data(forKey: foldersKey) ?? Data())) ?? []
         manuallyRemoved = Set(UserDefaults.standard.stringArray(forKey: manuallyRemovedKey) ?? [])
@@ -220,16 +228,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
     private func discoverLocalServers() async -> [DiscoveredServer] {
         let discovery = LocalServerDiscovery()
-        return await withTaskGroup(of: [DiscoveredServer].self) { group in
-            group.addTask { await discovery.servers() }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                return []
-            }
-            let servers = await group.next() ?? []
-            group.cancelAll()
-            return servers
-        }
+        return await discovery.servers()
     }
 
     func download(_ item: MediaItem, allowsCellular: Bool, overrideManualRemoval: Bool = false, priority: Bool = false) async {
@@ -270,7 +269,9 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     func localURL(for item: MediaItem) -> URL? {
-        guard let file = files.first(where: { $0.id == item.id }), fm.fileExists(atPath: file.path) else { return nil }
+        guard let file = files.first(where: { $0.id == item.id }), file.size > 0,
+              item.size == nil || item.size == file.size,
+              (try? fm.attributesOfItem(atPath: file.path)[.size] as? Int64) == file.size else { return nil }
         return URL(fileURLWithPath: file.path)
     }
 
@@ -324,7 +325,9 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     func downloadStatus(for item: MediaItem) -> DownloadStatus {
-        localURL(for: item).map { _ in DownloadStatus(state: .downloaded) } ?? downloads[item.id] ?? DownloadStatus(state: .notDownloaded)
+        if localURL(for: item) != nil { return DownloadStatus(state: .downloaded) }
+        let status = downloads[item.id] ?? DownloadStatus(state: .notDownloaded)
+        return status.state == .downloaded ? DownloadStatus(state: .notDownloaded) : status
     }
 
     func prioritize(_ item: MediaItem) {
@@ -341,11 +344,11 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
     func resumePosition(for item: MediaItem) async -> Double {
         let local = UserDefaults.standard.dictionary(forKey: progressKey)?[item.id] as? Double ?? 0
-        guard let url = progressURL(for: item) else { return local }
+        guard connection != .offline, let url = progressURL(for: item) else { return local }
         do {
             var components = URLComponents(url: url, resolvingAgainstBaseURL: false)!
             components.queryItems = [URLQueryItem(name: "owner_id", value: item.server_id)]
-            let (data, response) = try await URLSession.shared.data(from: components.url!)
+            let (data, response) = try await URLSession.shared.data(for: URLRequest(url: components.url!, timeoutInterval: 2))
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { return local }
             let seconds = max(local, try JSONDecoder().decode(PlaybackProgress.self, from: data).seconds)
             var progress = UserDefaults.standard.dictionary(forKey: progressKey) ?? [:]
@@ -381,19 +384,8 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     func urlSession(_: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         guard let id = downloadTask.taskDescription else { return }
         Task { @MainActor in
-            guard activeDownloadIDs.contains(id), downloads[id]?.state == .downloading else { return }
+            guard activeRequests[id]?.task === downloadTask, downloads[id]?.state == .downloading else { return }
             downloads[id] = DownloadStatus(state: .downloading, downloaded: totalBytesWritten, expected: totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : downloads[id]?.expected ?? 0)
-        }
-    }
-
-    func urlSession(_: URLSession, task: URLSessionTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        defer { completionHandler(.allow) }
-        guard let id = task.taskDescription else { return }
-        let expected = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "x-bjorn-total-length").flatMap(Int64.init) ?? response.expectedContentLength
-        guard expected > 0 else { return }
-        Task { @MainActor in
-            guard activeDownloadIDs.contains(id), downloads[id]?.state == .downloading else { return }
-            downloads[id] = DownloadStatus(state: .downloading, downloaded: downloads[id]?.downloaded ?? 0, expected: expected)
         }
     }
 
@@ -403,9 +395,13 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         do { try FileManager.default.moveItem(at: temporaryURL, to: stagedURL) }
         catch { Task { @MainActor in downloads[id] = DownloadStatus(state: .failed); status = "Não foi possível salvar o download" }; return }
         Task { @MainActor in
+            defer { try? fm.removeItem(at: stagedURL) }
             do {
                 guard desiredDownloads.contains(id), !manuallyRemoved.contains(id) else { try? fm.removeItem(at: stagedURL); downloads[id] = DownloadStatus(state: .notDownloaded); return }
                 let size = try stagedURL.resourceValues(forKeys: [.fileSizeKey]).fileSize.map(Int64.init) ?? 0
+                guard let response = downloadTask.response as? HTTPURLResponse, response.statusCode == 200, size > 0 else { throw URLError(.badServerResponse) }
+                let expected = response.value(forHTTPHeaderField: "x-bjorn-total-length").flatMap(Int64.init) ?? items.first(where: { $0.id == id })?.size ?? response.expectedContentLength
+                guard expected <= 0 || size == expected else { throw URLError(.cannotDecodeContentData) }
                 try makeRoom(for: size)
                 var destination = try cacheDirectory().appendingPathComponent(cacheFilename(for: id))
                 try? fm.removeItem(at: destination)
@@ -418,13 +414,14 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
                 downloads[id] = DownloadStatus(state: .downloaded, downloaded: size, expected: size)
                 saveMetadata(); status = "Arquivo salvo offline"
             } catch let error as CocoaError where error.code == .fileWriteOutOfSpace { downloads[id] = DownloadStatus(state: .failed); status = "Cota atingida — remova downloads antes de baixar outro arquivo" }
-            catch { downloads[id] = DownloadStatus(state: .failed); status = "Sem espaço para salvar" }
+            catch { downloads[id] = DownloadStatus(state: .failed); status = "Download inválido: \(error.localizedDescription)" }
         }
     }
 
     func urlSession(_: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let id = task.taskDescription else { return }
         Task { @MainActor in
+            guard activeRequests[id]?.task === task else { return }
             if let error {
                 downloads[id] = DownloadStatus(state: desiredDownloads.contains(id) ? .failed : .notDownloaded)
                 if desiredDownloads.contains(id) { status = "Download falhou: \(error.localizedDescription)" }
@@ -473,6 +470,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         while activeDownloadIDs.count < maxConcurrentDownloads, !downloadQueue.isEmpty {
             var request = downloadQueue.removeLast()
             refreshQueuedDownloads()
+            if localURL(for: request.item) != nil { request.task?.cancel(); continue }
             do {
                 let task: URLSessionDownloadTask
                 if let suspended = request.task { task = suspended }
@@ -481,7 +479,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
                 task.taskDescription = request.item.id
                 activeDownloadIDs.insert(request.item.id)
                 activeRequests[request.item.id] = request
-                downloads[request.item.id] = DownloadStatus(state: .downloading, downloaded: downloads[request.item.id]?.downloaded ?? 0, expected: downloads[request.item.id]?.expected ?? 0)
+                downloads[request.item.id] = DownloadStatus(state: .downloading, downloaded: downloads[request.item.id]?.downloaded ?? 0, expected: request.item.size ?? 0)
                 task.resume()
             } catch {
                 downloads[request.item.id] = DownloadStatus(state: .failed)
@@ -498,7 +496,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     private func fetchLibrary(at base: String, usesTunnel: Bool) async throws -> LibraryResponse {
         guard var components = URLComponents(string: base + "/api/library") else { throw URLError(.badURL) }
         if usesTunnel { components.queryItems = [URLQueryItem(name: "token", value: cloudToken)] }
-        let (data, response) = try await URLSession.shared.data(from: components.url!)
+        let (data, response) = try await URLSession.shared.data(for: URLRequest(url: components.url!, timeoutInterval: usesTunnel ? 10 : 3))
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
         return try JSONDecoder().decode(LibraryResponse.self, from: data)
     }
@@ -507,14 +505,15 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         guard var components = URLComponents(string: cloudBase + "/api/tunnels") else { return [] }
         components.queryItems = [URLQueryItem(name: "token", value: cloudToken)]
         guard let url = components.url,
-              let (data, response) = try? await URLSession.shared.data(from: url),
+              let (data, response) = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 10)),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return [] }
         return (try? JSONDecoder().decode(TunnelList.self, from: data).node_ids) ?? []
     }
 
     private func endpointURL(_ path: String, serverID: String? = nil) -> URL? {
         let route = serverID.flatMap { routes[$0] }
-        guard var components = URLComponents(string: (route?.base ?? homeBase) + path) else { return nil }
+        guard var components = URLComponents(string: (route?.base ?? homeBase) + path),
+              ["http", "https"].contains(components.scheme), components.host != nil else { return nil }
         if route?.usesTunnel ?? usingCloudTunnel { components.queryItems = [URLQueryItem(name: "token", value: cloudToken)] }
         return components.url
     }
@@ -558,6 +557,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
                 if let self, let id = task.taskDescription,
                    let item = self.items.first(where: { $0.id == id }),
                    let task = task as? URLSessionDownloadTask {
+                    if self.localURL(for: item) != nil { task.cancel(); continue }
                     let request = DownloadRequest(item: item, allowsCellular: session === self.cellularSession, task: task)
                     if task.state == .suspended {
                         self.downloadQueue.insert(request, at: 0)

@@ -158,8 +158,25 @@ class BjornDaemon:
         if not videos and not audios: return
         video_ok = all((s["codec_name"] == "h264" and s.get("pix_fmt") == "yuv420p") or (s["codec_name"] == "hevc" and s.get("pix_fmt") in {"yuv420p", "yuv420p10le"}) for s in videos)
         audio_ok = all(s["codec_name"] == "aac" for s in audios)
-        if videos and source.suffix.lower() in {".mp4", ".m4v", ".mov"} and video_ok and audio_ok and all(s["codec_name"] != "hevc" or s.get("codec_tag_string") == "hvc1" for s in videos): return
-        if not videos and source.suffix.lower() in {".mp3", ".aac", ".m4a", ".wav", ".aiff"} and all(s["codec_name"] in {"aac", "mp3", "alac", "pcm_s16le", "pcm_s24le"} for s in audios): return
+        fast_start = True
+        if source.suffix.lower() in {".mp4", ".m4v", ".mov", ".m4a"}:
+            fast_start = False
+            with source.open("rb") as media:
+                while media.tell() < original.st_size:
+                    offset = media.tell()
+                    header = media.read(8)
+                    if len(header) != 8: break
+                    size, kind = int.from_bytes(header[:4], "big"), header[4:]
+                    if kind == b"moov": fast_start = True; break
+                    if kind == b"mdat": break
+                    if size == 1:
+                        extended = media.read(8)
+                        if len(extended) != 8: break
+                        size = int.from_bytes(extended, "big")
+                    if size < media.tell() - offset or offset + size > original.st_size: break
+                    media.seek(offset + size)
+        if fast_start and videos and source.suffix.lower() in {".mp4", ".m4v", ".mov"} and video_ok and audio_ok and all(s["codec_name"] != "hevc" or s.get("codec_tag_string") == "hvc1" for s in videos): return
+        if fast_start and not videos and source.suffix.lower() in {".mp3", ".aac", ".m4a", ".wav", ".aiff"} and all(s["codec_name"] in {"aac", "mp3", "alac", "pcm_s16le", "pcm_s24le"} for s in audios): return
         if len(videos) > 1: raise ValueError("Múltiplas faixas de vídeo exigem conversão manual")
         if any(s["codec_name"] not in {"subrip", "ass", "ssa", "webvtt", "mov_text", "text"} for s in subtitles):
             raise ValueError("Legendas de imagem não podem ser descartadas automaticamente")

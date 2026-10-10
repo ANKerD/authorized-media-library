@@ -267,6 +267,10 @@ struct ContentView: View {
     @State private var preloadedID: String?
     @State private var timeObserver: Any?
     @State private var stateObserver: NSKeyValueObservation?
+    @State private var itemObserver: NSKeyValueObservation?
+    @State private var playbackRequest = UUID()
+    @State private var requestedPlaybackID: String?
+    @State private var playbackSource: URL?
     @State private var endObserver: NSObjectProtocol?
     @State private var speed = 1.0
     @AppStorage("audio-visualizer") private var audioVisualizer = AudioVisualizerStyle.aurora.rawValue
@@ -318,6 +322,13 @@ struct ContentView: View {
         }
         .tint(BjornDesign.accent)
         .onChange(of: cache.downloads) { _ in
+            if let item = playingItem, requestedPlaybackID == item.id, let local = cache.localURL(for: item), playbackSource?.isFileURL == false {
+                playbackSource = local
+                let position = player?.currentTime().seconds ?? playbackPosition
+                let paused = player?.timeControlStatus == .paused && playWhenReadyID != item.id
+                playWhenReadyID = nil
+                Task { await play(item, url: local, resumeAt: position.isFinite ? position : playbackPosition, paused: paused) }
+            }
             if let id = playWhenReadyID, let item = cache.items.first(where: { $0.id == id }) {
                 switch cache.downloadStatus(for: item).state {
                 case .downloaded:
@@ -1170,6 +1181,7 @@ struct ContentView: View {
     }
 
     private func stream(_ item: MediaItem) async {
+        requestedPlaybackID = item.id
         guard let url = try? cache.streamingURL(for: item) else {
             playWhenReadyID = item.id
             await cache.download(item, allowsCellular: true, overrideManualRemoval: true, priority: true)
@@ -1236,8 +1248,14 @@ struct ContentView: View {
         else { player.defaultRate = Float(speed); player.play() }
     }
 
-    private func play(_ item: MediaItem, url: URL? = nil) async {
-        guard let url = url ?? cache.playbackURL(for: item) else { return }
+    private func play(_ item: MediaItem, url: URL? = nil, resumeAt: Double? = nil, paused: Bool = false) async {
+        requestedPlaybackID = item.id
+        guard var url = url ?? cache.playbackURL(for: item) else { return }
+        let request = UUID()
+        playbackRequest = request
+        let position = if let resumeAt { resumeAt } else { await cache.resumePosition(for: item) }
+        guard playbackRequest == request else { return }
+        url = cache.localURL(for: item) ?? url
         #if !os(macOS)
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         try? AVAudioSession.sharedInstance().setActive(true)
@@ -1246,22 +1264,45 @@ struct ContentView: View {
         savePosition()
         if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
-        timeObserver = nil; stateObserver = nil; endObserver = nil
-        let playerItem = preloadedID == item.id ? preloadedItem : nil
+        timeObserver = nil; stateObserver = nil; itemObserver = nil; endObserver = nil
+        let playerItem = !url.isFileURL && preloadedID == item.id ? preloadedItem : nil
         preloadedItem = nil; preloadedID = nil
         let itemToPlay = playerItem ?? AVPlayerItem(url: url)
-        if item.content_type.hasPrefix("audio/") { installAudioMeter(on: itemToPlay, url: url) }
-        let player = AVPlayer(playerItem: itemToPlay)
+        if item.content_type.hasPrefix("audio/") { installAudioMeter(on: itemToPlay) }
+        let player = self.player ?? AVPlayer()
+        player.replaceCurrentItem(with: itemToPlay)
+        player.automaticallyWaitsToMinimizeStalling = true
         player.allowsExternalPlayback = true
         player.isMuted = false; player.volume = 1
         player.defaultRate = Float(speed)
-        let position = await cache.resumePosition(for: item)
         cache.markPlayed(item)
-        self.player = player; playingItem = item; playbackPosition = position; playbackDuration = 0; lastSavedPosition = position; isBuffering = true
+        self.player = player; playingItem = item; playbackSource = url; playbackPosition = position; playbackDuration = 0; lastSavedPosition = position; isBuffering = true
+        playbackQueueIndex = playbackQueue.firstIndex(where: { $0.id == item.id }) ?? 0
         configureRemoteCommands()
         preloadNext(after: item)
-        player.seek(to: CMTime(seconds: position, preferredTimescale: 600)) { _ in player.play() }
+        player.seek(to: CMTime(seconds: position, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { finished in
+            Task { @MainActor in
+                guard finished, player.currentItem === itemToPlay else { return }
+                if paused { isBuffering = false } else { player.play() }
+            }
+        }
+        itemObserver = itemToPlay.observe(\.status, options: [.initial, .new]) { observed, _ in
+            Task { @MainActor in
+                guard player.currentItem === observed, observed.status == .failed else { return }
+                isBuffering = false
+                if !url.isFileURL {
+                    if let local = cache.localURL(for: item) {
+                        await play(item, url: local, resumeAt: playbackPosition)
+                        return
+                    }
+                    playWhenReadyID = item.id
+                    cache.status = "Streaming indisponível — reproduziremos ao concluir o download"
+                    await cache.download(item, allowsCellular: true, overrideManualRemoval: true, priority: true)
+                } else { cache.status = "Não foi possível reproduzir: \(observed.error?.localizedDescription ?? item.title)" }
+            }
+        }
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [cache] time in
+            guard player.currentItem === itemToPlay else { return }
             let seconds = time.seconds
             let duration = player.currentItem?.duration.seconds ?? 0
             guard seconds.isFinite else { return }
@@ -1272,6 +1313,7 @@ struct ContentView: View {
         stateObserver = player.observe(\.timeControlStatus, options: [.new]) { [cache, weak player] _, change in
             guard let player else { return }
             Task { @MainActor in
+                guard player.currentItem === itemToPlay else { return }
                 isBuffering = change.newValue == .waitingToPlayAtSpecifiedRate
                 if change.newValue == .paused { await cache.savePlaybackPosition(for: item, seconds: player.currentTime().seconds, duration: player.currentItem?.duration.seconds) }
                 updateNowPlaying(item, player: player)
@@ -1279,9 +1321,10 @@ struct ContentView: View {
         }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: player.currentItem, queue: .main) { [cache] _ in
             Task { @MainActor in
+                guard player.currentItem === itemToPlay else { return }
                 let duration = player.currentItem?.duration.seconds ?? 0
-                await cache.savePlaybackPosition(for: item, seconds: duration, duration: duration)
                 cache.markCompleted(item, duration: duration)
+                Task { await cache.savePlaybackPosition(for: item, seconds: duration, duration: duration) }
                 if autoPlayNext, let next = nextPlayableItem(after: item) { await playOrStream(next) }
             }
         }
@@ -1289,8 +1332,7 @@ struct ContentView: View {
 
     private func nextPlayableItem(after item: MediaItem) -> MediaItem? {
         guard let index = playbackQueue.firstIndex(where: { $0.id == item.id }), index + 1 < playbackQueue.count else { return nil }
-        playbackQueueIndex = index + 1
-        return playbackQueue[playbackQueueIndex]
+        return playbackQueue[index + 1]
     }
 
     private func preloadNext(after item: MediaItem) {
@@ -1300,10 +1342,10 @@ struct ContentView: View {
         Task { _ = try? await asset.load(.isPlayable) }
     }
 
-    private func installAudioMeter(on item: AVPlayerItem, url: URL) {
+    private func installAudioMeter(on item: AVPlayerItem) {
         audioMeter.reset()
         Task {
-            let asset = AVURLAsset(url: url)
+            let asset = item.asset
             guard let track = try? await asset.loadTracks(withMediaType: .audio).first else { return }
             var callbacks = MTAudioProcessingTapCallbacks(version: kMTAudioProcessingTapCallbacksVersion_0, clientInfo: Unmanaged.passUnretained(audioMeter).toOpaque(), init: nil, finalize: nil, prepare: nil, unprepare: nil, process: processAudioMeter)
             var tap: MTAudioProcessingTap?
@@ -1318,7 +1360,8 @@ struct ContentView: View {
 
     private func savePosition() {
         guard let player, let item = playingItem else { return }
-        Task { await cache.savePlaybackPosition(for: item, seconds: player.currentTime().seconds, duration: player.currentItem?.duration.seconds) }
+        let seconds = player.currentTime().seconds, duration = player.currentItem?.duration.seconds
+        Task { await cache.savePlaybackPosition(for: item, seconds: seconds, duration: duration) }
     }
 
     private func configureRemoteCommands() {

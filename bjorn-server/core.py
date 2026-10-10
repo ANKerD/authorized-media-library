@@ -52,28 +52,47 @@ class CloudTunnel:
                 async with connect(url, additional_headers={"x-bjorn-tunnel-secret": self.settings.tunnel_secret}, max_size=None, ping_interval=20) as websocket:
                     self.connected(True)
                     delay = 1
-                    async for raw in websocket:
-                        if isinstance(raw, bytes): continue
-                        request = json.loads(raw)
-                        if request.get("type") == "request": asyncio.create_task(self.forward(websocket, request))
+                    transfers, windows = {}, {}
+                    try:
+                        async for raw in websocket:
+                            if isinstance(raw, bytes): continue
+                            request = json.loads(raw)
+                            request_id = request.get("id")
+                            if request.get("type") == "request":
+                                window = asyncio.Semaphore(4) if request.get("window") else None
+                                windows[request_id] = window
+                                task = asyncio.create_task(self.forward(websocket, request, window))
+                                transfers[request_id] = task
+                                def finished(_, request_id=request_id):
+                                    transfers.pop(request_id, None); windows.pop(request_id, None)
+                                task.add_done_callback(finished)
+                            elif request.get("type") == "ack" and windows.get(request_id): windows[request_id].release()
+                            elif request.get("type") == "cancel" and request_id in transfers: transfers[request_id].cancel()
+                    finally:
+                        pending = list(transfers.values())
+                        for task in pending: task.cancel()
+                        await asyncio.gather(*pending, return_exceptions=True)
             except asyncio.CancelledError: raise
             except Exception: pass
             finally: self.connected(False)
             await asyncio.sleep(delay)
             delay = min(delay * 2, 30)
 
-    async def forward(self, websocket, request):
+    async def forward(self, websocket, request, window=None):
         request_id = request["id"]
         try:
             status, content_type, length, body, headers = await self.handler(request)
             await websocket.send(json.dumps({"type": "response", "id": request_id, "status": status, "content_type": content_type, "headers": {**headers, **({"content-length": str(length)} if length else {})}}))
-            async for chunk in body: await websocket.send(uuid.UUID(request_id).bytes + chunk)
+            async for chunk in body:
+                if window: await window.acquire()
+                await websocket.send(uuid.UUID(request_id).bytes + chunk)
         except HTTPException as error:
             await websocket.send(json.dumps({"type": "response", "id": request_id, "status": error.status_code, "content_type": "text/plain", "headers": {}}))
         except Exception:
             await websocket.send(json.dumps({"type": "response", "id": request_id, "status": 500, "content_type": "text/plain", "headers": {}}))
         finally:
-            await websocket.send(json.dumps({"type": "end", "id": request_id}))
+            try: await websocket.send(json.dumps({"type": "end", "id": request_id}))
+            except Exception: pass
 
 
 def create_app(settings: Settings) -> FastAPI:
@@ -179,11 +198,10 @@ def create_app(settings: Settings) -> FastAPI:
                 unit, bounds = value.split("=", 1); first, _, last = bounds.partition("-")
                 if unit != "bytes": raise ValueError
                 if first:
-                    start, end = int(first), int(last) if last else size - 1
+                    start, end = int(first), min(int(last), size - 1) if last else size - 1
                 else:
                     start, end = max(0, size - int(last)), size - 1
-                if request.get("tunnel"): end = min(end, start + 8 * 1024 * 1024 - 1)
-                if start > end or end >= size: raise ValueError
+                if start < 0 or start > end or end >= size: raise ValueError
             except ValueError: raise HTTPException(416, "invalid range")
         length = (end - start + 1) if end is not None else size
         headers = {"accept-ranges": "bytes", "x-bjorn-total-length": str(size)}

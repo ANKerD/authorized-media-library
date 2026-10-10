@@ -39,13 +39,19 @@ class Tunnel:
                 elif data := message.get("bytes"):
                     if queue := self.responses.get(str(uuid.UUID(bytes=data[:16]))): await queue.put(data[16:])
         finally:
-            for queue in self.responses.values(): await queue.put(None)
+            for queue in self.responses.values():
+                while not queue.empty(): queue.get_nowait()
+                queue.put_nowait(None)
 
     async def open(self, path: str, method: str = "GET", body: dict | None = None, range_header: str | None = None):
         request_id, queue = str(uuid.uuid4()), asyncio.Queue(maxsize=8)
         self.responses[request_id] = queue
-        await self.websocket.send_text(json.dumps({"type": "request", "id": request_id, "path": path, "method": method, "body": body, "range": range_header, "tunnel": True}))
-        event = await asyncio.wait_for(queue.get(), timeout=15)
+        await self.websocket.send_text(json.dumps({"type": "request", "id": request_id, "path": path, "method": method, "body": body, "range": range_header, "tunnel": True, "window": 4}))
+        try: event = await asyncio.wait_for(queue.get(), timeout=15)
+        except BaseException:
+            self.responses.pop(request_id, None)
+            await self.websocket.send_text(json.dumps({"type": "cancel", "id": request_id}))
+            raise
         if not isinstance(event, dict) or event.get("type") != "response":
             self.responses.pop(request_id, None)
             raise HTTPException(502, "Bjorn Server não respondeu")
@@ -53,9 +59,13 @@ class Tunnel:
         async def body() -> AsyncIterator[bytes]:
             try:
                 while (chunk := await queue.get()) is not None:
-                    if isinstance(chunk, bytes): yield chunk
+                    if isinstance(chunk, bytes):
+                        yield chunk
+                        await self.websocket.send_text(json.dumps({"type": "ack", "id": request_id}))
             finally:
                 self.responses.pop(request_id, None)
+                try: await self.websocket.send_text(json.dumps({"type": "cancel", "id": request_id}))
+                except Exception: pass
 
         return event, body()
 
