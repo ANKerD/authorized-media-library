@@ -350,13 +350,7 @@ struct ContentView: View {
         }
         #endif
         .onChange(of: cache.downloads) { _ in
-            if let item = playingItem, requestedPlaybackID == item.id, let local = cache.localURL(for: item), playbackSource?.isFileURL == false, player?.isExternalPlaybackActive != true {
-                playbackSource = local
-                let position = player?.currentTime().seconds ?? playbackPosition
-                let paused = player?.timeControlStatus == .paused && playWhenReadyID != item.id
-                playWhenReadyID = nil
-                Task { await play(item, url: local, resumeAt: position.isFinite ? position : playbackPosition, paused: paused) }
-            }
+            useDownloadedPlaybackIfAvailable()
             if let id = playWhenReadyID, let item = cache.items.first(where: { $0.id == id }) {
                 switch cache.downloadStatus(for: item).state {
                 case .downloaded:
@@ -1271,6 +1265,17 @@ struct ContentView: View {
         else { player.defaultRate = Float(speed); player.play() }
     }
 
+    private func useDownloadedPlaybackIfAvailable() {
+        guard let item = playingItem, requestedPlaybackID == item.id,
+              let local = cache.localURL(for: item), playbackSource?.isFileURL == false,
+              player?.isExternalPlaybackActive != true else { return }
+        playbackSource = local
+        let position = player?.currentTime().seconds ?? playbackPosition
+        let paused = player?.timeControlStatus == .paused && !isBuffering && playWhenReadyID != item.id
+        playWhenReadyID = nil
+        Task { await play(item, url: local, resumeAt: position.isFinite ? position : playbackPosition, paused: paused) }
+    }
+
     private func play(_ item: MediaItem, url: URL? = nil, resumeAt: Double? = nil, paused: Bool = false) async {
         requestedPlaybackID = item.id
         guard let url = url ?? cache.playbackURL(for: item) else { return }
@@ -1311,9 +1316,11 @@ struct ContentView: View {
         cache.markPlayed(item)
         self.player = player; playingItem = item; playbackSource = url; playbackPosition = position; playbackDuration = 0; lastSavedPosition = position; isBuffering = true
         tracePlayback("item replaced", player: player)
-        externalPlaybackObserver = player.observe(\.isExternalPlaybackActive, options: [.initial, .new]) { observed, _ in
+        externalPlaybackObserver = player.observe(\.isExternalPlaybackActive, options: [.new]) { observed, _ in
             Task { @MainActor in
+                guard observed.currentItem === itemToPlay else { return }
                 tracePlayback("external playback changed", player: observed)
+                if !observed.isExternalPlaybackActive { useDownloadedPlaybackIfAvailable() }
             }
         }
         playbackQueueIndex = playbackQueue.firstIndex(where: { $0.id == item.id }) ?? 0
