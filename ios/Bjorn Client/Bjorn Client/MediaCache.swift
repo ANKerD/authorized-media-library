@@ -199,7 +199,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             routes = nextRoutes
             homeBase = nextRoutes.values.first?.base ?? ""; usingCloudTunnel = nextRoutes.values.allSatisfy(\.usesTunnel)
             let library = LibraryResponse(server_id: "", media: catalogues.flatMap(\.media), folders: catalogues.flatMap(\.folders))
-            mergeServerLibrary(library)
+            mergeServerLibrary(library, connectedServerIDs: Set(nextRoutes.keys))
             saveLibrary()
             removeExpiredDownloads()
             connection = usingCloudTunnel ? .web : .local
@@ -551,16 +551,24 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         for file in files where file.completedAt.map({ $0 <= deadline }) ?? false { removeCachedFile(file.id) }
         saveMetadata()
     }
-    private func mergeServerLibrary(_ library: LibraryResponse) {
+    private func mergeServerLibrary(_ library: LibraryResponse, connectedServerIDs: Set<String>) {
         let availableIDs = Set(library.media.map(\.id))
+        let deleted = items.filter { connectedServerIDs.contains($0.server_id) && !availableIDs.contains($0.id) }
+        for item in deleted { removeDownload(item) }
         var available = library.media
         for index in available.indices { available[index].isAvailable = true }
-        let unavailable = items.filter { !availableIDs.contains($0.id) }.map { item in
+        let unavailable = items.filter { !connectedServerIDs.contains($0.server_id) && !availableIDs.contains($0.id) }.map { item in
             var item = item; item.isAvailable = false; return item
         }
         let folderIDs = Set(library.folders.map(\.id))
+        var offlineFolderIDs = Set(unavailable.compactMap(\.folder_id))
+        var pending = Array(offlineFolderIDs)
+        while let id = pending.popLast() {
+            if let parent = folders.first(where: { $0.id == id })?.parent_id,
+               offlineFolderIDs.insert(parent).inserted { pending.append(parent) }
+        }
         items = available + unavailable
-        folders = library.folders + folders.filter { !folderIDs.contains($0.id) }
+        folders = library.folders + folders.filter { offlineFolderIDs.contains($0.id) && !folderIDs.contains($0.id) }
     }
     private func removeCachedFile(_ id: String) {
         if let file = files.first(where: { $0.id == id }) { try? fm.removeItem(atPath: file.path) }
