@@ -1362,11 +1362,19 @@ struct ContentView: View {
             }, finalize: { tap in
                 Unmanaged<AudioLevelMeter>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).release()
             }, prepare: nil, unprepare: nil, process: processAudioMeter)
+            #if compiler(>=6.4)
             var tap: MTAudioProcessingTap?
+            #else
+            var tap: Unmanaged<MTAudioProcessingTap>?
+            #endif
             guard MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PostEffects, &tap) == noErr,
                   let tap else { return }
             let parameters = AVMutableAudioMixInputParameters(track: track)
+            #if compiler(>=6.4)
             parameters.audioTapProcessor = tap
+            #else
+            parameters.audioTapProcessor = tap.takeRetainedValue()
+            #endif
             let mix = AVMutableAudioMix(); mix.inputParameters = [parameters]
             item.audioMix = mix
         }
