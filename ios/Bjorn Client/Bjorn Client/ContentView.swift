@@ -1061,8 +1061,9 @@ struct ContentView: View {
                 }
                 if playWhenReadyID == item.id { Text("Reproduzir assim que baixar").font(.caption).foregroundStyle(.secondary) }
             }
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
