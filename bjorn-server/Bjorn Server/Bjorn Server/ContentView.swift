@@ -242,14 +242,18 @@ struct ContentView: View {
     var body: some View {
         HSplitView {
             ScrollView {
-                setupScreen.padding(20)
+                libraryScreen
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .padding(20)
+            }
+            .frame(minWidth: 660, idealWidth: 880, maxWidth: .infinity)
+            ScrollView {
+                setupScreen
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .padding(20)
             }
             .frame(minWidth: 360, idealWidth: 400, maxWidth: 480)
             .background(.quaternary.opacity(0.3))
-            ScrollView {
-                libraryScreen.padding(20)
-            }
-            .frame(minWidth: 660, maxWidth: .infinity)
         }
         .frame(minWidth: 1060, minHeight: 720)
         .alert("Bjorn Server", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) { Button("OK", role: .cancel) {} } message: { Text(model.error ?? "") }
