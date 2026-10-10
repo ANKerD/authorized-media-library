@@ -313,7 +313,7 @@ class BjornDaemon:
             self.download_status = "Não foi possível preparar as faixas clássicas."
             self.download_state |= {"state": "failed", "message": self.download_status, "error": self.download_status}
             return
-        inherited = {**{index: "Corelli" for index in range(12, 17)}, **{index: "Telemann" for index in range(17, 21)}, **{index: "Bach" for index in [*range(22, 28), *range(86, 89)]}, **{index: "Haydn" for index in range(28, 31)}, **{index: "Offenbach" for index in range(31, 34)}, **{index: "Mozart" for index in range(39, 46)}, **{index: "Beethoven" for index in [*range(47, 58), *range(63, 67)]}, **{index: "Dvořák" for index in range(59, 63)}, **{index: "Vivaldi" for index in range(67, 72)}}
+        inherited = {2: "Saint-Saëns", **{index: "Corelli" for index in range(12, 17)}, **{index: "Telemann" for index in range(17, 21)}, **{index: "Bach" for index in [*range(22, 28), *range(86, 89)]}, **{index: "Haydn" for index in range(28, 31)}, **{index: "Offenbach" for index in range(31, 34)}, **{index: "Mozart" for index in range(39, 46)}, **{index: "Beethoven" for index in [*range(47, 58), *range(63, 67)]}, **{index: "Dvořák" for index in range(59, 63)}, **{index: "Vivaldi" for index in range(67, 72)}}
         for index, chapter in enumerate(chapters, 1):
             title = str(chapter.get("title") or f"Faixa {index}")
             artist = inherited.get(index) or title.split("-", 1)[0].strip()
