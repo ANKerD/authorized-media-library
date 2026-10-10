@@ -5,6 +5,8 @@ import shutil
 import subprocess
 import sys
 import threading
+import tempfile
+import time
 from pathlib import Path
 from typing import Optional
 from urllib.parse import unquote, urlparse
@@ -61,6 +63,7 @@ class BjornDaemon:
         self.download_status = ""
         self.download_state = {"state": "idle", "url": "", "message": ""}
         self.library_revision = 0
+        self.conversion_status = ""
         self.watch_stop = threading.Event()
         self.watch_thread: threading.Thread | None = None
         self.supervisor_stop = threading.Event()
@@ -116,6 +119,96 @@ class BjornDaemon:
         self.watch_stop = threading.Event()
         self.watch_thread = threading.Thread(target=self.watch_library, args=(root,), daemon=True)
         self.watch_thread.start()
+        threading.Thread(target=self.normalize_library, args=(root, self.watch_stop), daemon=True).start()
+
+    def normalize_library(self, root: Path, stopped: threading.Event):
+        seen = {}
+        extensions = {".mkv", ".avi", ".webm", ".flv", ".wmv", ".mpg", ".mpeg", ".ts", ".m2ts", ".mp4", ".mov", ".m4v", ".flac", ".ogg", ".opus", ".wma", ".wav", ".aiff", ".m4a", ".mp3", ".aac"}
+        while not stopped.is_set():
+            for source in root.rglob("*"):
+                if stopped.is_set(): return
+                if source.suffix.lower() not in extensions or source.is_symlink() or any(part.startswith(".") for part in source.relative_to(root).parts): continue
+                try:
+                    stat = source.stat()
+                    signature = (stat.st_size, stat.st_mtime_ns, stat.st_ino)
+                    previous, since, checked = seen.get(source, (None, time.monotonic(), False))
+                    if signature != previous:
+                        seen[source] = (signature, time.monotonic(), False)
+                        continue
+                    if checked or time.monotonic() - since < 10: continue
+                    seen[source] = (signature, since, True)
+                    self.normalize_media(source, stopped)
+                except Exception as error:
+                    self.conversion_status = f"Conversão de {source.name} falhou: {error}. Original preservado."
+                    print(self.conversion_status, file=sys.stderr, flush=True)
+            if stopped.wait(5): return
+
+    def normalize_media(self, source: Path, stopped: threading.Event):
+        ffmpeg = self.ffmpeg_path()
+        if not ffmpeg: raise ValueError("Instale ffmpeg e ffprobe")
+        ffprobe = str(Path(ffmpeg).with_name("ffprobe"))
+        def probe(path):
+            return json.loads(subprocess.check_output([ffprobe, "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)], timeout=30))
+        original = source.stat()
+        info = probe(source)
+        streams = info["streams"]
+        videos = [s for s in streams if s["codec_type"] == "video" and not s.get("disposition", {}).get("attached_pic")]
+        audios = [s for s in streams if s["codec_type"] == "audio"]
+        subtitles = [s for s in streams if s["codec_type"] == "subtitle"]
+        if not videos and not audios: return
+        video_ok = all((s["codec_name"] == "h264" and s.get("pix_fmt") == "yuv420p") or (s["codec_name"] == "hevc" and s.get("pix_fmt") in {"yuv420p", "yuv420p10le"}) for s in videos)
+        audio_ok = all(s["codec_name"] == "aac" for s in audios)
+        if videos and source.suffix.lower() in {".mp4", ".m4v", ".mov"} and video_ok and audio_ok and all(s["codec_name"] != "hevc" or s.get("codec_tag_string") == "hvc1" for s in videos): return
+        if not videos and source.suffix.lower() in {".mp3", ".aac", ".m4a", ".wav", ".aiff"} and all(s["codec_name"] in {"aac", "mp3", "alac", "pcm_s16le", "pcm_s24le"} for s in audios): return
+        if len(videos) > 1: raise ValueError("Múltiplas faixas de vídeo exigem conversão manual")
+        if any(s["codec_name"] not in {"subrip", "ass", "ssa", "webvtt", "mov_text", "text"} for s in subtitles):
+            raise ValueError("Legendas de imagem não podem ser descartadas automaticamente")
+        target = source.with_suffix(".mp4" if videos else ".m4a")
+        if target != source and target.exists(): raise ValueError(f"Já existe {target.name}; não será sobrescrito")
+        duration = float(info["format"].get("duration", 0))
+        if duration <= 0: raise ValueError("Duração inválida")
+        self.conversion_status = f"Convertendo para iPhone: {source.name}"
+        # Staging on the same disk keeps partial output invisible and final replacement atomic.
+        with tempfile.TemporaryDirectory(prefix=".bjorn-convert-", dir=source.parent) as staging:
+            output = Path(staging) / target.name
+            command = [ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-xerror", "-i", str(source)]
+            if videos:
+                command += ["-map", f"0:{videos[0]['index']}", "-c:v", "copy" if video_ok else "libx264"]
+                if not video_ok: command += ["-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p", "-threads", "2", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2"]
+                if video_ok and videos[0]["codec_name"] == "hevc": command += ["-tag:v", "hvc1"]
+            command += ["-map", "0:a?", "-c:a", "copy" if audio_ok else "aac"]
+            if not audio_ok: command += ["-b:a", "192k"]
+            if subtitles: command += ["-map", "0:s?", "-c:s", "mov_text"]
+            command += ["-map_metadata", "0", "-map_chapters", "0", "-movflags", "+faststart", str(output)]
+            def run(arguments):
+                with tempfile.TemporaryFile() as log:
+                    with subprocess.Popen(arguments, stdout=subprocess.DEVNULL, stderr=log) as process:
+                        while process.poll() is None:
+                            if stopped.wait(0.2):
+                                process.terminate()
+                                try: process.wait(timeout=5)
+                                except subprocess.TimeoutExpired: process.kill(); process.wait()
+                                return False
+                        if process.returncode:
+                            log.seek(0)
+                            raise ValueError(log.read().decode(errors="replace")[-1000:])
+                return True
+            if not run(command): return
+            result = probe(output)
+            if abs(float(result["format"].get("duration", 0)) - duration) > max(1, duration * 0.001): raise ValueError("Duração da conversão não confere")
+            for kind, expected in (("video", len(videos)), ("audio", len(audios)), ("subtitle", len(subtitles))):
+                if sum(s["codec_type"] == kind for s in result["streams"]) != expected: raise ValueError(f"Faixas de {kind} incompletas")
+            self.conversion_status = f"Validando conversão: {source.name}"
+            if not run([ffmpeg, "-nostdin", "-v", "error", "-xerror", "-threads", "2", "-i", str(output), "-map", "0:v?", "-map", "0:a?", "-f", "null", "-"]): return
+            current = source.stat()
+            if stopped.is_set(): return
+            if (current.st_size, current.st_mtime_ns, current.st_ino) != (original.st_size, original.st_mtime_ns, original.st_ino): raise ValueError("Original alterado durante a conversão")
+            if target == source: output.replace(target)
+            else:
+                os.link(output, target)
+                source.unlink()
+            self.library_revision += 1
+            self.conversion_status = f"Compatível com iPhone: {target.name}"
 
     def launch(self, root: Path, settings: dict):
         server_id = settings.get("server_id", "")
@@ -173,7 +266,7 @@ class BjornDaemon:
 
     def status(self):
         settings = self.settings()
-        return {"running": bool(self.process and self.process.poll() is None), "pid": self.process.pid if self.process and self.process.poll() is None else None, "download_status": self.download_status, "download": self.download_state, "library_revision": self.library_revision, "config": {key: settings.get(key, "") for key in ("root_path", "library_name", "server_id", "control_plane_url", "chrome_profile")}}
+        return {"running": bool(self.process and self.process.poll() is None), "pid": self.process.pid if self.process and self.process.poll() is None else None, "download_status": self.download_status, "conversion_status": self.conversion_status, "download": self.download_state, "library_revision": self.library_revision, "config": {key: settings.get(key, "") for key in ("root_path", "library_name", "server_id", "control_plane_url", "chrome_profile")}}
 
     def chrome_profiles(self):
         chrome = Path.home() / "Library" / "Application Support" / "Google" / "Chrome"

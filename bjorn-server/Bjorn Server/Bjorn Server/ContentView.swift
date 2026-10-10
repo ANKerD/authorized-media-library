@@ -14,6 +14,7 @@ private struct Status: Decodable {
     let running: Bool
     let pid: Int?
     let download_status: String
+    let conversion_status: String?
     let download: DownloadState?
     let config: SavedConfiguration
 }
@@ -93,6 +94,7 @@ private final class ServerModel: ObservableObject {
     @Published var includeVideo = false
     @Published var status = "Procurando o daemon local…"
     @Published var download: DownloadState?
+    @Published var conversionStatus = ""
     @Published var chromeProfiles: [ChromeProfile] = []
     @Published var libraryItems: [LibraryItem] = []
     @Published var folderTree: [FolderNode] = []
@@ -119,6 +121,7 @@ private final class ServerModel: ObservableObject {
                 configuration.chrome_profile = state.config.chrome_profile ?? ""
             }
             download = state.download
+            conversionStatus = state.conversion_status ?? ""
             status = state.download_status.isEmpty ? (state.running ? "Biblioteca online" : "Biblioteca parada") : state.download_status
             let profiles: ChromeProfiles = try await request("chrome-profiles")
             chromeProfiles = profiles.profiles
@@ -392,6 +395,12 @@ struct ContentView: View {
                 }
             }
 
+            if !model.conversionStatus.isEmpty {
+                Text(model.conversionStatus)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
             statusLine
             if let download = model.download, download.state == "failed" {
                 Button("Tentar novamente") { model.youtubeURL = download.url; model.mediaKind = download.media_kind ?? "video"; model.includeVideo = download.include_video ?? false; Task { await model.download() } }

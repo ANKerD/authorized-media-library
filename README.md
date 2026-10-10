@@ -21,6 +21,14 @@ Após atualizar o código, execute o app macOS e escolha **Instalar / atualizar 
 
 > O daemon roda como LaunchAgent do usuário para manter o acesso ao Keychain. O macOS pode restringir pastas protegidas, como `Documentos`, quando acessadas por processos em segundo plano. Para funcionamento sem intervenção, mantenha a biblioteca em uma pasta não protegida pelo TCC (por exemplo `~/Bjorn Media`) ou conceda acesso ao interpretador do Bjorn quando o macOS solicitar.
 
+### Compatibilidade automática com iPhone
+
+O daemon verifica arquivos novos e existentes na pasta de mídia, inclusive os copiados pelo Finder. Após o arquivo ficar estável por pelo menos 10 segundos, processa uma conversão por vez com `ffmpeg` e `ffprobe` instalados no sistema. Vídeos incompatíveis viram MP4; áudio incompatível vira M4A. H.264/HEVC e AAC compatíveis são reaproveitados; os demais codecs são convertidos para H.264/AAC. O MP4 usa `faststart` para streaming.
+
+A saída temporária fica oculta na própria pasta. Antes de substituir o original, o daemon verifica duração, quantidade de faixas e decodifica todo o vídeo/áudio para detectar erros. Só então publica a saída e remove o original. A mudança é propagada pela sincronização normal; cópias antigas baixadas no celular precisam ser substituídas pelo novo item. A conversão exige espaço temporário adicional e pode consumir CPU. O estado aparece na biblioteca do Bjorn Server.
+
+Falhas, conflitos de nome e alterações no original durante a conversão preservam o original e mostram um erro. Legendas de texto são convertidas para `mov_text` (estilos ASS/SSA podem mudar); legendas de imagem e múltiplas faixas de vídeo exigem tratamento manual para não descartar conteúdo. Arquivos que falharam são tentados novamente após serem alterados ou ao reiniciar o serviço.
+
 ### Fallback remoto pelo Cloud Run
 
 O relay é automático para um Bjorn Client provisionado: o app tenta Bonjour primeiro e consulta o Cloud Run quando a descoberta local falha. O Mac só abre uma conexão WebSocket **de saída**; não exponha a porta `8081` na internet.
