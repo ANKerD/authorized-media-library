@@ -237,6 +237,9 @@ struct ContentView: View {
     @State private var playbackQueue: [MediaItem] = []
     @State private var playbackQueueIndex = 0
     @State private var shuffleMusic = false
+    @State private var queueSwipeID: String?
+    @State private var queueSwipeOffset: CGFloat = 0
+    @State private var queueSwipeArmed = false
     @State private var showsLandscapeControls = true
     @State private var landscapeControlsID = UUID()
     @State private var showsAudioControls = true
@@ -895,23 +898,27 @@ struct ContentView: View {
         let download = cache.downloadStatus(for: item)
         let isDownloaded = cache.localURL(for: item) != nil
         let isPlaying = playingItem?.id == item.id
-        return HStack(alignment: .top, spacing: 8) {
-            Button {
-                if isPlaying { togglePlayback() }
-                else { Task { await startPlaybackQueue(with: item) } }
-            } label: { mediaDetails(item, download) }
-            .buttonStyle(.plain)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .accessibilityLabel(isPlaying ? "Pausar ou retomar \(item.title)" : isDownloaded ? "Reproduzir \(item.title)" : "Baixar \(item.title)")
-            Image(systemName: "ellipsis.vertical")
-                .foregroundStyle(.tertiary)
-                .font(.title3.weight(.light))
-                .frame(width: 44, height: 44)
+        return ZStack {
+            queueSwipeBackground(for: item)
+            HStack(alignment: .top, spacing: 8) {
+                Button {
+                    if isPlaying { togglePlayback() }
+                    else { Task { await startPlaybackQueue(with: item) } }
+                } label: { mediaDetails(item, download) }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
-                .draggable(item.id)
-                .accessibilityLabel("Arraste para reordenar \(item.title)")
-            mediaAction(item, download)
+                .accessibilityLabel(isPlaying ? "Pausar ou retomar \(item.title)" : isDownloaded ? "Reproduzir \(item.title)" : "Baixar \(item.title)")
+                Image(systemName: "ellipsis.vertical")
+                    .foregroundStyle(.tertiary)
+                    .font(.title3.weight(.light))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+                    .draggable(item.id)
+                    .accessibilityLabel("Arraste para reordenar \(item.title)")
+                mediaAction(item, download)
+            }
+            .offset(x: queueSwipeID == item.id ? queueSwipeOffset : 0)
         }
         .buttonStyle(.borderless)
         .padding(.leading, 8)
@@ -931,6 +938,9 @@ struct ContentView: View {
             reorder(sourceID, before: item)
             return true
         }
+        .simultaneousGesture(DragGesture(minimumDistance: 12)
+            .onChanged { updateQueueSwipe(item, with: $0.translation) }
+            .onEnded { _ in finishQueueSwipe(for: item) })
         .listRowBackground(playingItem?.id == item.id ? BjornDesign.accent.opacity(0.12) : Color.clear)
     }
 
@@ -943,6 +953,54 @@ struct ContentView: View {
         guard let index = contents.firstIndex(where: { $0.id == destination.id }) else { return }
         contents.insert(source, at: index)
         Task { await cache.reorder(contents.map(\.id), folderID: destination.folder_id) }
+    }
+
+    @ViewBuilder
+    private func queueSwipeBackground(for item: MediaItem) -> some View {
+        if queueSwipeID == item.id, queueSwipeOffset != 0 {
+            HStack {
+                if queueSwipeOffset > 0 { Image(systemName: "text.badge.plus").padding(.leading, 20) }
+                Spacer()
+                if queueSwipeOffset < 0 { Image(systemName: "text.badge.plus").padding(.trailing, 20) }
+            }
+            .font(.title3.weight(.medium))
+            .foregroundStyle(.white)
+            .opacity(min(abs(queueSwipeOffset) / 72, 1))
+            .background(BjornDesign.accent)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func canQueueBySwipe(_ item: MediaItem) -> Bool {
+        guard let playingItem else { return playbackQueue.isEmpty }
+        return mediaKind(for: item) == mediaKind(for: playingItem)
+    }
+
+    private func updateQueueSwipe(_ item: MediaItem, with translation: CGSize) {
+        guard canQueueBySwipe(item), abs(translation.width) > max(8, abs(translation.height)) else { return }
+        queueSwipeID = item.id
+        queueSwipeOffset = min(max(translation.width, -96), 96)
+        let armed = abs(translation.width) >= 72
+        if armed && !queueSwipeArmed {
+            #if !os(macOS)
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            #endif
+        }
+        queueSwipeArmed = armed
+    }
+
+    private func finishQueueSwipe(for item: MediaItem) {
+        let shouldQueue = queueSwipeID == item.id && queueSwipeArmed
+        withAnimation(.spring(duration: 0.22)) {
+            queueSwipeID = nil; queueSwipeOffset = 0; queueSwipeArmed = false
+        }
+        guard shouldQueue else { return }
+        if playbackQueue.isEmpty {
+            playbackQueue = [item]; playbackQueueIndex = 0; shuffleMusic = false
+            Task { await playOrStream(item) }
+        } else {
+            addToPlaybackQueue([item])
+        }
     }
 
     private func open(_ item: MediaItem) {
@@ -987,14 +1045,14 @@ struct ContentView: View {
                         .progressViewStyle(.linear)
                         .tint(BjornDesign.accent)
                         .accessibilityLabel(download.expected > 0 ? "Baixando \(Int(Double(download.downloaded) / Double(download.expected) * 100))%" : "Baixando")
-                } else if cache.watchedProgress(for: item) >= 0.9 {
+                } else if mediaKind(for: item) != "music", cache.watchedProgress(for: item) >= 0.9 {
                     Text("Visto")
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(.secondary.opacity(0.12), in: Capsule())
-                } else if cache.watchedProgress(for: item) > 0 {
+                } else if mediaKind(for: item) != "music", cache.watchedProgress(for: item) > 0 {
                     ProgressView(value: cache.watchedProgress(for: item))
                         .progressViewStyle(.linear)
                         .tint(.secondary)
