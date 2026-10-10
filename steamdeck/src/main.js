@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain } = require("electron");
+const { app, BrowserWindow, ipcMain, shell } = require("electron");
 const { Bonjour } = require("bonjour-service");
 const { randomUUID } = require("crypto");
 const { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } = require("fs");
@@ -225,6 +225,7 @@ app.whenReady().then(async () => {
   ipcMain.handle("download:remove", (_, id) => { remove(id); const item = state.items.find((value) => value.id === id); if (item) saveWanted(item.server_id); });
   ipcMain.handle("download:remove-folder", async (_, id) => { const files = descendants(id); files.forEach((item) => remove(item.id)); await Promise.all([...new Set(files.map((item) => item.server_id))].map(saveWanted)); });
   ipcMain.handle("download:prioritize", (_, id) => { queue = [...queue.filter((value) => value !== id), id]; tell(); });
+  ipcMain.handle("document:open", (_, id) => { const file = state.files[id]; return file && existsSync(file.path) ? shell.openPath(file.path) : "Arquivo indisponível"; });
   ipcMain.handle("playback:load", (_, id) => loadProgress(id)); ipcMain.handle("playback:save", (_, id, seconds) => saveProgress(id, seconds)); ipcMain.handle("playback:complete", (_, id) => completed(id));
   ipcMain.handle("library:reorder", async (_, folderID, ids) => {
     const item = state.items.find((value) => value.folder_id === folderID); const route = item && routes.get(item.server_id); if (!item || !route) return;

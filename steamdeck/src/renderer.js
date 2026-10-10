@@ -1,12 +1,13 @@
-const state = { items: [], folders: [], path: [], downloads: {}, queue: [], playing: null, player: null, preload: null, dragging: null, playbackQueue: [], playbackIndex: 0, shuffle: false };
+const state = { items: [], folders: [], path: [], downloads: {}, queue: [], playing: null, player: null, preload: null, dragging: null, playbackQueue: [], playbackIndex: 0, shuffle: false, openDocumentID: null };
 const $ = (selector) => document.querySelector(selector);
 const connection = $("#connection"); const list = $("#list"); const crumbs = $("#crumbs"); const playerBox = $("#player"); const queue = $("#queue"); const notice = $("#notice"); const queueDialog = $("#queueDialog"); const playbackDialog = $("#playbackDialog");
 const icon = (value) => `<button class="icon ${value.className || ""}" title="${value.title}" aria-label="${value.title}">${value.symbol}</button>`;
 const escape = (value) => String(value || "").replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[character]);
 const folderContents = (id) => { const ids = new Set([id]); let changed = true; while (changed) { changed = false; state.folders.forEach((folder) => { if (ids.has(folder.parent_id) && !ids.has(folder.id)) { ids.add(folder.id); changed = true; } }); } return state.items.filter((item) => ids.has(item.folder_id)); };
 const mediaKind = (item) => { let folder = state.folders.find((value) => value.id === item.folder_id); while (folder) { if (folder.media_kind) return folder.media_kind; folder = state.folders.find((value) => value.id === folder.parent_id); } return item.content_type.startsWith("video/") ? "video" : "podcast"; };
+const isReaderDocument = (item) => /\.(pdf|epub|cbz|cbr)$/i.test(item.sort_key);
 const musicQueue = () => state.playbackQueue.length && mediaKind(state.playbackQueue[0]) === "music";
-const canQueue = (item) => !state.playing ? !state.playbackQueue.length : mediaKind(item) === mediaKind(state.playing);
+const canQueue = (item) => !isReaderDocument(item) && (!state.playing ? !state.playbackQueue.length : mediaKind(item) === mediaKind(state.playing));
 const haptic = () => { navigator.vibrate?.(12); navigator.getGamepads?.().forEach((pad) => pad?.vibrationActuator?.playEffect("dual-rumble", { duration: 40, strongMagnitude: .35, weakMagnitude: .35 }).catch(() => {})); };
 const queueItems = (items) => {
   const first = items[0]; if (!first) return;
@@ -82,9 +83,9 @@ function folderRow(folder) {
 
 function mediaRow(item) {
   const unavailable = connection.classList.contains("offline") && !item.localURL; const row = document.createElement("div"); const status = item.status; row.className = `row ${state.playing?.id === item.id ? "playing" : ""} ${unavailable ? "unavailable" : ""}`; row.draggable = !unavailable; row.tabIndex = unavailable ? -1 : 0; row.dataset.controller = "";
-  const thumb = item.thumbnail_id ? `<img src="${escape(item.streamURL?.replace(`/api/media/${item.id}`, `/api/media/${item.thumbnail_id}`))}" />` : item.content_type.startsWith("audio/") ? "♬" : "▶";
+  const thumb = item.thumbnail_id ? `<img src="${escape(item.streamURL?.replace(`/api/media/${item.id}`, `/api/media/${item.thumbnail_id}`))}" />` : isReaderDocument(item) ? "▤" : item.content_type.startsWith("audio/") ? "♬" : "▶";
   const action = unavailable ? "" : status.state === "downloaded" ? icon({ title: "Remover download", symbol: "⌫" }) : status.state === "downloading" || status.state === "queued" ? icon({ title: status.state === "downloading" ? "Baixando" : "Na fila", symbol: "↻", className: "spinning" }) : icon({ title: status.state === "failed" ? "Tentar novamente" : "Baixar", symbol: status.state === "failed" ? "⇩̸" : "⇩" });
-  row.innerHTML = `<div class="swipe-queue">${queueIcon()}<span></span>${queueIcon()}</div><div class="row-content"><div class="thumb">${thumb}</div><div class="details"><div class="title">${escape(item.title)}</div><div class="sub">${unavailable ? "Indisponível offline" : statusLabel(status)}</div>${unavailable ? "" : progress(status)}</div>${unavailable ? "" : `<button class="icon" data-playback title="Adicionar à fila" aria-label="Adicionar à fila">＋</button><button class="icon" aria-label="Ordenar">⋮</button>`}${action}</div>`;
+  row.innerHTML = `<div class="swipe-queue">${queueIcon()}<span></span>${queueIcon()}</div><div class="row-content"><div class="thumb">${thumb}</div><div class="details"><div class="title">${escape(item.title)}</div><div class="sub">${unavailable ? "Indisponível offline" : isReaderDocument(item) ? "Leitor padrão do sistema" : statusLabel(status)}</div>${unavailable ? "" : progress(status)}</div>${unavailable || isReaderDocument(item) ? "" : `<button class="icon" data-playback title="Adicionar à fila" aria-label="Adicionar à fila">＋</button><button class="icon" aria-label="Ordenar">⋮</button>`}${action}</div>`;
   if (unavailable) return row;
   let swiped = false; row.onclick = (event) => { if (swiped) { swiped = false; return; } if (!event.target.closest("button")) startQueue(item); };
   row.onkeydown = (event) => { if (["Enter", " "].includes(event.key)) { event.preventDefault(); startQueue(item); } };
@@ -110,6 +111,11 @@ function installQueueSwipe(row, item, consumed) {
 }
 
 async function play(item) {
+  if (isReaderDocument(item)) {
+    if (item.localURL) return window.bjorn.openDocument(item.id);
+    state.openDocumentID = item.id;
+    return window.bjorn.download(item.id, true);
+  }
   if (state.playing?.id === item.id) { state.player.paused ? state.player.play() : state.player.pause(); return; }
   const url = item.localURL || item.streamURL; if (!url) return;
   if (!item.localURL) window.bjorn.download(item.id, true);
@@ -136,7 +142,7 @@ function fillSettings(value) { ["manualServer", "cloudURLs", "cloudToken", "quot
 $("#save").onclick = async () => { const value = Object.fromEntries(["manualServer", "cloudURLs", "cloudToken", "quotaGB"].map((key) => [key, $(`#${key}`).value])); value.autoSync = $("#autoSync").checked; await window.bjorn.saveSettings(value); notice.textContent = "Configuração salva"; refresh(); };
 $("#closeQueue").onclick = () => queueDialog.close();
 $("#closePlayback").onclick = () => playbackDialog.close();
-window.bjorn.onDownload((update) => { state.downloads = update.downloads; state.queue = update.queue || []; state.items = state.items.map((item) => ({ ...item, localURL: update.localURLs[item.id] || null, status: update.localURLs[item.id] ? { state: "downloaded" } : update.downloads[item.id] || { state: "notDownloaded" } })); render(); if (queueDialog.open) openQueue(); });
+window.bjorn.onDownload((update) => { state.downloads = update.downloads; state.queue = update.queue || []; state.items = state.items.map((item) => ({ ...item, localURL: update.localURLs[item.id] || null, status: update.localURLs[item.id] ? { state: "downloaded" } : update.downloads[item.id] || { state: "notDownloaded" } })); const id = state.openDocumentID; if (id && update.localURLs[id]) { state.openDocumentID = null; window.bjorn.openDocument(id); } render(); if (queueDialog.open) openQueue(); });
 window.addEventListener("gamepadconnected", () => { notice.textContent = "Controle conectado · A seleciona · B volta"; });
 window.addEventListener("gamepaddisconnected", () => { notice.textContent = "Controle desconectado"; gamepad.buttons = []; gamepad.vertical = 0; });
 pollGamepad();

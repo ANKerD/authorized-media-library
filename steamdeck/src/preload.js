@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld("bjorn", {
   remove: (id) => ipcRenderer.invoke("download:remove", id),
   removeFolder: (id) => ipcRenderer.invoke("download:remove-folder", id),
   prioritize: (id) => ipcRenderer.invoke("download:prioritize", id),
+  openDocument: (id) => ipcRenderer.invoke("document:open", id),
   reorder: (folderID, ids) => ipcRenderer.invoke("library:reorder", folderID, ids),
   progress: (id) => ipcRenderer.invoke("playback:load", id),
   saveProgress: (id, seconds) => ipcRenderer.invoke("playback:save", id, seconds),

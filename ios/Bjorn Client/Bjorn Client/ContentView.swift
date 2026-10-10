@@ -258,6 +258,7 @@ struct ContentView: View {
     @State private var selectedQuotaGB = 0
     @State private var showsDownloadQueue = false
     @State private var playWhenReadyID: String?
+    @State private var openWhenReadyID: String?
     @Environment(\.scenePhase) private var scenePhase
 
     private var effectiveCloudToken: String { cloudToken.isEmpty ? Self.bundledTunnelToken : cloudToken }
@@ -281,14 +282,23 @@ struct ContentView: View {
         }
         .tint(BjornDesign.accent)
         .onChange(of: cache.downloads) { _ in
-            guard let id = playWhenReadyID, let item = cache.items.first(where: { $0.id == id }) else { return }
-            switch cache.downloadStatus(for: item).state {
-            case .downloaded:
-                playWhenReadyID = nil
-                Task { await play(item) }
-            case .failed:
-                playWhenReadyID = nil
-            default: break
+            if let id = playWhenReadyID, let item = cache.items.first(where: { $0.id == id }) {
+                switch cache.downloadStatus(for: item).state {
+                case .downloaded:
+                    playWhenReadyID = nil
+                    Task { await play(item) }
+                case .failed: playWhenReadyID = nil
+                default: break
+                }
+            }
+            if let id = openWhenReadyID, let item = cache.items.first(where: { $0.id == id }) {
+                switch cache.downloadStatus(for: item).state {
+                case .downloaded:
+                    openWhenReadyID = nil
+                    openInReader(cache.localURL(for: item)!)
+                case .failed: openWhenReadyID = nil
+                default: break
+                }
             }
         }
         .confirmationDialog("Remover download?", item: $removalItem, titleVisibility: .visible) { item in
@@ -905,7 +915,7 @@ struct ContentView: View {
             HStack(alignment: .top, spacing: 8) {
                 Button {
                     if isPlaying { togglePlayback() }
-                    else { Task { await startPlaybackQueue(with: item) } }
+                    else { open(item) }
                 } label: { mediaDetails(item, download) }
                 .buttonStyle(.plain)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -932,8 +942,8 @@ struct ContentView: View {
         .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
         .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
         .contextMenu {
-            Button { open(item) } label: { Label("Abrir", systemImage: "play.fill") }
-            Button { addToPlaybackQueue([item]) } label: { Label("Adicionar à fila", systemImage: "text.badge.plus") }
+            Button { open(item) } label: { Label(isReaderDocument(item) ? "Abrir no leitor" : "Abrir", systemImage: isReaderDocument(item) ? "doc" : "play.fill") }
+            if !isReaderDocument(item) { Button { addToPlaybackQueue([item]) } label: { Label("Adicionar à fila", systemImage: "text.badge.plus") } }
             Button { Task { await cache.download(item, allowsCellular: true, overrideManualRemoval: true) } } label: { Label("Baixar arquivo", systemImage: "arrow.down.to.line") }
             Button { requestBulkDownload(downloadsStarting(at: item)) } label: { Label("Baixar este e todos os arquivos adiante", systemImage: "arrow.down.to.line.compact") }
         }
@@ -976,6 +986,7 @@ struct ContentView: View {
     }
 
     private func canQueueBySwipe(_ item: MediaItem) -> Bool {
+        guard !isReaderDocument(item) else { return false }
         guard let playingItem else { return playbackQueue.isEmpty }
         return mediaKind(for: item) == mediaKind(for: playingItem)
     }
@@ -1008,8 +1019,26 @@ struct ContentView: View {
     }
 
     private func open(_ item: MediaItem) {
+        if isReaderDocument(item) {
+            if let url = cache.localURL(for: item) { openInReader(url) }
+            else {
+                openWhenReadyID = item.id
+                Task { await cache.download(item, allowsCellular: true, overrideManualRemoval: true, priority: true) }
+            }
+            return
+        }
         if playingItem?.id == item.id { togglePlayback() }
         else { Task { await startPlaybackQueue(with: item) } }
+    }
+
+    private func isReaderDocument(_ item: MediaItem) -> Bool { ["pdf", "epub", "cbz", "cbr"].contains(URL(fileURLWithPath: item.sort_key).pathExtension.lowercased()) }
+
+    private func openInReader(_ url: URL) {
+        #if os(macOS)
+        NSWorkspace.shared.open(url)
+        #else
+        UIApplication.shared.open(url)
+        #endif
     }
 
     private func downloadsStarting(at item: MediaItem) -> [MediaItem] {
@@ -1037,6 +1066,7 @@ struct ContentView: View {
     private func mediaDetails(_ item: MediaItem, _ download: DownloadStatus) -> some View {
         HStack(alignment: .top, spacing: 12) {
             if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill() } placeholder: { Color.secondary.opacity(0.1) }.frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
+            else if isReaderDocument(item) { Image(systemName: "doc.text").foregroundStyle(.secondary).frame(width: 44, height: 44).background(.quaternary, in: RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
             else if item.content_type.hasPrefix("video/"), let preview = cache.previewURL(for: item) { VideoPreview(url: preview).frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
             else { Image(systemName: item.content_type.hasPrefix("audio/") ? "waveform" : "film").foregroundStyle(.secondary).frame(width: 44, height: 44).background(.quaternary, in: RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
             VStack(alignment: .leading, spacing: 3) {
