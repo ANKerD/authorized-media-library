@@ -4,7 +4,7 @@ contextBridge.exposeInMainWorld("bjorn", {
   load: () => ipcRenderer.invoke("library:load"),
   settings: () => ipcRenderer.invoke("settings:get"),
   saveSettings: (value) => ipcRenderer.invoke("settings:save", value),
-  download: (id) => ipcRenderer.invoke("download:start", id),
+  download: (id, priority = false) => ipcRenderer.invoke("download:start", id, priority),
   downloadFolder: (id) => ipcRenderer.invoke("download:folder", id),
   remove: (id) => ipcRenderer.invoke("download:remove", id),
   removeFolder: (id) => ipcRenderer.invoke("download:remove-folder", id),

@@ -1097,11 +1097,11 @@ struct ContentView: View {
     private func stream(_ item: MediaItem) async {
         guard let url = try? cache.streamingURL(for: item) else {
             playWhenReadyID = item.id
-            await cache.download(item, allowsCellular: true, overrideManualRemoval: true)
+            await cache.download(item, allowsCellular: true, overrideManualRemoval: true, priority: true)
             return
         }
+        Task { await cache.download(item, allowsCellular: true, overrideManualRemoval: true, priority: true) }
         await play(item, url: url)
-        await cache.download(item, allowsCellular: true, overrideManualRemoval: true)
     }
 
     private func playOrStream(_ item: MediaItem) async {

@@ -111,7 +111,7 @@ function installQueueSwipe(row, item, consumed) {
 async function play(item) {
   if (state.playing?.id === item.id) { state.player.paused ? state.player.play() : state.player.pause(); return; }
   const url = item.localURL || item.streamURL; if (!url) return;
-  if (!item.localURL) window.bjorn.download(item.id);
+  if (!item.localURL) window.bjorn.download(item.id, true);
   state.player?.pause(); state.preload?.remove(); const tag = item.content_type.startsWith("audio/") ? "audio" : "video"; let resume = 0;
   playerBox.hidden = false; playerBox.innerHTML = `<div><${tag} controls preload="auto"></${tag}></div><div class="now"><h1>${escape(item.title)}</h1><p>${item.content_type.startsWith("audio/") ? "Áudio" : "Vídeo"}${item.localURL ? " · Disponível offline" : " · Streaming enquanto baixa"}</p><input class="time" type="range" min="0" max="1" step=".001" value="0" /><div class="controls"><button class="toggle">⏯</button><button class="playback-list" aria-label="Fila de reprodução">☷</button><input class="speed-slider" type="range" min=".5" max="4" step=".05" value="1" aria-label="Velocidade" /><div class="speed">${[1, 1.5, 2, 3, 4].map((rate) => `<button data-rate="${rate}">${rate}x</button>`).join("")}</div></div></div>`;
   const media = playerBox.querySelector(tag); state.playing = item; state.player = media; media.src = url; const slider = playerBox.querySelector(".time"); const playback = { lastSaved: 0 };

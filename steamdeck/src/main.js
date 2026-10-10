@@ -22,7 +22,7 @@ const dataFile = (name) => join(app.getPath("userData"), name);
 const baseSettings = () => ({ cloudURLs: cloudDefault, cloudToken: "", manualServer: "", quotaGB: 0, autoSync: true, libraryPath: join(app.getPath("downloads"), "Bjorn") });
 const baseState = () => ({ deviceID: randomUUID(), items: [], folders: [], files: {}, wanted: [], removed: [], downloads: {}, progress: {} });
 const save = () => { writeJSON(dataFile("settings.json"), settings); writeJSON(dataFile("state.json"), state); };
-const tell = () => window?.webContents.send("download:progress", { downloads: state.downloads, localURLs: Object.fromEntries(Object.entries(state.files).filter(([, file]) => existsSync(file.path)).map(([id]) => [id, localURL(id)])), queue, active: [...active] });
+const tell = () => window?.webContents.send("download:progress", { downloads: state.downloads, localURLs: Object.fromEntries(Object.entries(state.files).filter(([, file]) => existsSync(file.path)).map(([id]) => [id, localURL(id)])), queue: [...queue].reverse(), active: [...active] });
 const trim = (value) => String(value || "").replace(/\/$/, "");
 const cloudBases = () => settings.cloudURLs.split(/[\s,]+/).map(trim).filter((value) => value.startsWith("https://"));
 const request = async (url, options = {}) => {
@@ -127,12 +127,18 @@ async function load() {
     for (const id of routes.keys()) await remoteWanted(id);
     save(); if (settings.autoSync) for (const id of state.wanted) start(id);
   }
-  return { items: state.items.map(serialiseItem), folders: state.folders, online: catalogues.length > 0, transport: [...routes.values()].every((route) => route.tunnel) ? "web" : "local", settings, queue, downloads: state.downloads };
+  return { items: state.items.map(serialiseItem), folders: state.folders, online: catalogues.length > 0, transport: [...routes.values()].every((route) => route.tunnel) ? "web" : "local", settings, queue: [...queue].reverse(), downloads: state.downloads };
 }
 
-function start(id) {
+function start(id, priority = false) {
   const item = state.items.find((value) => value.id === id);
-  if (!item || downloaded(item) || active.has(id) || queue.includes(id)) return;
+  if (!item || downloaded(item) || active.has(id)) return;
+  const queued = queue.indexOf(id);
+  if (queued >= 0) {
+    if (priority) queue.push(queue.splice(queued, 1)[0]);
+    tell();
+    return;
+  }
   state.removed = state.removed.filter((value) => value !== id);
   if (!state.wanted.includes(id)) state.wanted.push(id);
   state.downloads[id] = { state: "queued", downloaded: 0, expected: 0 }; queue.push(id); save(); tell(); pump();
@@ -140,7 +146,7 @@ function start(id) {
 
 async function pump() {
   while (active.size < maximumDownloads && queue.length) {
-    const id = queue.shift(); active.add(id); const item = state.items.find((value) => value.id === id);
+    const id = queue.pop(); active.add(id); const item = state.items.find((value) => value.id === id);
     if (!item) { active.delete(id); continue; }
     download(item).finally(() => { active.delete(id); save(); tell(); pump(); });
   }
@@ -214,11 +220,11 @@ app.whenReady().then(async () => {
   ipcMain.handle("settings:get", () => settings);
   ipcMain.handle("settings:save", (_, value) => { settings = { ...settings, ...value, cloudURLs: String(value.cloudURLs || "").trim() }; save(); return settings; });
   ipcMain.handle("library:load", load);
-  ipcMain.handle("download:start", (_, id) => start(id));
+  ipcMain.handle("download:start", (_, id, priority = false) => start(id, priority));
   ipcMain.handle("download:folder", (_, id) => descendants(id).forEach((item) => start(item.id)));
   ipcMain.handle("download:remove", (_, id) => { remove(id); const item = state.items.find((value) => value.id === id); if (item) saveWanted(item.server_id); });
   ipcMain.handle("download:remove-folder", async (_, id) => { const files = descendants(id); files.forEach((item) => remove(item.id)); await Promise.all([...new Set(files.map((item) => item.server_id))].map(saveWanted)); });
-  ipcMain.handle("download:prioritize", (_, id) => { queue = [id, ...queue.filter((value) => value !== id)]; tell(); });
+  ipcMain.handle("download:prioritize", (_, id) => { queue = [...queue.filter((value) => value !== id), id]; tell(); });
   ipcMain.handle("playback:load", (_, id) => loadProgress(id)); ipcMain.handle("playback:save", (_, id, seconds) => saveProgress(id, seconds)); ipcMain.handle("playback:complete", (_, id) => completed(id));
   ipcMain.handle("library:reorder", async (_, folderID, ids) => {
     const item = state.items.find((value) => value.folder_id === folderID); const route = item && routes.get(item.server_id); if (!item || !route) return;

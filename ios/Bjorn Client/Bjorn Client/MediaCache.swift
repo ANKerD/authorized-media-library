@@ -231,12 +231,12 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         }
     }
 
-    func download(_ item: MediaItem, allowsCellular: Bool, overrideManualRemoval: Bool = false) async {
+    func download(_ item: MediaItem, allowsCellular: Bool, overrideManualRemoval: Bool = false, priority: Bool = false) async {
         guard !manuallyRemoved.contains(item.id) || overrideManualRemoval else { return }
         if overrideManualRemoval { manuallyRemoved.remove(item.id); saveManualRemovals() }
         desiredDownloads.insert(item.id); saveDesiredDownloads()
         await saveDesiredDownloadsToServer()
-        enqueue([item], allowsCellular: allowsCellular)
+        enqueue([item], allowsCellular: allowsCellular, priority: priority)
     }
 
     func reorder(_ mediaIDs: [String], folderID: String?) async {
@@ -305,7 +305,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         desiredDownloads.remove(item.id); saveDesiredDownloads()
         Task { await saveDesiredDownloadsToServer() }
         downloadQueue.removeAll { $0.item.id == item.id }
-        queuedDownloads = downloadQueue.map(\.item)
+        refreshQueuedDownloads()
         [wifiSession, cellularSession].forEach { session in session?.getAllTasks { tasks in tasks.filter { $0.taskDescription == item.id }.forEach { $0.cancel() } } }
         removeCachedFile(item.id); saveMetadata()
     }
@@ -316,8 +316,9 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
     func prioritize(_ item: MediaItem) {
         guard let index = downloadQueue.firstIndex(where: { $0.item.id == item.id }) else { return }
-        downloadQueue.insert(downloadQueue.remove(at: index), at: 0)
-        queuedDownloads = downloadQueue.map(\.item)
+        let request = downloadQueue.remove(at: index)
+        downloadQueue.append(request)
+        refreshQueuedDownloads()
     }
 
     func resumePosition(for item: MediaItem) async -> Double {
@@ -409,19 +410,28 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         }
     }
 
-    private func enqueue(_ items: [MediaItem], allowsCellular: Bool) {
-        for item in items where localURL(for: item) == nil && downloads[item.id]?.state != .downloading && !downloadQueue.contains(where: { $0.item.id == item.id }) {
+    private func enqueue(_ items: [MediaItem], allowsCellular: Bool, priority: Bool = false) {
+        for item in items where localURL(for: item) == nil && downloads[item.id]?.state != .downloading {
+            if let index = downloadQueue.firstIndex(where: { $0.item.id == item.id }) {
+                if priority {
+                    let request = downloadQueue.remove(at: index)
+                    downloadQueue.append(request)
+                }
+                continue
+            }
             downloads[item.id] = DownloadStatus(state: .queued)
             downloadQueue.append(DownloadRequest(item: item, allowsCellular: allowsCellular))
         }
-        queuedDownloads = downloadQueue.map(\.item)
+        refreshQueuedDownloads()
         startNextDownloads()
     }
 
+    private func refreshQueuedDownloads() { queuedDownloads = downloadQueue.reversed().map(\.item) }
+
     private func startNextDownloads() {
         while activeDownloadIDs.count < maxConcurrentDownloads, !downloadQueue.isEmpty {
-            let request = downloadQueue.removeFirst()
-            queuedDownloads = downloadQueue.map(\.item)
+            let request = downloadQueue.removeLast()
+            refreshQueuedDownloads()
             do {
                 let task = (request.allowsCellular ? cellularSession : wifiSession).downloadTask(with: try mediaURL(for: request.item))
                 task.taskDescription = request.item.id
@@ -539,7 +549,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             .subtracting(ids)
         guard !stale.isEmpty else { return false }
         downloadQueue.removeAll { stale.contains($0.item.id) }
-        queuedDownloads = downloadQueue.map(\.item)
+        refreshQueuedDownloads()
         activeDownloadIDs.subtract(stale)
         [wifiSession, cellularSession].forEach { session in session?.getAllTasks { tasks in tasks.filter { $0.taskDescription.map(stale.contains) == true }.forEach { $0.cancel() } } }
         for id in stale {
