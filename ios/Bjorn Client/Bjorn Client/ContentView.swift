@@ -234,6 +234,9 @@ struct ContentView: View {
     @State private var showsSpeedPicker = false
     @State private var showsSpeedValue = false
     @State private var showsPlaylist = false
+    @State private var playbackQueue: [MediaItem] = []
+    @State private var playbackQueueIndex = 0
+    @State private var shuffleMusic = false
     @State private var showsLandscapeControls = true
     @State private var landscapeControlsID = UUID()
     @State private var showsAudioControls = true
@@ -548,12 +551,15 @@ struct ContentView: View {
                 .onAppear { showAudioControls() }
                 .animation(.easeInOut(duration: 0.2), value: showsAudioControls)
                 if showsAudioControls {
-                    Menu {
-                        Picker("Visualizador", selection: $audioVisualizer) {
-                            ForEach(AudioVisualizerStyle.allCases) { style in Label(style.title, systemImage: style.icon).tag(style.rawValue) }
+                    HStack {
+                        playlistButton()
+                        Menu {
+                            Picker("Visualizador", selection: $audioVisualizer) {
+                                ForEach(AudioVisualizerStyle.allCases) { style in Label(style.title, systemImage: style.icon).tag(style.rawValue) }
+                            }
+                        } label: {
+                            Label("Visualizador", systemImage: (AudioVisualizerStyle(rawValue: audioVisualizer) ?? .aurora).icon)
                         }
-                    } label: {
-                        Label("Visualizador", systemImage: (AudioVisualizerStyle(rawValue: audioVisualizer) ?? .aurora).icon)
                     }
                 }
                 #if targetEnvironment(simulator)
@@ -664,15 +670,39 @@ struct ContentView: View {
 
     private func playlistButton() -> some View {
         Button { showsPlaylist = true } label: {
-            BjornActionLabel(title: "Lista", icon: "list.bullet")
+            BjornActionLabel(title: "Fila", icon: "list.bullet")
         }
-        .accessibilityLabel("Abrir playlist")
+        .accessibilityLabel("Abrir fila de reprodução")
     }
 
     private var playlistPicker: some View {
         NavigationStack {
-            List { ForEach(cache.items) { mediaRow($0) } }
-                .navigationTitle("Playlist")
+            List {
+                if isMusicQueue {
+                    Button { toggleShuffle() } label: {
+                        Label(shuffleMusic ? "Ordem aleatória ativada" : "Ordem aleatória", systemImage: shuffleMusic ? "shuffle.circle.fill" : "shuffle")
+                    }
+                }
+                if playbackQueue.isEmpty {
+                    ContentUnavailableView("Fila vazia", systemImage: "list.bullet", description: Text("Abra uma mídia para começar a reprodução."))
+                } else {
+                    ForEach(Array(playbackQueue.enumerated()), id: \.element.id) { index, item in
+                        Button {
+                            playbackQueueIndex = index
+                            Task { await playOrStream(item) }
+                        } label: {
+                            HStack {
+                                Text("\(index + 1)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                Text(item.title).lineLimit(2)
+                                Spacer()
+                                if playingItem?.id == item.id { Image(systemName: "speaker.wave.2.fill").foregroundStyle(BjornDesign.accent) }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+                .navigationTitle("Fila de reprodução")
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("OK") { showsPlaylist = false } } }
         }
     }
@@ -837,6 +867,7 @@ struct ContentView: View {
             }
             Menu {
                 Button { folderPath.append(folder) } label: { Label("Abrir", systemImage: "folder") }
+                Button { addToPlaybackQueue(folderContents(in: folder)) } label: { Label("Adicionar conteúdos à fila", systemImage: "text.badge.plus") }
                 if !allContentsScheduled { Button { requestBulkDownload(contents) } label: { Label("Baixar tudo", systemImage: "arrow.down.to.line") } }
                 if downloadedCount > 0 { Button(role: .destructive) { removalFolder = folder } label: { Label("Remover downloads", systemImage: "trash") } }
             } label: { Image(systemName: "ellipsis.vertical").foregroundStyle(.tertiary).frame(width: 44, height: 44) }
@@ -867,7 +898,7 @@ struct ContentView: View {
         return HStack(alignment: .top, spacing: 8) {
             Button {
                 if isPlaying { togglePlayback() }
-                else { Task { await playOrStream(item) } }
+                else { Task { await startPlaybackQueue(with: item) } }
             } label: { mediaDetails(item, download) }
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -891,6 +922,7 @@ struct ContentView: View {
         .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
         .contextMenu {
             Button { open(item) } label: { Label("Abrir", systemImage: "play.fill") }
+            Button { addToPlaybackQueue([item]) } label: { Label("Adicionar à fila", systemImage: "text.badge.plus") }
             Button { Task { await cache.download(item, allowsCellular: true, overrideManualRemoval: true) } } label: { Label("Baixar arquivo", systemImage: "arrow.down.to.line") }
             Button { requestBulkDownload(downloadsStarting(at: item)) } label: { Label("Baixar este e todos os arquivos adiante", systemImage: "arrow.down.to.line.compact") }
         }
@@ -915,7 +947,7 @@ struct ContentView: View {
 
     private func open(_ item: MediaItem) {
         if playingItem?.id == item.id { togglePlayback() }
-        else { Task { await playOrStream(item) } }
+        else { Task { await startPlaybackQueue(with: item) } }
     }
 
     private func downloadsStarting(at item: MediaItem) -> [MediaItem] {
@@ -1017,6 +1049,52 @@ struct ContentView: View {
         else { await play(item) }
     }
 
+    private func mediaKind(for item: MediaItem) -> String {
+        var folder = cache.folders.first { $0.id == item.folder_id }
+        while let current = folder {
+            if let kind = current.media_kind { return kind }
+            folder = cache.folders.first { $0.id == current.parent_id }
+        }
+        return item.content_type.hasPrefix("video/") ? "video" : "podcast"
+    }
+
+    private var isMusicQueue: Bool { playbackQueue.first.map { mediaKind(for: $0) == "music" } ?? false }
+
+    private func startPlaybackQueue(with item: MediaItem) async {
+        let kind = mediaKind(for: item)
+        let siblings = cache.items.filter { $0.folder_id == item.folder_id && mediaKind(for: $0) == kind }
+        guard kind == "music", let index = siblings.firstIndex(where: { $0.id == item.id }) else {
+            playbackQueue = [item]; playbackQueueIndex = 0; shuffleMusic = false
+            await playOrStream(item)
+            return
+        }
+        playbackQueue = Array(siblings[index...]); playbackQueueIndex = 0
+        if shuffleMusic { shuffleRemaining() }
+        await playOrStream(item)
+    }
+
+    private func addToPlaybackQueue(_ items: [MediaItem]) {
+        guard let first = items.first else { return }
+        let kind = mediaKind(for: first)
+        let additions = items.filter { mediaKind(for: $0) == kind }
+        if playbackQueue.isEmpty || playbackQueue.contains(where: { mediaKind(for: $0) != kind }) {
+            playbackQueue = additions; playbackQueueIndex = 0; shuffleMusic = false
+        } else {
+            playbackQueue.append(contentsOf: additions.filter { candidate in !playbackQueue.contains { $0.id == candidate.id } })
+        }
+    }
+
+    private func toggleShuffle() {
+        guard isMusicQueue else { return }
+        shuffleMusic.toggle()
+        if shuffleMusic { shuffleRemaining() }
+    }
+
+    private func shuffleRemaining() {
+        guard playbackQueueIndex + 1 < playbackQueue.count else { return }
+        playbackQueue.replaceSubrange((playbackQueueIndex + 1)..., with: playbackQueue.dropFirst(playbackQueueIndex + 1).shuffled())
+    }
+
     private func togglePlayback() {
         guard let player else { return }
         if player.timeControlStatus != .paused { player.pause(); savePosition() }
@@ -1074,8 +1152,9 @@ struct ContentView: View {
     }
 
     private func nextPlayableItem(after item: MediaItem) -> MediaItem? {
-        guard let index = cache.items.firstIndex(where: { $0.id == item.id }) else { return nil }
-        return cache.items.dropFirst(index + 1).first { cache.playbackURL(for: $0) != nil }
+        guard let index = playbackQueue.firstIndex(where: { $0.id == item.id }), index + 1 < playbackQueue.count else { return nil }
+        playbackQueueIndex = index + 1
+        return playbackQueue[playbackQueueIndex]
     }
 
     private func preloadNext(after item: MediaItem) {
@@ -1125,7 +1204,9 @@ struct ContentView: View {
             return .success
         }
         commands.previousTrackCommand.addTarget { _ in
-            guard let item = playingItem, let index = cache.items.firstIndex(where: { $0.id == item.id }), let previous = cache.items[..<index].last(where: { cache.playbackURL(for: $0) != nil }) else { return .commandFailed }
+            guard let item = playingItem, let index = playbackQueue.firstIndex(where: { $0.id == item.id }), index > 0 else { return .commandFailed }
+            let previous = playbackQueue[index - 1]
+            playbackQueueIndex = index - 1
             Task { await playOrStream(previous) }
             return .success
         }

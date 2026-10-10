@@ -36,6 +36,11 @@ class OrderInput(BaseModel):
     media_ids: list[str]
 
 
+class FolderMediaKindInput(BaseModel):
+    path: str
+    media_kind: str
+
+
 class CloudTunnel:
     def __init__(self, settings: Settings, handler): self.settings, self.handler = settings, handler
 
@@ -79,16 +84,26 @@ def create_app(settings: Settings) -> FastAPI:
         temporary = target.with_suffix(".tmp")
         temporary.write_text(json.dumps(value)); temporary.replace(target)
 
+    def folder_media_kinds():
+        try: return json.loads((settings.root / ".bjorn-folder-media-kinds.json").read_text())
+        except (OSError, json.JSONDecodeError): return {}
+
+    def save_folder_media_kinds(value):
+        target = settings.root / ".bjorn-folder-media-kinds.json"
+        temporary = target.with_suffix(".tmp")
+        temporary.write_text(json.dumps(value)); temporary.replace(target)
+
     def addresses():
         return list({sockaddr[0] for *_, sockaddr in socket.getaddrinfo(socket.gethostname(), None) if not sockaddr[0].startswith(("127.", "::1"))}) or ["127.0.0.1"]
 
     def catalog():
         media, folders = [], {}
+        kinds = folder_media_kinds()
         def add_folder(folder: Path):
             if folder == Path("."): return
             folder_id = sha256(f"{node_id}:{folder}".encode()).hexdigest()
             parent = folder.parent
-            folders[folder_id] = {"id": folder_id, "name": folder.name, "parent_id": None if parent == Path(".") else sha256(str(parent).encode()).hexdigest()}
+            folders[folder_id] = {"id": folder_id, "name": folder.name, "parent_id": None if parent == Path(".") else sha256(f"{node_id}:{parent}".encode()).hexdigest(), "media_kind": kinds.get(str(folder))}
 
         for path in settings.root.rglob("*"):
             relative = path.relative_to(settings.root)
@@ -114,6 +129,14 @@ def create_app(settings: Settings) -> FastAPI:
         if expected != set(payload.media_ids) or len(payload.media_ids) != len(expected): raise HTTPException(422, "invalid media order")
         value = orders(); value[folder] = payload.media_ids; save_orders(value)
 
+    def update_folder_media_kind(payload: FolderMediaKindInput):
+        if payload.media_kind not in {"video", "podcast", "music"}: raise HTTPException(422, "invalid media kind")
+        folder = Path(payload.path)
+        if folder.is_absolute() or any(part in {"", ".", ".."} or part.startswith(".") for part in folder.parts): raise HTTPException(422, "invalid folder")
+        target = (settings.root / folder).resolve()
+        if not target.is_relative_to(settings.root) or not target.is_dir(): raise HTTPException(404, "folder not found")
+        value = folder_media_kinds(); value[str(folder)] = payload.media_kind; save_folder_media_kinds(value)
+
     async def bytes_body(data: bytes):
         yield data
 
@@ -130,6 +153,9 @@ def create_app(settings: Settings) -> FastAPI:
         path = request["path"]
         if path == "/api/library/order" and request.get("method") == "PUT":
             update_order(OrderInput(**request.get("body", {})))
+            return 200, "application/json", 0, bytes_body(b""), {}
+        if path == "/api/library/folder-media-kind" and request.get("method") == "PUT":
+            update_folder_media_kind(FolderMediaKindInput(**request.get("body", {})))
             return 200, "application/json", 0, bytes_body(b""), {}
         if path == "/api/library":
             media, folders = catalog()
@@ -190,6 +216,11 @@ def create_app(settings: Settings) -> FastAPI:
     @app.put("/api/library/order")
     def reorder_library(payload: OrderInput):
         update_order(payload)
+        return {"ok": True}
+
+    @app.put("/api/library/folder-media-kind")
+    def set_folder_media_kind(payload: FolderMediaKindInput):
+        update_folder_media_kind(payload)
         return {"ok": True}
 
     @app.get("/api/media/{media_id}")

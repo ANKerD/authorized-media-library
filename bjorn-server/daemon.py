@@ -32,7 +32,7 @@ class ConfigInput(BaseModel):
 
 class DownloadInput(BaseModel):
     url: str
-    audio_only: bool = False
+    media_kind: str = "video"
 
 
 class FolderInput(BaseModel):
@@ -213,16 +213,17 @@ class BjornDaemon:
             raise ValueError("O daemon não tem acesso a esta pasta. Em Privacidade e Segurança, conceda Acesso Total ao Disco ao Bjorn Server.")
         return {"items": entries, "tree": tree}
 
-    def download(self, url: str, audio_only=False):
+    def download(self, url: str, media_kind="video"):
         settings = self.settings()
         root = Path(settings.get("root_path", "")).expanduser()
         parsed = urlparse(url)
         if not root.is_dir() or parsed.scheme != "https" or parsed.hostname not in YOUTUBE_HOSTS:
             raise ValueError("Escolha uma pasta de mídia e informe uma URL HTTPS do YouTube.")
+        if media_kind not in {"video", "podcast", "music"}: raise ValueError("Escolha vídeo, podcast ou música.")
         if self.download_state["state"] in {"prefetching", "downloading"}: raise ValueError("Já há um download em andamento.")
         self.download_status = "Identificando conteúdo do YouTube…"
-        self.download_state = {"state": "prefetching", "url": url, "audio_only": audio_only, "message": self.download_status, "progress": 0, "logs": []}
-        threading.Thread(target=self._download, args=(root, url, audio_only), daemon=True).start()
+        self.download_state = {"state": "prefetching", "url": url, "media_kind": media_kind, "audio_only": media_kind != "video", "message": self.download_status, "progress": 0, "logs": []}
+        threading.Thread(target=self._download, args=(root, url, media_kind), daemon=True).start()
 
     def import_classical_top_100(self):
         if self.download_state["state"] in {"prefetching", "downloading"}: raise ValueError("Já há um download em andamento.")
@@ -254,6 +255,14 @@ class BjornDaemon:
             if child.is_file() and child.stem == "__thumb__": continue
             if child.is_dir(): shutil.rmtree(child)
             else: child.unlink()
+
+    def set_folder_media_kind(self, root: Path, folder: Path, media_kind: str):
+        target = root / ".bjorn-folder-media-kinds.json"
+        try: kinds = json.loads(target.read_text())
+        except (OSError, json.JSONDecodeError): kinds = {}
+        kinds[str(folder.relative_to(root))] = media_kind
+        temporary = target.with_suffix(".tmp")
+        temporary.write_text(json.dumps(kinds)); temporary.replace(target)
 
     def normalize_dance_of_death(self, folder: Path, expected_count: int):
         """Keep this known audiobook's filenames stable across replacement downloads."""
@@ -287,6 +296,7 @@ class BjornDaemon:
 
     def _download_classical_top_100(self, root: Path):
         target, staging = root / "Clássicos", root / ".bjorn-classical-top-100"
+        self.set_folder_media_kind(root, target, "music")
         command = self.yt_dlp_command(self.settings().get("chrome_profile", ""), audio_only=True)
         probe = subprocess.run(command + ["--skip-download", "--dump-single-json", CLASSICAL_TOP_100_URL], text=True, capture_output=True)
         try: chapters = json.loads(probe.stdout).get("chapters") or []
@@ -336,7 +346,8 @@ class BjornDaemon:
         self.download_status = "100 músicas clássicas organizadas por compositor."
         self.download_state |= {"state": "completed", "message": self.download_status, "progress": 100, "completed_count": 100}
 
-    def _download(self, root: Path, url: str, audio_only=False):
+    def _download(self, root: Path, url: str, media_kind="video"):
+        audio_only = media_kind != "video"
         profile = self.settings().get("chrome_profile", "")
         try: command = self.yt_dlp_command(profile, audio_only)
         except ValueError as error:
@@ -350,6 +361,7 @@ class BjornDaemon:
             return
         if playlist:
             folder, count = playlist["folder"], playlist["count"]
+            self.set_folder_media_kind(root, folder, media_kind)
             command.extend(["--paths", str(folder), "--output", "%(playlist_index)03d - %(title)s.%(ext)s"])
             media_label = "faixas" if audio_only else "vídeos"
             self.download_state |= {"state": "downloading", "folder": folder.name, "playlist_title": playlist["title"], "playlist_count": count, "completed_count": 0, "items": playlist["items"], "message": f"{playlist['title']} — {count} {media_label} na fila"}
@@ -446,7 +458,7 @@ def stop():
 @app.post("/api/admin/download")
 def download(payload: DownloadInput):
     try:
-        daemon.download(payload.url, payload.audio_only)
+        daemon.download(payload.url, payload.media_kind)
         return daemon.status()
     except ValueError as error:
         raise HTTPException(422, str(error))
