@@ -149,6 +149,47 @@ private struct VideoSurface: UIViewRepresentable {
 }
 #endif
 
+#if os(iOS)
+@MainActor
+private final class ExternalVideoOutput: ObservableObject {
+    static let shared = ExternalVideoOutput()
+    @Published var player: AVPlayer?
+}
+
+@MainActor
+final class ExternalVideoSceneDelegate: NSObject, UIWindowSceneDelegate {
+    var window: UIWindow?
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
+        guard let scene = scene as? UIWindowScene,
+              session.role == .windowExternalDisplayNonInteractive else { return }
+        scene.screen.overscanCompensation = .none
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: ExternalVideoScreen())
+        window.backgroundColor = .black
+        window.isHidden = false
+        self.window = window
+    }
+
+    func sceneDidDisconnect(_ scene: UIScene) {
+        window?.isHidden = true
+        window?.rootViewController = nil
+        window = nil
+    }
+}
+
+struct ExternalVideoScreen: View {
+    @ObservedObject private var output = ExternalVideoOutput.shared
+    var body: some View {
+        ZStack {
+            Color.black
+            if let player = output.player { VideoSurface(player: player) }
+        }
+        .ignoresSafeArea()
+    }
+}
+#endif
+
 private enum AudioVisualizerStyle: String, CaseIterable, Identifiable {
     case aurora, orbit, spectrum
     var id: String { rawValue }
@@ -1278,6 +1319,9 @@ struct ContentView: View {
         player.defaultRate = Float(speed)
         cache.markPlayed(item)
         self.player = player; playingItem = item; playbackSource = url; playbackPosition = position; playbackDuration = 0; lastSavedPosition = position; isBuffering = true
+        #if os(iOS)
+        ExternalVideoOutput.shared.player = item.content_type.hasPrefix("video/") ? player : nil
+        #endif
         playbackQueueIndex = playbackQueue.firstIndex(where: { $0.id == item.id }) ?? 0
         configureRemoteCommands()
         preloadNext(after: item)
