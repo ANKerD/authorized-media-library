@@ -227,6 +227,7 @@ private final class ServerModel: ObservableObject {
 
 struct ContentView: View {
     @StateObject private var model = ServerModel()
+    @AppStorage("completed-download-history-hidden") private var hidesCompletedDownload = false
     @State private var isCreatingFolder = false
     @State private var newFolderName = ""
     @State private var selectedItemPath: String?
@@ -255,6 +256,9 @@ struct ContentView: View {
             Button("Apagar", role: .destructive) { if let itemToDelete { Task { await model.delete(itemToDelete) }; selectedItemPath = nil; self.itemToDelete = nil } }
         } message: { Text("Esta ação não pode ser desfeita.") }
         .onChange(of: model.selectedFolder) { _, _ in selectedItemPath = nil; Task { await model.refreshLibrary() } }
+        .onChange(of: model.download?.state) { _, state in
+            if state != "completed" { hidesCompletedDownload = false }
+        }
     }
 
     private var setupScreen: some View {
@@ -348,17 +352,28 @@ struct ContentView: View {
 
             libraryBrowser
 
-            DisclosureGroup {
-                downloadQueue
-            } label: {
-                HStack {
-                    Text("Fila de downloads")
-                    Spacer()
-                    if let count = model.download?.playlist_count {
-                        Text("\(model.download?.completed_count ?? 0) de \(count)").monospacedDigit().foregroundStyle(.secondary)
+            if model.download?.state != "completed" || !hidesCompletedDownload {
+                HStack(alignment: .top) {
+                    DisclosureGroup {
+                        downloadQueue
+                    } label: {
+                        HStack {
+                            Text("Fila de downloads")
+                            Spacer()
+                            if let count = model.download?.playlist_count {
+                                Text("\(model.download?.completed_count ?? 0) de \(count)").monospacedDigit().foregroundStyle(.secondary)
+                            }
+                            if let progress = model.download?.progress {
+                                Text("\(Int(progress))%").monospacedDigit().foregroundStyle(.secondary)
+                            }
+                        }
                     }
-                    if let progress = model.download?.progress {
-                        Text("\(Int(progress))%").monospacedDigit().foregroundStyle(.secondary)
+                    if model.download?.state == "completed" {
+                        Button { withAnimation { hidesCompletedDownload = true } } label: {
+                            Label("Fechar histórico", systemImage: "xmark")
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Ocultar o histórico sem apagar os arquivos baixados")
                     }
                 }
             }
