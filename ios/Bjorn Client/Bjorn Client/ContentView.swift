@@ -42,8 +42,7 @@ private struct LibraryRowActions<Content: View>: View {
 private struct LibraryActionIcon: View {
     let name: String
     var body: some View {
-        Image(systemName: name == "ellipsis.vertical" ? "ellipsis" : name)
-            .rotationEffect(.degrees(name == "ellipsis.vertical" ? 90 : 0))
+        Image(systemName: name)
             .frame(width: 24, height: 24)
             .frame(width: 44, height: 44, alignment: .top)
             .contentShape(Rectangle())
@@ -928,15 +927,6 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             LibraryRowActions {
-            Menu {
-                Button { folderPath.append(folder) } label: { Label("Abrir", systemImage: "folder") }
-                Button { addToPlaybackQueue(folderContents(in: folder)) } label: { Label("Adicionar conteúdos à fila", systemImage: "text.badge.plus") }
-                if !allContentsScheduled { Button { requestBulkDownload(contents) } label: { Label("Baixar tudo", systemImage: "arrow.down.to.line") } }
-                if hasPendingDownloads { Button { cache.cancelDownloads(contents) } label: { Label("Cancelar downloads", systemImage: "xmark.circle") } }
-                if downloadedCount > 0 { Button(role: .destructive) { removalFolder = folder } label: { Label("Remover downloads", systemImage: "trash") } }
-            } label: { LibraryActionIcon(name: "ellipsis.vertical").foregroundStyle(.secondary) }
-                .accessibilityLabel("Opções de \(folder.name)")
-                .font(.title3.weight(.light))
             if hasPendingDownloads {
                 Button { cache.cancelDownloads(contents) } label: { LibraryActionIcon(name: "xmark.circle") }
                     .accessibilityLabel("Cancelar downloads de \(folder.name) e subpastas")
@@ -956,6 +946,13 @@ struct ContentView: View {
         .buttonStyle(.borderless)
         .padding(.leading, 8)
         .frame(minHeight: 72)
+        .contextMenu {
+            Button { folderPath.append(folder) } label: { Label("Abrir", systemImage: "folder") }
+            Button { addToPlaybackQueue(contents) } label: { Label("Adicionar conteúdos à fila", systemImage: "text.badge.plus") }
+            if !allContentsScheduled { Button { requestBulkDownload(contents) } label: { Label("Baixar tudo", systemImage: "arrow.down.to.line") } }
+            if hasPendingDownloads { Button { cache.cancelDownloads(contents) } label: { Label("Cancelar downloads", systemImage: "xmark.circle") } }
+            if downloadedCount > 0 { Button(role: .destructive) { removalFolder = folder } label: { Label("Remover downloads", systemImage: "trash") } }
+        }
         .listRowInsets(EdgeInsets())
         .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
         .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
@@ -988,12 +985,6 @@ struct ContentView: View {
                 .disabled(isUnavailable)
                 .accessibilityLabel(isPlaying ? "Pausar ou retomar \(item.title)" : isDownloaded ? "Reproduzir \(item.title)" : "Baixar \(item.title)")
                 LibraryRowActions {
-                LibraryActionIcon(name: "ellipsis.vertical")
-                    .foregroundStyle(.tertiary)
-                    .font(.title3.weight(.light))
-                    .contentShape(Rectangle())
-                    .draggable(item.id)
-                    .accessibilityLabel("Arraste para reordenar \(item.title)")
                 mediaAction(item, download)
                 }
             }
@@ -1013,6 +1004,7 @@ struct ContentView: View {
             Button { Task { await cache.download(item, allowsCellular: true, overrideManualRemoval: true) } } label: { Label("Baixar arquivo", systemImage: "arrow.down.to.line") }
             Button { requestBulkDownload(downloadsStarting(at: item)) } label: { Label("Baixar este e todos os arquivos adiante", systemImage: "arrow.down.to.line.compact") }
         }
+        .draggable(item.id)
         .dropDestination(for: String.self) { ids, _ in
             guard let sourceID = ids.first else { return false }
             reorder(sourceID, before: item)
