@@ -58,11 +58,11 @@ function render() {
   crumbs.querySelector("[data-home]").onclick = () => { state.path = []; render(); };
   crumbs.querySelectorAll("[data-folder]").forEach((button) => button.onclick = () => { state.path = state.path.slice(0, state.path.findIndex((folder) => folder.id === button.dataset.folder) + 1); render(); });
   const folders = state.folders.filter((folder) => folder.parent_id === folderID).sort((a, b) => a.name.localeCompare(b.name));
-  const media = state.items.filter((item) => item.folder_id === folderID && (online || item.localURL));
+  const media = state.items.filter((item) => item.folder_id === folderID);
   list.innerHTML = "";
   folders.forEach((folder) => list.append(folderRow(folder)));
   media.forEach((item) => list.append(mediaRow(item)));
-  if (!folders.length && !media.length) list.innerHTML = `<p class="notice">${online ? "Nenhum arquivo nesta pasta" : "Não há arquivos offline nesta pasta"}</p>`;
+  if (!folders.length && !media.length) list.innerHTML = `<p class="notice">${online ? "Nenhum arquivo nesta pasta" : "Não há biblioteca salva nesta pasta"}</p>`;
   renderQueue();
 }
 
@@ -81,10 +81,11 @@ function folderRow(folder) {
 }
 
 function mediaRow(item) {
-  const row = document.createElement("div"); const status = item.status; row.className = `row ${state.playing?.id === item.id ? "playing" : ""}`; row.draggable = true; row.tabIndex = 0; row.dataset.controller = "";
+  const unavailable = connection.classList.contains("offline") && !item.localURL; const row = document.createElement("div"); const status = item.status; row.className = `row ${state.playing?.id === item.id ? "playing" : ""} ${unavailable ? "unavailable" : ""}`; row.draggable = !unavailable; row.tabIndex = unavailable ? -1 : 0; row.dataset.controller = "";
   const thumb = item.thumbnail_id ? `<img src="${escape(item.streamURL?.replace(`/api/media/${item.id}`, `/api/media/${item.thumbnail_id}`))}" />` : item.content_type.startsWith("audio/") ? "♬" : "▶";
-  const action = status.state === "downloaded" ? icon({ title: "Remover download", symbol: "⌫" }) : status.state === "downloading" || status.state === "queued" ? icon({ title: status.state === "downloading" ? "Baixando" : "Na fila", symbol: "↻", className: "spinning" }) : icon({ title: status.state === "failed" ? "Tentar novamente" : "Baixar", symbol: status.state === "failed" ? "⇩̸" : "⇩" });
-  row.innerHTML = `<div class="swipe-queue">${queueIcon()}<span></span>${queueIcon()}</div><div class="row-content"><div class="thumb">${thumb}</div><div class="details"><div class="title">${escape(item.title)}</div><div class="sub">${statusLabel(status)}</div>${progress(status)}</div><button class="icon" data-playback title="Adicionar à fila" aria-label="Adicionar à fila">＋</button><button class="icon" aria-label="Ordenar">⋮</button>${action}</div>`;
+  const action = unavailable ? "" : status.state === "downloaded" ? icon({ title: "Remover download", symbol: "⌫" }) : status.state === "downloading" || status.state === "queued" ? icon({ title: status.state === "downloading" ? "Baixando" : "Na fila", symbol: "↻", className: "spinning" }) : icon({ title: status.state === "failed" ? "Tentar novamente" : "Baixar", symbol: status.state === "failed" ? "⇩̸" : "⇩" });
+  row.innerHTML = `<div class="swipe-queue">${queueIcon()}<span></span>${queueIcon()}</div><div class="row-content"><div class="thumb">${thumb}</div><div class="details"><div class="title">${escape(item.title)}</div><div class="sub">${unavailable ? "Indisponível offline" : statusLabel(status)}</div>${unavailable ? "" : progress(status)}</div>${unavailable ? "" : `<button class="icon" data-playback title="Adicionar à fila" aria-label="Adicionar à fila">＋</button><button class="icon" aria-label="Ordenar">⋮</button>`}${action}</div>`;
+  if (unavailable) return row;
   let swiped = false; row.onclick = (event) => { if (swiped) { swiped = false; return; } if (!event.target.closest("button")) startQueue(item); };
   row.onkeydown = (event) => { if (["Enter", " "].includes(event.key)) { event.preventDefault(); startQueue(item); } };
   const buttons = row.querySelectorAll("button"); const downloadButton = [...buttons].find((button) => !button.dataset.playback && button.title !== "Ordenar"); if (["downloaded", "notDownloaded", "failed"].includes(status.state)) downloadButton.onclick = (event) => { event.stopPropagation(); status.state === "downloaded" ? window.bjorn.remove(item.id) : window.bjorn.download(item.id); };

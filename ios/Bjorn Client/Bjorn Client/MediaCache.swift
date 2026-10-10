@@ -130,7 +130,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     private let maxConcurrentDownloads = 6
 
     var activeDownloads: [MediaItem] { items.filter { downloads[$0.id]?.state == .downloading } }
-    var visibleItems: [MediaItem] { connection == .offline ? items.filter { localURL(for: $0) != nil } : items }
+    var visibleItems: [MediaItem] { items }
 
     override init() {
         deviceID = UserDefaults.standard.string(forKey: "authorized-media-device-id") ?? UUID().uuidString

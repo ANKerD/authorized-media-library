@@ -391,12 +391,12 @@ struct ContentView: View {
                 if let player, let item = playingItem { playerSection(player, item) }
                 if !folderPath.isEmpty { breadcrumb }
                 let folderID = folderPath.last?.id
-                let folders = cache.folders.filter { $0.parent_id == folderID && (cache.connection != .offline || !folderContents(in: $0).isEmpty) }
+                let folders = cache.folders.filter { $0.parent_id == folderID }
                 let contents = cache.visibleItems.filter { $0.folder_id == folderID }
                 if cache.isLoading && cache.items.isEmpty {
                     ContentUnavailableView("Carregando biblioteca", systemImage: "arrow.triangle.2.circlepath", description: Text("Conectando ao Bjorn Server…"))
                 } else if cache.connection == .offline && folders.isEmpty && contents.isEmpty {
-                    ContentUnavailableView("Sem conexão", systemImage: "wifi.slash", description: Text("Não foi possível conectar ao Bjorn Server e não há arquivos salvos neste dispositivo."))
+                    ContentUnavailableView("Sem biblioteca", systemImage: "wifi.slash", description: Text("Não foi possível conectar ao Bjorn Server e não há uma biblioteca salva neste dispositivo."))
                 } else {
                     ForEach(folders.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) { folder in folderRow(folder) }
                     ForEach(contents) { mediaRow($0) }
@@ -898,6 +898,7 @@ struct ContentView: View {
     private func mediaRow(_ item: MediaItem) -> some View {
         let download = cache.downloadStatus(for: item)
         let isDownloaded = cache.localURL(for: item) != nil
+        let isUnavailable = cache.connection == .offline && !isDownloaded
         let isPlaying = playingItem?.id == item.id
         return ZStack {
             queueSwipeBackground(for: item)
@@ -922,6 +923,8 @@ struct ContentView: View {
             .offset(x: queueSwipeID == item.id ? queueSwipeOffset : 0)
         }
         .buttonStyle(.borderless)
+        .disabled(isUnavailable)
+        .opacity(isUnavailable ? 0.55 : 1)
         .padding(.leading, 8)
         .padding(.bottom, 4)
         .frame(minHeight: 76)
@@ -1041,7 +1044,11 @@ struct ContentView: View {
                     .font(.subheadline.weight(.medium))
                     .lineLimit(nil)
                     .fixedSize(horizontal: false, vertical: true)
-                if download.state == .downloading || download.state == .queued {
+                if cache.connection == .offline && cache.localURL(for: item) == nil {
+                    Text("Indisponível offline")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if download.state == .downloading || download.state == .queued {
                     ProgressView(value: Double(download.downloaded), total: Double(max(download.expected, 1)))
                         .progressViewStyle(.linear)
                         .tint(BjornDesign.accent)
