@@ -312,6 +312,15 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         removeCachedFile(item.id); saveMetadata()
     }
 
+    func cancelDownloads(_ items: [MediaItem]) {
+        for item in items {
+            switch downloadStatus(for: item).state {
+            case .queued, .downloading: removeDownload(item)
+            default: continue
+            }
+        }
+    }
+
     func downloadStatus(for item: MediaItem) -> DownloadStatus {
         localURL(for: item).map { _ in DownloadStatus(state: .downloaded) } ?? downloads[item.id] ?? DownloadStatus(state: .notDownloaded)
     }

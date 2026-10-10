@@ -875,6 +875,9 @@ struct ContentView: View {
     private func folderRow(_ folder: Folder) -> some View {
         let contents = folderContents(in: folder)
         let downloadedCount = contents.count { cache.localURL(for: $0) != nil }
+        let hasPendingDownloads = contents.contains {
+            [.queued, .downloading].contains(cache.downloadStatus(for: $0).state)
+        }
         let allContentsScheduled = !contents.isEmpty && contents.allSatisfy {
             switch cache.downloadStatus(for: $0).state {
             case .queued, .downloading, .downloaded: true
@@ -907,11 +910,17 @@ struct ContentView: View {
                 Button { folderPath.append(folder) } label: { Label("Abrir", systemImage: "folder") }
                 Button { addToPlaybackQueue(folderContents(in: folder)) } label: { Label("Adicionar conteúdos à fila", systemImage: "text.badge.plus") }
                 if !allContentsScheduled { Button { requestBulkDownload(contents) } label: { Label("Baixar tudo", systemImage: "arrow.down.to.line") } }
+                if hasPendingDownloads { Button { cache.cancelDownloads(contents) } label: { Label("Cancelar downloads", systemImage: "xmark.circle") } }
                 if downloadedCount > 0 { Button(role: .destructive) { removalFolder = folder } label: { Label("Remover downloads", systemImage: "trash") } }
             } label: { Image(systemName: "ellipsis.vertical").foregroundStyle(.tertiary).frame(width: 44, height: 44) }
                 .accessibilityLabel("Opções de \(folder.name)")
                 .font(.title3.weight(.light))
-            if !allContentsScheduled {
+            if hasPendingDownloads {
+                Button { cache.cancelDownloads(contents) } label: { Image(systemName: "xmark.circle") }
+                    .accessibilityLabel("Cancelar downloads de \(folder.name) e subpastas")
+                    .font(.title3.weight(.light))
+                    .frame(width: 60, height: 60)
+            } else if !allContentsScheduled {
                 Button { requestBulkDownload(contents) } label: { Image(systemName: "arrow.down.to.line") }
                     .accessibilityLabel("Baixar \(folder.name) e subpastas")
                     .disabled(contents.isEmpty)
