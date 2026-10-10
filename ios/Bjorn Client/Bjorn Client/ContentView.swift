@@ -908,7 +908,7 @@ struct ContentView: View {
     private func mediaRow(_ item: MediaItem) -> some View {
         let download = cache.downloadStatus(for: item)
         let isDownloaded = cache.localURL(for: item) != nil
-        let isUnavailable = cache.connection == .offline && !isDownloaded
+        let isUnavailable = (item.isAvailable == false || cache.connection == .offline) && !isDownloaded
         let isPlaying = playingItem?.id == item.id
         return ZStack {
             queueSwipeBackground(for: item)
@@ -1064,6 +1064,7 @@ struct ContentView: View {
 
     @ViewBuilder
     private func mediaDetails(_ item: MediaItem, _ download: DownloadStatus) -> some View {
+        let isDownloaded = cache.localURL(for: item) != nil
         HStack(alignment: .top, spacing: 12) {
             if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill() } placeholder: { Color.secondary.opacity(0.1) }.frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
             else if isReaderDocument(item) { Image(systemName: "doc.text").foregroundStyle(.secondary).frame(width: 44, height: 44).background(.quaternary, in: RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
@@ -1074,7 +1075,11 @@ struct ContentView: View {
                     .font(.subheadline.weight(.medium))
                     .lineLimit(nil)
                     .fixedSize(horizontal: false, vertical: true)
-                if cache.connection == .offline && cache.localURL(for: item) == nil {
+                if item.isAvailable == false {
+                    Text(isDownloaded ? "Indisponível no servidor" : "Indisponível")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if cache.connection == .offline && cache.localURL(for: item) == nil {
                     Text("Indisponível offline")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -1113,12 +1118,13 @@ struct ContentView: View {
             case .downloading, .queued:
                 EmptyView()
             case .notDownloaded:
-                downloadButton(item)
+                if item.isAvailable != false { downloadButton(item) }
             case .failed:
-                Button { Task { await cache.download(item, allowsCellular: true, overrideManualRemoval: true) } } label: {
+                if item.isAvailable != false { Button { Task { await cache.download(item, allowsCellular: true, overrideManualRemoval: true) } } label: {
                     Image(systemName: "arrow.down.to.line").overlay { Image(systemName: "slash.forward").font(.caption.bold()).foregroundStyle(platformBackground) }
                 }
-                .accessibilityLabel("Tentar baixar \(item.title) novamente")
+                    .accessibilityLabel("Tentar baixar \(item.title) novamente")
+                }
             }
         }
         .font(.title3.weight(.light))

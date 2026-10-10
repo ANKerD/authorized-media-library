@@ -12,6 +12,7 @@ struct MediaItem: Codable, Identifiable {
     let sort_key: String
     let thumbnail_id: String?
     let size: Int64?
+    var isAvailable: Bool?
 }
 
 struct Folder: Codable, Identifiable { let id: String; let name: String; let parent_id: String?; let media_kind: String? }
@@ -198,13 +199,11 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             routes = nextRoutes
             homeBase = nextRoutes.values.first?.base ?? ""; usingCloudTunnel = nextRoutes.values.allSatisfy(\.usesTunnel)
             let library = LibraryResponse(server_id: "", media: catalogues.flatMap(\.media), folders: catalogues.flatMap(\.folders))
-            let removed = reconcileServerRemovals(keeping: Set(library.media.map(\.id)))
-            items = library.media; folders = library.folders
+            mergeServerLibrary(library)
             saveLibrary()
             removeExpiredDownloads()
             connection = usingCloudTunnel ? .web : .local
-            status = "\(items.count) itens disponíveis"
-            if removed { await saveDesiredDownloadsToServer() }
+            status = "\(library.media.count) itens disponíveis"
             for serverID in nextRoutes.keys {
                 if let serverDownloads = await fetchDesiredDownloads(for: serverID) {
                     if serverDownloads.configured { desiredDownloads.formUnion(serverDownloads.media_ids) }
@@ -232,6 +231,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     func download(_ item: MediaItem, allowsCellular: Bool, overrideManualRemoval: Bool = false, priority: Bool = false) async {
+        guard item.isAvailable != false else { return }
         guard !manuallyRemoved.contains(item.id) || overrideManualRemoval else { return }
         if overrideManualRemoval { manuallyRemoved.remove(item.id); saveManualRemovals() }
         desiredDownloads.insert(item.id); saveDesiredDownloads()
@@ -255,14 +255,16 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     func download(_ items: [MediaItem], allowsCellular: Bool) async {
-        manuallyRemoved.subtract(items.map(\.id)); saveManualRemovals()
-        desiredDownloads.formUnion(items.map(\.id)); saveDesiredDownloads()
-        enqueue(items, allowsCellular: allowsCellular)
+        let available = items.filter { $0.isAvailable != false }
+        guard !available.isEmpty else { return }
+        manuallyRemoved.subtract(available.map(\.id)); saveManualRemovals()
+        desiredDownloads.formUnion(available.map(\.id)); saveDesiredDownloads()
+        enqueue(available, allowsCellular: allowsCellular)
         await saveDesiredDownloadsToServer()
     }
 
     func syncDesiredDownloads(allowsCellular: Bool) {
-        enqueue(items.filter { desiredDownloads.contains($0.id) }, allowsCellular: allowsCellular)
+        enqueue(items.filter { $0.isAvailable != false && desiredDownloads.contains($0.id) }, allowsCellular: allowsCellular)
     }
 
     func localURL(for item: MediaItem) -> URL? {
@@ -540,27 +542,16 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         for file in files where file.completedAt.map({ $0 <= deadline }) ?? false { removeCachedFile(file.id) }
         saveMetadata()
     }
-    private func reconcileServerRemovals(keeping ids: Set<String>) -> Bool {
-        let refreshed = Set(routes.keys)
-        let stale = Set(files.filter { $0.server_id.map(refreshed.contains) ?? false }.map(\.id))
-            .union(items.filter { refreshed.contains($0.server_id) }.map(\.id))
-            .union(downloadQueue.filter { refreshed.contains($0.item.server_id) }.map(\.item.id))
-            .union(activeDownloadIDs.filter { id in items.first(where: { $0.id == id }).map { refreshed.contains($0.server_id) } ?? false })
-            .subtracting(ids)
-        guard !stale.isEmpty else { return false }
-        downloadQueue.removeAll { stale.contains($0.item.id) }
-        refreshQueuedDownloads()
-        activeDownloadIDs.subtract(stale)
-        [wifiSession, cellularSession].forEach { session in session?.getAllTasks { tasks in tasks.filter { $0.taskDescription.map(stale.contains) == true }.forEach { $0.cancel() } } }
-        for id in stale {
-            if let file = files.first(where: { $0.id == id }) { try? fm.removeItem(atPath: file.path) }
-            downloads.removeValue(forKey: id)
+    private func mergeServerLibrary(_ library: LibraryResponse) {
+        let availableIDs = Set(library.media.map(\.id))
+        var available = library.media
+        for index in available.indices { available[index].isAvailable = true }
+        let unavailable = items.filter { !availableIDs.contains($0.id) }.map { item in
+            var item = item; item.isAvailable = false; return item
         }
-        files.removeAll { stale.contains($0.id) }
-        desiredDownloads.subtract(stale)
-        manuallyRemoved.subtract(stale)
-        saveMetadata(); saveDesiredDownloads(); saveManualRemovals()
-        return true
+        let folderIDs = Set(library.folders.map(\.id))
+        items = available + unavailable
+        folders = library.folders + folders.filter { !folderIDs.contains($0.id) }
     }
     private func removeCachedFile(_ id: String) {
         if let file = files.first(where: { $0.id == id }) { try? fm.removeItem(atPath: file.path) }
