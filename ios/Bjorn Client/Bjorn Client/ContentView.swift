@@ -370,7 +370,7 @@ struct ContentView: View {
             Button { showsDownloadQueue = true } label: {
                 VStack(spacing: 6) {
                     HStack(spacing: 8) {
-                        Image(systemName: "arrow.down.circle")
+                        Image(systemName: active.isEmpty ? "clock" : "arrow.triangle.2.circlepath")
                         Text(active.first?.title ?? "Downloads na fila").lineLimit(1)
                         Spacer()
                         Text("\(active.count) em andamento · \(cache.queuedDownloads.count) na fila")
