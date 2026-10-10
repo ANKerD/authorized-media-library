@@ -940,6 +940,7 @@ struct ContentView: View {
             Button { addToPlaybackQueue(contents) } label: { Label("Adicionar conteúdos à fila", systemImage: "text.badge.plus") }
             if !allContentsScheduled { Button { requestBulkDownload(contents) } label: { Label("Baixar tudo", systemImage: "arrow.down.to.line") } }
             if hasPendingDownloads { Button { cache.cancelDownloads(contents) } label: { Label("Cancelar downloads", systemImage: "xmark.circle") } }
+            if downloadedCount > 0 { Button(role: .destructive) { removalFolder = folder } label: { Label("Remover downloads", systemImage: "trash") } }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             if downloadedCount > 0 {
@@ -998,6 +999,7 @@ struct ContentView: View {
             if !isReaderDocument(item) { Button { addToPlaybackQueue([item]) } label: { Label("Adicionar à fila", systemImage: "text.badge.plus") } }
             Button { Task { await cache.download(item, allowsCellular: true, overrideManualRemoval: true) } } label: { Label("Baixar arquivo", systemImage: "arrow.down.to.line") }
             Button { requestBulkDownload(downloadsStarting(at: item)) } label: { Label("Baixar este e todos os arquivos adiante", systemImage: "arrow.down.to.line.compact") }
+            if isDownloaded { Button(role: .destructive) { cache.removeDownload(item) } label: { Label("Remover download", systemImage: "trash") } }
         }
         .draggable(item.id)
         .dropDestination(for: String.self) { ids, _ in
