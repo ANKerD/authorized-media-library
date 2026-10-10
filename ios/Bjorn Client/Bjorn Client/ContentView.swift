@@ -261,7 +261,7 @@ struct ContentView: View {
     @State private var openWhenReadyID: String?
     @Environment(\.scenePhase) private var scenePhase
 
-    private var effectiveCloudToken: String { cloudToken.isEmpty ? Self.bundledTunnelToken : cloudToken }
+    private var effectiveCloudToken: String { Self.bundledTunnelToken.isEmpty ? cloudToken : Self.bundledTunnelToken }
     var body: some View {
 #if TRUST_ANCHOR
         ContentUnavailableView("Pronto", systemImage: "checkmark.shield", description: Text("Este app mantém o perfil de desenvolvedor ativo neste iPhone."))
