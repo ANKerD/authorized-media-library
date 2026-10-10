@@ -359,13 +359,25 @@ struct ContentView: View {
         GeometryReader { geometry in
             Group {
                 if geometry.size.width > geometry.size.height, let player, playingItem?.content_type.hasPrefix("video/") == true {
-                    landscapePlayer(player)
+                    HStack(spacing: 0) {
+                        landscapePlayer(player)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .clipped()
+                        if showsPlaylist {
+                            playlistPicker
+                                .frame(width: min(360, geometry.size.width * 0.4))
+                                .transition(.move(edge: .trailing).combined(with: .opacity))
+                        }
+                    }
+                    .background(.black)
+                    .animation(.easeInOut(duration: 0.25), value: showsPlaylist)
                 } else {
                     TabView {
                         library.tabItem { Label("Biblioteca", systemImage: "folder") }
                         settings.tabItem { Label("Configurações", systemImage: "gearshape") }
                     }
                     .safeAreaInset(edge: .bottom, spacing: 0) { downloadQueueBar }
+                    .sheet(isPresented: $showsPlaylist) { playlistPicker }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -410,7 +422,6 @@ struct ContentView: View {
             Button("Cancelar", role: .cancel) { }
         } message: { Text("Isso pode consumir uma quantidade significativa do seu plano de dados.") }
         .sheet(isPresented: $showsSpeedPicker) { if let player { speedPicker(player) } }
-        .sheet(isPresented: $showsPlaylist) { playlistPicker }
         .sheet(isPresented: $showsQuotaPicker) { quotaPicker }
         .sheet(isPresented: $showsDownloadQueue) { downloadQueue }
 #endif
