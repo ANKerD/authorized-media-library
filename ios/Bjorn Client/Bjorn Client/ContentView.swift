@@ -30,6 +30,27 @@ private var platformBackground: Color {
     #endif
 }
 
+#if os(macOS)
+private struct AirPlayPicker: NSViewRepresentable {
+    let player: AVPlayer
+    func makeNSView(context: Context) -> AVRoutePickerView { AVRoutePickerView() }
+    func updateNSView(_ view: AVRoutePickerView, context: Context) { view.player = player }
+}
+#else
+private struct AirPlayPicker: UIViewRepresentable {
+    let player: AVPlayer
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let view = AVRoutePickerView()
+        view.activeTintColor = .systemGreen
+        return view
+    }
+    func updateUIView(_ view: AVRoutePickerView, context: Context) {
+        view.prioritizesVideoDevices = true
+        view.tintColor = context.environment.colorScheme == .dark ? .white : .label
+    }
+}
+#endif
+
 private struct VideoPreview: View {
     let url: URL
     @State private var image: PlatformImage?
@@ -591,7 +612,11 @@ struct ContentView: View {
                 .listRowSeparator(.hidden)
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text(item.title).font(.title3.weight(.semibold)).lineLimit(2)
+                HStack(alignment: .top) {
+                    Text(item.title).font(.title3.weight(.semibold)).lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    airPlayButton(player)
+                }
             }
             speedControls(player)
         }
@@ -607,7 +632,7 @@ struct ContentView: View {
             if isBuffering { ProgressView().controlSize(.large).tint(.white) }
             if showsLandscapeControls {
                 VStack(spacing: 16) {
-                    HStack(spacing: 12) { Spacer(); playlistButton(); speedButton() }
+                    HStack(spacing: 12) { Spacer(); airPlayButton(player).environment(\.colorScheme, .dark); playlistButton(); speedButton() }
                     Spacer()
                     Button { togglePlayback(); showLandscapeControls() } label: {
                         Image(systemName: player.timeControlStatus == .playing ? "pause.fill" : "play.fill")
@@ -673,6 +698,12 @@ struct ContentView: View {
             guard audioControlsID == id else { return }
             withAnimation { showsAudioControls = false }
         }
+    }
+
+    private func airPlayButton(_ player: AVPlayer) -> some View {
+        AirPlayPicker(player: player)
+            .frame(width: 44, height: 44)
+            .accessibilityLabel("Transmitir na TV ou dispositivo de áudio")
     }
 
     private func speedButton() -> some View {
@@ -1220,6 +1251,7 @@ struct ContentView: View {
         let itemToPlay = playerItem ?? AVPlayerItem(url: url)
         if item.content_type.hasPrefix("audio/") { installAudioMeter(on: itemToPlay, url: url) }
         let player = AVPlayer(playerItem: itemToPlay)
+        player.allowsExternalPlayback = true
         player.isMuted = false; player.volume = 1
         player.defaultRate = Float(speed)
         let position = await cache.resumePosition(for: item)
