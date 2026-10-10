@@ -149,47 +149,6 @@ private struct VideoSurface: UIViewRepresentable {
 }
 #endif
 
-#if os(iOS)
-@MainActor
-private final class ExternalVideoOutput: ObservableObject {
-    static let shared = ExternalVideoOutput()
-    @Published var player: AVPlayer?
-}
-
-@MainActor
-final class ExternalVideoSceneDelegate: NSObject, UIWindowSceneDelegate {
-    var window: UIWindow?
-
-    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
-        guard let scene = scene as? UIWindowScene,
-              session.role == .windowExternalDisplayNonInteractive else { return }
-        scene.screen.overscanCompensation = .none
-        let window = UIWindow(windowScene: scene)
-        window.rootViewController = UIHostingController(rootView: ExternalVideoScreen())
-        window.backgroundColor = .black
-        window.isHidden = false
-        self.window = window
-    }
-
-    func sceneDidDisconnect(_ scene: UIScene) {
-        window?.isHidden = true
-        window?.rootViewController = nil
-        window = nil
-    }
-}
-
-struct ExternalVideoScreen: View {
-    @ObservedObject private var output = ExternalVideoOutput.shared
-    var body: some View {
-        ZStack {
-            Color.black
-            if let player = output.player { VideoSurface(player: player) }
-        }
-        .ignoresSafeArea()
-    }
-}
-#endif
-
 private enum AudioVisualizerStyle: String, CaseIterable, Identifiable {
     case aurora, orbit, spectrum
     var id: String { rawValue }
@@ -349,6 +308,8 @@ struct ContentView: View {
     @State private var showsDownloadQueue = false
     @State private var playWhenReadyID: String?
     @State private var openWhenReadyID: String?
+    @State private var externalPlaybackObserver: NSKeyValueObservation?
+    @State private var playbackError: String?
     @Environment(\.scenePhase) private var scenePhase
 
     private var effectiveCloudToken: String { Self.bundledTunnelToken.isEmpty ? cloudToken : Self.bundledTunnelToken }
@@ -383,8 +344,13 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .tint(BjornDesign.accent)
+        #if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { _ in
+            if let player { tracePlayback("route changed", player: player) }
+        }
+        #endif
         .onChange(of: cache.downloads) { _ in
-            if let item = playingItem, requestedPlaybackID == item.id, let local = cache.localURL(for: item), playbackSource?.isFileURL == false {
+            if let item = playingItem, requestedPlaybackID == item.id, let local = cache.localURL(for: item), playbackSource?.isFileURL == false, player?.isExternalPlaybackActive != true {
                 playbackSource = local
                 let position = player?.currentTime().seconds ?? playbackPosition
                 let paused = player?.timeControlStatus == .paused && playWhenReadyID != item.id
@@ -424,6 +390,9 @@ struct ContentView: View {
         .sheet(isPresented: $showsSpeedPicker) { if let player { speedPicker(player) } }
         .sheet(isPresented: $showsQuotaPicker) { quotaPicker }
         .sheet(isPresented: $showsDownloadQueue) { downloadQueue }
+        .alert("Não foi possível reproduzir", isPresented: Binding(get: { playbackError != nil }, set: { if !$0 { playbackError = nil } })) {
+            Button("OK", role: .cancel) { playbackError = nil }
+        } message: { Text(playbackError ?? "") }
 #endif
     }
 
@@ -1304,12 +1273,11 @@ struct ContentView: View {
 
     private func play(_ item: MediaItem, url: URL? = nil, resumeAt: Double? = nil, paused: Bool = false) async {
         requestedPlaybackID = item.id
-        guard var url = url ?? cache.playbackURL(for: item) else { return }
+        guard let url = url ?? (player?.isExternalPlaybackActive == true && cache.connection != .offline ? try? cache.externalPlaybackURL(for: item) : nil) ?? cache.playbackURL(for: item) else { return }
         let request = UUID()
         playbackRequest = request
         let position = if let resumeAt { resumeAt } else { await cache.resumePosition(for: item) }
         guard playbackRequest == request else { return }
-        url = cache.localURL(for: item) ?? url
         #if !os(macOS)
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         try? AVAudioSession.sharedInstance().setActive(true)
@@ -1319,7 +1287,7 @@ struct ContentView: View {
         if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         timeObserver = nil; stateObserver = nil; itemObserver = nil; endObserver = nil
-        let playerItem = !url.isFileURL && preloadedID == item.id ? preloadedItem : nil
+        let playerItem = preloadedID == item.id && (preloadedItem?.asset as? AVURLAsset)?.url == url ? preloadedItem : nil
         preloadedItem = nil; preloadedID = nil
         let itemToPlay = playerItem ?? AVPlayerItem(url: url)
         if item.content_type.hasPrefix("audio/") { installAudioMeter(on: itemToPlay) }
@@ -1329,17 +1297,23 @@ struct ContentView: View {
         player.allowsExternalPlayback = true
         player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
         #if os(iOS)
-        // Send the media, not the portrait phone interface, to the external screen.
-        player.usesExternalPlaybackWhileExternalScreenIsActive = true
+        player.usesExternalPlaybackWhileExternalScreenIsActive = false
         player.externalPlaybackVideoGravity = .resizeAspect
         #endif
         player.isMuted = false; player.volume = 1
         player.defaultRate = Float(speed)
         cache.markPlayed(item)
         self.player = player; playingItem = item; playbackSource = url; playbackPosition = position; playbackDuration = 0; lastSavedPosition = position; isBuffering = true
-        #if os(iOS)
-        ExternalVideoOutput.shared.player = item.content_type.hasPrefix("video/") ? player : nil
-        #endif
+        tracePlayback("item replaced", player: player)
+        externalPlaybackObserver = player.observe(\.isExternalPlaybackActive, options: [.initial, .new]) { observed, _ in
+            Task { @MainActor in
+                tracePlayback("external playback changed", player: observed)
+                guard observed.currentItem === itemToPlay, observed.isExternalPlaybackActive,
+                      cache.connection != .offline,
+                      let url = try? cache.externalPlaybackURL(for: item), playbackSource != url else { return }
+                await play(item, url: url, resumeAt: observed.currentTime().seconds, paused: observed.timeControlStatus == .paused && itemToPlay.status == .readyToPlay)
+            }
+        }
         playbackQueueIndex = playbackQueue.firstIndex(where: { $0.id == item.id }) ?? 0
         configureRemoteCommands()
         preloadNext(after: item)
@@ -1352,7 +1326,13 @@ struct ContentView: View {
                     return
                 }
                 guard observed.status == .failed else { return }
+                tracePlayback("item failed", player: player)
                 isBuffering = false
+                if player.isExternalPlaybackActive {
+                    player.pause()
+                    playbackError = "A TV não conseguiu carregar esta mídia. Desconecte o AirPlay para continuar no celular."
+                    return
+                }
                 if !url.isFileURL {
                     if let local = cache.localURL(for: item) {
                         await play(item, url: local, resumeAt: playbackPosition)
@@ -1371,12 +1351,13 @@ struct ContentView: View {
             guard seconds.isFinite else { return }
             if !isScrubbing { playbackPosition = seconds; playbackDuration = duration.isFinite ? duration : 0 }
             updateNowPlaying(item, player: player)
-            if seconds - lastSavedPosition >= 10 { lastSavedPosition = seconds; Task { await cache.savePlaybackPosition(for: item, seconds: seconds, duration: duration) } }
+            if seconds - lastSavedPosition >= 10 { tracePlayback("advancing", player: player); lastSavedPosition = seconds; Task { await cache.savePlaybackPosition(for: item, seconds: seconds, duration: duration) } }
         }
         stateObserver = player.observe(\.timeControlStatus, options: [.new]) { [cache, weak player] _, change in
             guard let player else { return }
             Task { @MainActor in
                 guard player.currentItem === itemToPlay else { return }
+                tracePlayback("time control changed", player: player)
                 isBuffering = change.newValue == .waitingToPlayAtSpecifiedRate
                 if change.newValue == .paused { await cache.savePlaybackPosition(for: item, seconds: player.currentTime().seconds, duration: player.currentItem?.duration.seconds) }
                 updateNowPlaying(item, player: player)
@@ -1396,9 +1377,23 @@ struct ContentView: View {
     private func startPlayer(_ player: AVPlayer, item: AVPlayerItem, position: Double, paused: Bool) {
         let duration = item.duration.seconds
         let position = position.isFinite && position >= 0 && (!duration.isFinite || position < duration - 0.5) ? position : 0
-        player.seek(to: CMTime(seconds: position, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-        // A replaced or interrupted seek must not cancel the user's request to play.
-        if !paused { player.play() }
+        player.seek(to: CMTime(seconds: position, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { finished in
+            Task { @MainActor in
+                guard player.currentItem === item else { return }
+                #if DEBUG
+                print("Bjorn seek: finished=\(finished); time=\(player.currentTime().seconds); external=\(player.isExternalPlaybackActive)")
+                #endif
+                // An interrupted seek still honors play, but AirPlay must finish seeking first.
+                if !paused { player.play() }
+            }
+        }
+    }
+
+    private func tracePlayback(_ event: String, player: AVPlayer) {
+        #if DEBUG
+        let error = player.currentItem?.error as NSError?
+        print("Bjorn playback: \(event); item=\(playingItem?.id ?? "none"); local=\(playbackSource?.isFileURL ?? false); host=\(playbackSource?.host ?? "local"); status=\(player.currentItem?.status.rawValue ?? -1); control=\(player.timeControlStatus.rawValue); rate=\(player.rate); time=\(player.currentTime().seconds); external=\(player.isExternalPlaybackActive); waiting=\(player.reasonForWaitingToPlay?.rawValue ?? "none"); error=\(error?.domain ?? "none"):\(error?.code ?? 0)")
+        #endif
     }
 
     private func nextPlayableItem(after item: MediaItem) -> MediaItem? {

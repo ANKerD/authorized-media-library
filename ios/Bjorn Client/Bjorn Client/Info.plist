@@ -47,18 +47,6 @@
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
 		<true/>
-		<key>UISceneConfigurations</key>
-		<dict>
-			<key>UIWindowSceneSessionRoleExternalDisplayNonInteractive</key>
-			<array>
-				<dict>
-					<key>UISceneConfigurationName</key>
-					<string>External Video</string>
-					<key>UISceneDelegateClassName</key>
-					<string>$(PRODUCT_MODULE_NAME).ExternalVideoSceneDelegate</string>
-				</dict>
-			</array>
-		</dict>
 	</dict>
 </dict>
 </plist>

@@ -11,7 +11,7 @@ source = (pathlib.Path(__file__).parent / "Bjorn Client/Bjorn Client/ContentView
 meter = source[source.index("private final class AudioLevelMeter"):source.index("private struct PendingBulkDownload")]
 install = source[source.index("    private func installAudioMeter"):source.index("    private func savePosition")]
 install = install.replace("private func", "func", 1)
-start = source[source.index("    private func startPlayer"):source.index("    private func nextPlayableItem")].replace("private func", "func", 1)
+start = source[source.index("    private func startPlayer"):source.index("    private func tracePlayback")].replace("private func", "func", 1)
 harness = """
 import Foundation
 import AVFoundation
