@@ -11,6 +11,7 @@ source = (pathlib.Path(__file__).parent / "Bjorn Client/Bjorn Client/ContentView
 meter = source[source.index("private final class AudioLevelMeter"):source.index("private struct PendingBulkDownload")]
 install = source[source.index("    private func installAudioMeter"):source.index("    private func savePosition")]
 install = install.replace("private func", "func", 1)
+start = source[source.index("    private func startPlayer"):source.index("    private func nextPlayableItem")].replace("private func", "func", 1)
 harness = """
 import Foundation
 import AVFoundation
@@ -19,18 +20,23 @@ import Combine
 """ + meter + """
 @MainActor private final class Host {
     let audioMeter = AudioLevelMeter()
-""" + install + """
+""" + install + start + """
 }
 @main struct Check {
     @MainActor static func main() async throws {
+        for scenario in ["fresh", "completed", "interrupted"] {
         let item = AVPlayerItem(url: URL(fileURLWithPath: CommandLine.arguments[1]))
         var host: Host? = Host()
         host!.installAudioMeter(on: item)
         let player = AVPlayer(playerItem: item)
         player.isMuted = true
-        player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { finished in
-            if finished { player.play() }
+        for _ in 0..<200 where item.status != .readyToPlay {
+            precondition(item.status != .failed, "Local asset failed to load")
+            try await Task.sleep(for: .milliseconds(50))
         }
+        precondition(item.status == .readyToPlay, "Local asset never became ready")
+        host!.startPlayer(player, item: item, position: scenario == "completed" ? item.duration.seconds : 0, paused: false)
+        if scenario == "interrupted" { player.seek(to: .zero, completionHandler: { _ in }) }
         for _ in 0..<100 where item.audioMix == nil {
             try await Task.sleep(for: .milliseconds(50))
         }
@@ -44,9 +50,11 @@ import Combine
             try await Task.sleep(for: .milliseconds(50))
         }
         precondition(player.currentTime().seconds >= 1, "Local audio did not advance")
+        precondition(player.currentTime().seconds < item.duration.seconds, "Completed media stayed at its end")
         player.pause()
         player.replaceCurrentItem(with: nil)
-        print("PASS local audio advances with production visualizer tap; tap storage survives view lifetime")
+        print("PASS local audio advances: \\(scenario); tap survives view lifetime")
+        }
     }
 }
 """

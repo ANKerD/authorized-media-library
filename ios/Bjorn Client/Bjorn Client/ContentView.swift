@@ -1343,15 +1343,15 @@ struct ContentView: View {
         playbackQueueIndex = playbackQueue.firstIndex(where: { $0.id == item.id }) ?? 0
         configureRemoteCommands()
         preloadNext(after: item)
-        player.seek(to: CMTime(seconds: position, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { finished in
-            Task { @MainActor in
-                guard finished, player.currentItem === itemToPlay else { return }
-                if paused { isBuffering = false } else { player.play() }
-            }
-        }
         itemObserver = itemToPlay.observe(\.status, options: [.initial, .new]) { observed, _ in
             Task { @MainActor in
-                guard player.currentItem === observed, observed.status == .failed else { return }
+                guard player.currentItem === observed else { return }
+                if observed.status == .readyToPlay {
+                    startPlayer(player, item: observed, position: position, paused: paused)
+                    if paused { isBuffering = false }
+                    return
+                }
+                guard observed.status == .failed else { return }
                 isBuffering = false
                 if !url.isFileURL {
                     if let local = cache.localURL(for: item) {
@@ -1391,6 +1391,14 @@ struct ContentView: View {
                 if autoPlayNext, let next = nextPlayableItem(after: item) { await playOrStream(next) }
             }
         }
+    }
+
+    private func startPlayer(_ player: AVPlayer, item: AVPlayerItem, position: Double, paused: Bool) {
+        let duration = item.duration.seconds
+        let position = position.isFinite && position >= 0 && (!duration.isFinite || position < duration - 0.5) ? position : 0
+        player.seek(to: CMTime(seconds: position, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        // A replaced or interrupted seek must not cancel the user's request to play.
+        if !paused { player.play() }
     }
 
     private func nextPlayableItem(after item: MediaItem) -> MediaItem? {
