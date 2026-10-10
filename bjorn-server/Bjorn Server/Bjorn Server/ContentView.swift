@@ -313,17 +313,19 @@ struct ContentView: View {
 
             downloadQueue
 
-            HStack {
-                TextField("URL de vídeo ou playlist do YouTube", text: $model.youtubeURL)
-                Picker("Tipo", selection: $model.mediaKind) {
+            VStack(alignment: .leading, spacing: 10) {
+                Picker("Tipo de mídia", selection: $model.mediaKind) {
                     Text("Vídeo").tag("video")
-                    Text("Podcast").tag("podcast")
                     Text("Música").tag("music")
+                    Text("Podcast").tag("podcast")
+                    Text("Arquivo / documento").tag("document")
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 280)
-                .help("Podcasts e músicas salvam apenas áudio; vídeo preserva áudio e imagem.")
-                Button("Baixar") { Task { await model.download() } }.disabled(model.youtubeURL.isEmpty)
+                .help("Vídeo salva imagem e áudio. Música e podcast salvam apenas áudio. Documentos abrem no leitor externo.")
+                HStack {
+                    TextField(model.mediaKind == "document" ? "URL direta do arquivo PDF, EPUB, CBZ, CBR ou TXT" : "URL de vídeo ou playlist do YouTube", text: $model.youtubeURL)
+                    Button("Baixar") { Task { await model.download() } }.disabled(model.youtubeURL.isEmpty)
+                }
             }
             .textFieldStyle(.roundedBorder)
 

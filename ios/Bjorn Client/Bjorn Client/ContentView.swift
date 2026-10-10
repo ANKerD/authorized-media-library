@@ -1031,7 +1031,7 @@ struct ContentView: View {
         else { Task { await startPlaybackQueue(with: item) } }
     }
 
-    private func isReaderDocument(_ item: MediaItem) -> Bool { ["pdf", "epub", "cbz", "cbr"].contains(URL(fileURLWithPath: item.sort_key).pathExtension.lowercased()) }
+    private func isReaderDocument(_ item: MediaItem) -> Bool { ["pdf", "epub", "cbz", "cbr", "txt"].contains(URL(fileURLWithPath: item.sort_key).pathExtension.lowercased()) }
 
     private func openInReader(_ url: URL) {
         #if os(macOS)

@@ -7,7 +7,8 @@ import sys
 import threading
 from pathlib import Path
 from typing import Optional
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
+from urllib.request import urlopen
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
@@ -247,13 +248,44 @@ class BjornDaemon:
         settings = self.settings()
         root = Path(settings.get("root_path", "")).expanduser()
         parsed = urlparse(url)
-        if not root.is_dir() or parsed.scheme != "https" or parsed.hostname not in YOUTUBE_HOSTS:
+        if media_kind not in {"video", "podcast", "music", "document"}: raise ValueError("Escolha vídeo, música, podcast ou documento.")
+        if not root.is_dir() or parsed.scheme != "https" or not parsed.hostname:
+            raise ValueError("Escolha uma pasta de mídia e informe uma URL HTTPS.")
+        if media_kind != "document" and parsed.hostname not in YOUTUBE_HOSTS:
             raise ValueError("Escolha uma pasta de mídia e informe uma URL HTTPS do YouTube.")
-        if media_kind not in {"video", "podcast", "music"}: raise ValueError("Escolha vídeo, podcast ou música.")
         if self.download_state["state"] in {"prefetching", "downloading"}: raise ValueError("Já há um download em andamento.")
-        self.download_status = "Identificando conteúdo do YouTube…"
+        self.download_status = "Preparando documento…" if media_kind == "document" else "Identificando conteúdo do YouTube…"
         self.download_state = {"state": "prefetching", "url": url, "media_kind": media_kind, "audio_only": media_kind != "video", "message": self.download_status, "progress": 0, "logs": []}
-        threading.Thread(target=self._download, args=(root, url, media_kind), daemon=True).start()
+        target = self._download_document if media_kind == "document" else self._download
+        threading.Thread(target=target, args=(root, url, media_kind), daemon=True).start()
+
+    def _download_document(self, root: Path, url: str, media_kind: str):
+        temporary = None
+        try:
+            with urlopen(url, timeout=30) as response:
+                if urlparse(response.url).scheme != "https": raise ValueError("O arquivo deve ser servido por HTTPS.")
+                name = Path(response.headers.get_filename() or unquote(urlparse(response.url).path)).name
+                if Path(name).suffix.lower() not in {".pdf", ".epub", ".cbz", ".cbr", ".txt"}:
+                    raise ValueError("Use uma URL direta de PDF, EPUB, CBZ, CBR ou TXT.")
+                destination = root / name
+                temporary = root / ("." + name + ".part")
+                total = int(response.headers.get("Content-Length", 0))
+                downloaded = 0
+                self.download_state |= {"state": "downloading", "item_title": name}
+                with temporary.open("wb") as output:
+                    while chunk := response.read(256 * 1024):
+                        output.write(chunk)
+                        downloaded += len(chunk)
+                        progress = min(99, downloaded / total * 100) if total else 0
+                        self.download_status = f"{name} — {downloaded / 1_048_576:.1f} MB"
+                        self.download_state |= {"progress": progress, "file_progress": progress, "message": self.download_status}
+                temporary.replace(destination)
+            self.download_status = "Documento baixado."
+            self.download_state |= {"state": "completed", "progress": 100, "file_progress": 100, "message": self.download_status}
+        except Exception as error:
+            if temporary: temporary.unlink(missing_ok=True)
+            self.download_status = str(error)
+            self.download_state |= {"state": "failed", "message": str(error), "error": str(error)}
 
     def import_classical_top_100(self):
         if self.download_state["state"] in {"prefetching", "downloading"}: raise ValueError("Já há um download em andamento.")
