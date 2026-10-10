@@ -862,12 +862,6 @@ struct ContentView: View {
                     .font(.title3.weight(.light))
                     .frame(width: 44, height: 44)
             }
-            if !allContentsScheduled {
-                Button { requestBulkDownload(contents) } label: { Image(systemName: "arrow.down.to.line").frame(width: 44, height: 44) }
-                    .accessibilityLabel("Baixar \(folder.name) e subpastas")
-                    .disabled(contents.isEmpty)
-                    .font(.title3.weight(.light))
-            }
             Menu {
                 Button { folderPath.append(folder) } label: { Label("Abrir", systemImage: "folder") }
                 Button { addToPlaybackQueue(folderContents(in: folder)) } label: { Label("Adicionar conteúdos à fila", systemImage: "text.badge.plus") }
@@ -876,6 +870,13 @@ struct ContentView: View {
             } label: { Image(systemName: "ellipsis.vertical").foregroundStyle(.tertiary).frame(width: 44, height: 44) }
                 .accessibilityLabel("Opções de \(folder.name)")
                 .font(.title3.weight(.light))
+            if !allContentsScheduled {
+                Button { requestBulkDownload(contents) } label: { Image(systemName: "arrow.down.to.line") }
+                    .accessibilityLabel("Baixar \(folder.name) e subpastas")
+                    .disabled(contents.isEmpty)
+                    .font(.title3.weight(.light))
+                    .frame(width: 60, height: 60)
+            }
         }
         .buttonStyle(.borderless)
         .padding(.leading, 8)
@@ -1084,7 +1085,7 @@ struct ContentView: View {
         }
         .font(.title3.weight(.light))
         .foregroundStyle(.primary)
-        .frame(width: 44, height: 44)
+        .frame(width: 60, height: 60)
     }
 
     private func downloadButton(_ item: MediaItem) -> some View {
