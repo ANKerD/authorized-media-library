@@ -154,7 +154,7 @@ private final class ServerModel: ObservableObject {
         }
     }
 
-    func saveAndStart() async {
+    func saveConfiguration() async {
         await checkDiskAccess()
         guard diskAccess != false else {
             error = "Conceda Acesso Total ao Disco ao runtime do Bjorn Server antes de iniciar a biblioteca."
@@ -168,7 +168,6 @@ private final class ServerModel: ObservableObject {
         }
         if error != nil { await refresh() }
     }
-    func stop() async { await work("Parando biblioteca…") { let _: Status = try await request("stop", method: "POST") } }
     func restart() async { await work("Reiniciando daemon…") { let _: Restart = try await request("restart", method: "POST"); try await Task.sleep(for: .seconds(1)) } }
     func download() async { await work("Enviando para a fila…") { let _: Status = try await request("download", method: "POST", body: try JSONEncoder().encode(DownloadRequest(url: youtubeURL, media_kind: mediaKind, include_video: mediaKind == "podcast" && includeVideo))) } }
     func showInFinder(_ path: String) {
@@ -252,6 +251,7 @@ struct ContentView: View {
     @State private var itemToRename: LibraryItem?
     @State private var renamedFileName = ""
     @State private var folderSearch = ""
+    @FocusState private var editingConfiguration: Bool
 
     private var filteredLibraryItems: [LibraryItem] {
         let query = folderSearch.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -298,6 +298,9 @@ struct ContentView: View {
         } message: { Text("Os itens sairão da biblioteca. Você pode recuperá-los na Lixeira do macOS.") }
         .onChange(of: model.selectedFolder) { _, _ in folderSearch = ""; selectedItemPaths.removeAll(); Task { await model.refreshLibrary() } }
         .onChange(of: folderSearch) { _, _ in selectedItemPaths.formIntersection(filteredLibraryItems.map(\.path)) }
+        .onChange(of: editingConfiguration) { _, editing in
+            if !editing { Task { await model.saveConfiguration() } }
+        }
         .onChange(of: model.download?.state) { _, state in
             if state != "completed" { hidesCompletedDownload = false }
         }
@@ -320,12 +323,15 @@ struct ContentView: View {
                 Text("Pasta de mídia").font(.caption).foregroundStyle(.secondary)
                     HStack {
                         TextField("Escolha uma pasta", text: $model.configuration.root_path)
+                            .focused($editingConfiguration)
                         Button("Escolher") { chooseFolder() }
                     }
                 Text("Nome da biblioteca").font(.caption).foregroundStyle(.secondary)
                 TextField("Nome da biblioteca", text: $model.configuration.library_name)
+                    .focused($editingConfiguration)
                 Text("ID do servidor").font(.caption).foregroundStyle(.secondary)
                 TextField("ID do servidor", text: $model.configuration.server_id)
+                    .focused($editingConfiguration)
                 Text("Acesso remoto pelo Tailscale. Configure o endereço privado deste Mac nos clientes.")
                     .font(.caption).foregroundStyle(.secondary)
                 Picker("Perfil do Chrome", selection: Binding(get: { model.configuration.chrome_profile }, set: { profile in
@@ -338,12 +344,11 @@ struct ContentView: View {
                 .disabled(model.isWorking)
             }
             .textFieldStyle(.roundedBorder)
+            .onSubmit { editingConfiguration = false }
 
             VStack(alignment: .leading, spacing: 10) {
                 Button("Instalar / atualizar daemon") { Task { await model.install() } }
-                Button("Salvar e iniciar") { Task { await model.saveAndStart() } }.buttonStyle(.borderedProminent)
                 HStack(spacing: 10) {
-                Button("Parar") { Task { await model.stop() } }.disabled(!model.isRunning)
                 Button("Reiniciar daemon") { Task { await model.restart() } }
                 Spacer()
                 Button { Task { await model.refresh() } } label: { Image(systemName: "arrow.clockwise") }.help("Atualizar estado")
@@ -623,7 +628,7 @@ struct ContentView: View {
         panel.canChooseFiles = false; panel.canChooseDirectories = true; panel.allowsMultipleSelection = false
         if panel.runModal() == .OK {
             model.configuration.root_path = panel.url?.path ?? model.configuration.root_path
-            Task { await model.checkDiskAccess() }
+            Task { await model.saveConfiguration() }
         }
     }
 

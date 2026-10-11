@@ -304,6 +304,10 @@ class BjornDaemon:
 
     def configure(self, value: ConfigInput):
         with self.lock:
+            settings = self.settings()
+            if settings.get("enabled") and all(settings.get(key, "") == item for key, item in value.model_dump().items()):
+                if not self.process or self.process.poll() is not None: self.start()
+                return
             self.save(value, enabled=True)
             self.start()
 
