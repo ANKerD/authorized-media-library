@@ -91,6 +91,8 @@ def sync_database(root: Path):
     connection.execute("PRAGMA journal_mode=WAL")
     connection.execute("CREATE TABLE IF NOT EXISTS playback_progress (id TEXT PRIMARY KEY, seconds REAL NOT NULL)")
     connection.execute("CREATE TABLE IF NOT EXISTS device_downloads (id TEXT PRIMARY KEY, media_ids TEXT NOT NULL)")
+    connection.execute("CREATE TABLE IF NOT EXISTS media_identity (server TEXT NOT NULL, path TEXT NOT NULL, identity TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(server, path))")
+    connection.execute("CREATE INDEX IF NOT EXISTS media_identity_lookup ON media_identity(server, identity)")
     try:
         with connection: yield connection
     finally: connection.close()
@@ -98,6 +100,21 @@ def sync_database(root: Path):
 
 def sync_key(*parts):
     return sha256(":".join(parts).encode()).hexdigest()
+
+
+def media_identity(root: Path, server: str, path: Path, db):
+    relative = str(path.relative_to(root))
+    stat = path.stat()
+    identity = f"{stat.st_dev}:{stat.st_ino}:{getattr(stat, 'st_birthtime', 0)}"
+    rows = db.execute("SELECT path, id FROM media_identity WHERE server=? AND identity=?", (server, identity)).fetchall()
+    previous = next((row for row in rows if row[0] == relative or not (root / row[0]).exists()), None)
+    if previous is None:
+        previous = db.execute("SELECT path, id FROM media_identity WHERE server=? AND path=?", (server, relative)).fetchone()
+    media_id = previous[1] if previous else sha256(f"{server}:{relative}".encode()).hexdigest()
+    if previous and previous[0] != relative:
+        db.execute("DELETE FROM media_identity WHERE server=? AND path=?", (server, previous[0]))
+    db.execute("INSERT INTO media_identity VALUES (?, ?, ?, ?) ON CONFLICT(server, path) DO UPDATE SET identity=excluded.identity, id=excluded.id", (server, relative, identity, media_id))
+    return media_id
 
 
 
@@ -283,6 +300,12 @@ def create_app(settings: Settings) -> FastAPI:
 
     def catalog():
         media, folders = [], {}
+        paths = list(settings.root.rglob("*"))
+        identities = {}
+        with sync_database(settings.root) as db:
+            for path in paths:
+                if path.is_file() and not any(part.startswith(".") for part in path.relative_to(settings.root).parts):
+                    identities[path] = media_identity(settings.root, node_id, path, db)
         kinds = folder_media_kinds()
         def add_folder(folder: Path):
             if folder == Path("."): return
@@ -290,16 +313,16 @@ def create_app(settings: Settings) -> FastAPI:
             parent = folder.parent
             folders[folder_id] = {"id": folder_id, "name": folder.name, "parent_id": None if parent == Path(".") else sha256(f"{node_id}:{parent}".encode()).hexdigest(), "media_kind": kinds.get(str(folder))}
 
-        for path in settings.root.rglob("*"):
+        for path in paths:
             relative = path.relative_to(settings.root)
             if path.is_dir() and not any(part.startswith(".") for part in relative.parts): add_folder(relative)
-        for path in settings.root.rglob("*"):
+        for path in paths:
             if not path.is_file() or any(part.startswith(".") for part in path.relative_to(settings.root).parts): continue
             relative, folder = path.relative_to(settings.root), path.relative_to(settings.root).parent
             folder_id = None if folder == Path(".") else sha256(f"{node_id}:{folder}".encode()).hexdigest()
             add_folder(folder)
             content_type = {".epub": "application/epub+zip", ".cbz": "application/vnd.comicbook+zip", ".cbr": "application/x-cbr"}.get(path.suffix.lower(), mimetypes.guess_type(path.name)[0] or "application/octet-stream")
-            media.append({"id": sha256(f"{node_id}:{relative}".encode()).hexdigest(), "server_id": node_id, "title": path.stem, "content_type": content_type, "folder_id": folder_id, "folder": str(folder), "sort_key": str(relative), "size": path.stat().st_size, "path": path, "hidden": path.stem == "__thumb__" and content_type.startswith("image/")})
+            media.append({"id": identities[path], "server_id": node_id, "title": path.stem, "content_type": content_type, "folder_id": folder_id, "folder": str(folder), "sort_key": str(relative), "size": path.stat().st_size, "path": path, "hidden": path.stem == "__thumb__" and content_type.startswith("image/")})
         for item in media:
             item["processing_state"] = media_processing(settings.root, item["path"])
         thumbnails = {item["folder"]: item["id"] for item in media if item["hidden"]}

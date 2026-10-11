@@ -36,6 +36,9 @@ def main():
                 if not iteration:
                     request(progress, {"owner_id": "smoke", "seconds": 900})
                     request(progress, {"owner_id": "smoke", "seconds": 600})
+                    (root / "audio.mp3").rename(root / "renamed.mp3")
+                    renamed = request("/api/library")["media"][0]
+                    assert renamed["id"] == media_id and renamed["title"] == "renamed"
                     assert request(downloads + "?owner_id=smoke") == {"configured": False, "media_ids": []}
                     request(downloads, {"owner_id": "smoke", "media_ids": [media_id]})
                     try: request(progress + "?owner_id=another-server")
@@ -48,7 +51,7 @@ def main():
                     assert request(downloads + "?owner_id=smoke") == {"configured": True, "media_ids": []}
             finally:
                 process.terminate(); process.wait(timeout=10)
-        print("PASS latest position after rewind, device intent, owner isolation and restart persistence")
+        print("PASS rename keeps identity/progress/download intent, latest position, owner isolation and restart persistence")
 
 
 if __name__ == "__main__": main()
