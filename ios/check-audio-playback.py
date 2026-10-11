@@ -1,4 +1,4 @@
-"""Exercise the production audio tap with a local file, without a server."""
+"""Exercise production playback startup with local audio, without a server."""
 import pathlib
 import math
 import struct
@@ -8,45 +8,27 @@ import tempfile
 import wave
 
 source = (pathlib.Path(__file__).parent / "Bjorn Client/Bjorn Client/ContentView.swift").read_text()
-meter = source[source.index("private final class AudioLevelMeter"):source.index("private struct PendingBulkDownload")]
-install = source[source.index("    private func installAudioMeter"):source.index("    private func savePosition")]
-install = install.replace("private func", "func", 1)
 start = source[source.index("    private func startPlayer"):source.index("    private func tracePlayback")].replace("private func", "func", 1)
 harness = """
 import Foundation
 import AVFoundation
-import MediaToolbox
-import Combine
-""" + meter + """
 @MainActor private final class Host {
-    let audioMeter = AudioLevelMeter()
-    var player: AVPlayer?
-""" + install + start + """
+""" + start + """
 }
 @main struct Check {
     @MainActor static func main() async throws {
         for scenario in ["fresh", "completed", "interrupted"] {
         let item = AVPlayerItem(url: URL(fileURLWithPath: CommandLine.arguments[1]))
-        var host: Host? = Host()
-        host!.installAudioMeter(on: item)
+        let host = Host()
         let player = AVPlayer(playerItem: item)
-        host!.player = player
         player.isMuted = true
         for _ in 0..<200 where item.status != .readyToPlay {
             precondition(item.status != .failed, "Local asset failed to load")
             try await Task.sleep(for: .milliseconds(50))
         }
         precondition(item.status == .readyToPlay, "Local asset never became ready")
-        host!.startPlayer(player, item: item, position: scenario == "completed" ? item.duration.seconds : 0, paused: false)
+        host.startPlayer(player, item: item, position: scenario == "completed" ? item.duration.seconds : 0, paused: false)
         if scenario == "interrupted" { player.seek(to: .zero, completionHandler: { _ in }) }
-        for _ in 0..<100 where item.audioMix == nil {
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        guard let tap = item.audioMix?.inputParameters.first?.audioTapProcessor else {
-            fatalError("Audio tap was not installed")
-        }
-        precondition(Int(bitPattern: MTAudioProcessingTapGetStorage(tap)) != 0, "Audio tap storage was never initialized")
-        host = nil // The tap must own its meter until finalization.
         for _ in 0..<200 where player.currentTime().seconds < 1 {
             precondition(item.status != .failed, "Local playback failed")
             try await Task.sleep(for: .milliseconds(50))
@@ -55,7 +37,7 @@ import Combine
         precondition(player.currentTime().seconds < item.duration.seconds, "Completed media stayed at its end")
         player.pause()
         player.replaceCurrentItem(with: nil)
-        print("PASS local audio advances: \\(scenario); tap survives view lifetime")
+        print("PASS local audio advances: \\(scenario)")
         }
     }
 }

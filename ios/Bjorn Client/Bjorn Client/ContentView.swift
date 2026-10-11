@@ -1,8 +1,6 @@
 import SwiftUI
-import CoreAudio
 import AVKit
 import AVFoundation
-import AudioToolbox
 import Combine
 import MediaPlayer
 #if os(macOS)
@@ -157,41 +155,6 @@ private struct VideoSurface: UIViewControllerRepresentable {
 }
 #endif
 
-private enum AudioVisualizerStyle: String, CaseIterable, Identifiable {
-    case aurora, orbit, spectrum
-    var id: String { rawValue }
-    var title: String { switch self { case .aurora: "Caleidoscópio"; case .orbit: "Vórtice"; case .spectrum: "Nebulosa" } }
-    var icon: String { switch self { case .aurora: "wave.3.right"; case .orbit: "circle.hexagongrid"; case .spectrum: "chart.bar.xaxis" } }
-}
-
-private final class AudioLevelMeter: ObservableObject {
-    @Published private(set) var level = 0.0
-
-    func reset() { level = 0 }
-
-    func push(_ rms: Float) {
-        let value = min(1, max(0, (Double(rms) * 9 - 0.08) / 0.92))
-        DispatchQueue.main.async { self.level = self.level * 0.7 + value * 0.3 }
-    }
-}
-
-private nonisolated(unsafe) func processAudioMeter(_ tap: MTAudioProcessingTap, _ frameCount: CMItemCount, _ flags: MTAudioProcessingTapFlags, _ bufferList: UnsafeMutablePointer<AudioBufferList>, _ framesOut: UnsafeMutablePointer<CMItemCount>, _ flagsOut: UnsafeMutablePointer<MTAudioProcessingTapFlags>) {
-    var sourceFlags = MTAudioProcessingTapFlags()
-    var timeRange = CMTimeRange()
-    framesOut.pointee = 0
-    let result = MTAudioProcessingTapGetSourceAudio(tap, frameCount, bufferList, &sourceFlags, &timeRange, framesOut)
-    flagsOut.pointee = sourceFlags
-    guard result == noErr else { return }
-    var sum: Float = 0; var count = 0
-    for buffer in UnsafeMutableAudioBufferListPointer(bufferList) {
-        guard let data = buffer.mData else { continue }
-        let samples = data.assumingMemoryBound(to: Float.self)
-        let sampleCount = Int(buffer.mDataByteSize) / MemoryLayout<Float>.size
-        for index in 0..<sampleCount { sum += samples[index] * samples[index] }
-        count += sampleCount
-    }
-    if count > 0 { Unmanaged<AudioLevelMeter>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue().push(sqrt(sum / Float(count))) }
-}
 
 private struct PendingBulkDownload: Identifiable {
     let id = UUID()
@@ -199,71 +162,6 @@ private struct PendingBulkDownload: Identifiable {
     let bytes: Int64
 }
 
-private struct AudioVisualizer: View {
-    let style: AudioVisualizerStyle
-    let isPlaying: Bool
-    let position: Double
-    let level: Double
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var positionUpdated = Date()
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: !isPlaying || reduceMotion || scenePhase != .active)) { timeline in
-            Canvas { context, size in
-                let time = reduceMotion ? 0 : position + (isPlaying ? min(0.25, max(0, timeline.date.timeIntervalSince(positionUpdated))) : 0)
-                let frame = CGRect(origin: .zero, size: size)
-                let energy = reduceMotion ? 0.35 : min(1, max(0, level))
-                let center = CGPoint(x: size.width / 2, y: size.height / 2)
-                let scale = min(size.width, size.height) * 0.46
-                context.fill(Path(frame), with: .radialGradient(Gradient(colors: [Color(red: 0.055, green: 0.01, blue: 0.12), .black]), center: center, startRadius: 0, endRadius: max(size.width, size.height) * 0.65))
-                // Bounded ribbons and additive light, without frame buffers or work on the audio thread.
-                context.blendMode = .plusLighter
-                for ribbon in 0..<36 {
-                    let depth = Double(ribbon) / 35
-                    let phase = time * 0.26 - depth * 3.5
-                    var path = Path()
-                    for point in 0...160 {
-                        let angle = Double(point) / 160 * .pi * 2
-                        let radius: Double
-                        let rotation: Double
-                        let stretch: Double
-                        switch style {
-                        case .aurora:
-                            let petals = cos(angle * 6 + sin(phase) * 2)
-                            radius = (0.12 + depth * 1.08) * (1 + petals * (0.19 + energy * 0.2) + sin(angle * 12 - phase * 2) * 0.06)
-                            rotation = phase * 0.35 + depth * 0.7
-                            stretch = 1
-                        case .orbit:
-                            radius = (0.06 + pow(depth, 1.65) * 1.65) * (1 + sin(angle * 3 + phase * 3) * (0.12 + energy * 0.18))
-                            rotation = phase + depth * 2
-                            stretch = 0.68 + depth * 0.3
-                        case .spectrum:
-                            radius = 0.65 + sin(angle * 3 + phase * 1.4) * 0.22 + cos(angle * 5 - phase) * (0.08 + energy * 0.14) + (depth - 0.5) * 0.38
-                            rotation = phase * 0.3
-                            stretch = 0.75
-                        }
-                        let drift = style == .orbit ? (1 - depth) * scale * 0.35 : 0
-                        let p = CGPoint(x: center.x + cos(angle + rotation) * radius * scale + sin(time * 0.3) * drift,
-                                        y: center.y + sin(angle + rotation) * radius * scale * stretch + cos(time * 0.23) * drift)
-                        if point == 0 { path.move(to: p) } else { path.addLine(to: p) }
-                    }
-                    path.closeSubpath()
-                    let hue = (0.52 + depth * 0.38 + sin(time * 0.07) * 0.12).truncatingRemainder(dividingBy: 1)
-                    let color = Color(hue: hue, saturation: 0.8, brightness: 1)
-                    context.stroke(path, with: .color(color.opacity(0.025 + energy * 0.025)), lineWidth: 12)
-                    context.stroke(path, with: .color(color.opacity(0.1)), lineWidth: 4)
-                    context.stroke(path, with: .color(color.opacity(0.4 + energy * 0.35)), lineWidth: 0.7 + depth * 0.7)
-                }
-                context.blendMode = .normal
-                context.fill(Path(frame), with: .radialGradient(Gradient(colors: [.clear, .black.opacity(0.7)]), center: center, startRadius: scale * 0.65, endRadius: max(size.width, size.height) * 0.65))
-            }
-        }
-        .onChange(of: position) { _ in positionUpdated = .now }
-        .clipped()
-        .accessibilityHidden(true)
-    }
-}
 
 struct ContentView: View {
     @StateObject private var cache = MediaCache()
@@ -273,7 +171,6 @@ struct ContentView: View {
     @AppStorage("sync-on-wifi") private var syncOnWiFi = true
     @AppStorage("sync-on-cellular") private var syncOnCellular = false
     @State private var player: AVPlayer?
-    @StateObject private var audioMeter = AudioLevelMeter()
     @State private var playingItem: MediaItem?
     @State private var preloadedItem: AVPlayerItem?
     @State private var preloadedID: String?
@@ -285,7 +182,6 @@ struct ContentView: View {
     @State private var playbackSource: URL?
     @State private var endObserver: NSObjectProtocol?
     @State private var speed = 1.0
-    @AppStorage("audio-visualizer") private var audioVisualizer = AudioVisualizerStyle.aurora.rawValue
     @AppStorage("auto-play-next") private var autoPlayNext = true
     @AppStorage("preferred-audio-language") private var preferredAudioLanguage = ""
     @AppStorage("preferred-subtitle-language") private var preferredSubtitleLanguage = "pt-BR"
@@ -362,10 +258,6 @@ struct ContentView: View {
         #if os(iOS)
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { _ in
             if let player {
-                if AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.portType == .airPlay }) {
-                    player.currentItem?.audioMix = nil
-                    audioMeter.reset()
-                }
                 tracePlayback("route changed", player: player)
             }
         }
@@ -632,7 +524,7 @@ struct ContentView: View {
         Section {
             if item.content_type.hasPrefix("audio/") {
                 ZStack {
-                    AudioVisualizer(style: AudioVisualizerStyle(rawValue: audioVisualizer) ?? .aurora, isPlaying: player.timeControlStatus == .playing, position: playbackPosition, level: audioMeter.level)
+                    Color.black
                     Color.clear.contentShape(Rectangle()).onTapGesture { showAudioControls() }
                     if isBuffering { ProgressView().controlSize(.large).tint(.white) }
                     if showsAudioControls, !isBuffering {
@@ -652,16 +544,7 @@ struct ContentView: View {
                 .onAppear { showAudioControls() }
                 .animation(.easeInOut(duration: 0.2), value: showsAudioControls)
                 if showsAudioControls {
-                    HStack {
-                        playlistButton()
-                        Menu {
-                            Picker("Visualizador", selection: $audioVisualizer) {
-                                ForEach(AudioVisualizerStyle.allCases) { style in Label(style.title, systemImage: style.icon).tag(style.rawValue) }
-                            }
-                        } label: {
-                            Label("Visualizador", systemImage: (AudioVisualizerStyle(rawValue: audioVisualizer) ?? .aurora).icon)
-                        }
-                    }
+                    playlistButton()
                 }
                 #if targetEnvironment(simulator)
                 if playbackDuration > 0 { playbackTimeline(player) }
@@ -693,9 +576,7 @@ struct ContentView: View {
     private func landscapePlayer(_ player: AVPlayer) -> some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            if playingItem?.content_type.hasPrefix("audio/") == true {
-                AudioVisualizer(style: AudioVisualizerStyle(rawValue: audioVisualizer) ?? .aurora, isPlaying: player.timeControlStatus == .playing, position: playbackPosition, level: audioMeter.level).ignoresSafeArea()
-            } else {
+            if playingItem?.content_type.hasPrefix("audio/") != true {
                 VideoSurface(player: player).ignoresSafeArea()
             }
             Color.clear
@@ -774,12 +655,7 @@ struct ContentView: View {
 
     private func airPlayButton(_ player: AVPlayer) -> some View {
         AirPlayPicker(player: player, prepare: {
-            guard playingItem?.content_type.hasPrefix("video/") == true else {
-                // The visualizer's local audio tap must not compete with AirPlay audio rendering.
-                player.currentItem?.audioMix = nil
-                audioMeter.reset()
-                return
-            }
+            guard playingItem?.content_type.hasPrefix("video/") == true else { return }
             guard !player.isExternalPlaybackActive,
                   cache.connection == .local || cache.connection == .web,
                   let item = playingItem, let url = try? cache.airPlayURL(for: item), playbackSource != url else { return }
@@ -1422,8 +1298,6 @@ struct ContentView: View {
         preloadedItem = nil; preloadedID = nil
         let itemToPlay = playerItem ?? AVPlayerItem(url: url)
         audioTrackGroup = nil; subtitleTrackGroup = nil
-        audioMeter.reset()
-        if item.content_type.hasPrefix("audio/"), !usingAirPlay { installAudioMeter(on: itemToPlay) }
         let player = self.player ?? AVPlayer()
         player.replaceCurrentItem(with: itemToPlay)
         player.automaticallyWaitsToMinimizeStalling = true
@@ -1446,10 +1320,6 @@ struct ContentView: View {
             Task { @MainActor in
                 guard observed.currentItem === itemToPlay else { return }
                 tracePlayback("external playback changed", player: observed)
-                if observed.isExternalPlaybackActive {
-                    itemToPlay.audioMix = nil
-                    audioMeter.reset()
-                }
                 if !observed.isExternalPlaybackActive {
                     #if os(iOS)
                     guard !AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.portType == .airPlay }) else { return }
@@ -1572,38 +1442,6 @@ struct ContentView: View {
         Task { _ = try? await asset.load(.isPlayable) }
     }
 
-    private func installAudioMeter(on item: AVPlayerItem) {
-        audioMeter.reset()
-        Task {
-            let asset = item.asset
-            guard let track = try? await asset.loadTracks(withMediaType: .audio).first else { return }
-            #if os(iOS)
-            guard !AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.portType == .airPlay }) else { return }
-            #endif
-            guard player?.isExternalPlaybackActive != true else { return }
-            // The tap can outlive the view; it must initialize and own its callback storage.
-            var callbacks = MTAudioProcessingTapCallbacks(version: kMTAudioProcessingTapCallbacksVersion_0, clientInfo: Unmanaged.passUnretained(audioMeter).toOpaque(), init: { _, clientInfo, storage in
-                storage.pointee = Unmanaged<AudioLevelMeter>.fromOpaque(clientInfo!).retain().toOpaque()
-            }, finalize: { tap in
-                Unmanaged<AudioLevelMeter>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).release()
-            }, prepare: nil, unprepare: nil, process: processAudioMeter)
-            #if compiler(>=6.4)
-            var tap: MTAudioProcessingTap?
-            #else
-            var tap: Unmanaged<MTAudioProcessingTap>?
-            #endif
-            guard MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PostEffects, &tap) == noErr,
-                  let tap else { return }
-            let parameters = AVMutableAudioMixInputParameters(track: track)
-            #if compiler(>=6.4)
-            parameters.audioTapProcessor = tap
-            #else
-            parameters.audioTapProcessor = tap.takeRetainedValue()
-            #endif
-            let mix = AVMutableAudioMix(); mix.inputParameters = [parameters]
-            item.audioMix = mix
-        }
-    }
 
     private func savePosition() {
         guard let player, let item = playingItem else { return }

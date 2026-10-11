@@ -32,7 +32,7 @@ Ao abrir uma mídia não baixada, o app inicia streaming e prioriza o download. 
 
 ### Verificação de áudio local
 
-Regressão de áudio local: `python3 ios/check-audio-playback.py '/caminho/para/audio.m4a'` compila e executa o medidor e a instalação do tap extraídos do código de produção. Verifica inicialização do armazenamento, retenção do medidor e avanço do player com seek inicial, sem servidor. A reprodução do teste é silenciada; a saída de som e o AirPlay ainda exigem conferência no iPhone.
+Regressão de áudio local: `python3 ios/check-audio-playback.py '/caminho/para/audio.m4a'` compila e executa o início de reprodução extraído do código de produção. Verifica avanço do player com seek inicial, mídia concluída e seek interrompido, sem servidor. A reprodução do teste é silenciada; a saída de som e o AirPlay ainda exigem conferência no iPhone.
 
 Sem argumento, gera um WAV temporário de três segundos. O workflow **Local audio playback** executa esse teste em pushes e pull requests que alteram o iOS.
 
@@ -54,7 +54,7 @@ No iOS, a superfície de vídeo em tela cheia usa `AVPlayerViewController`, com 
 
 No iPhone/iPad, vídeos configuram a sessão `.playback` com política `.longFormVideo`; músicas e podcasts usam `.longFormAudio`. O `Info.plist` declara `AVInitialRouteSharingPolicy = LongFormVideo`. Priorizar TVs no seletor não substitui essa configuração da sessão. Falhas ao configurar a saída são exibidas, não ignoradas.
 
-Músicas e podcasts mantêm a fonte local/streaming normal ao abrir o AirPlay; a preparação HLS e troca de fonte são exclusivas de vídeo. O tap de áudio do visualizador é removido ao abrir o seletor de áudio ou entrar em AirPlay e não é instalado numa rota AirPlay já ativa. A confirmação de som na Samsung, incluindo troca de vídeo para música sem desconectar, exige teste no receptor.
+Músicas e podcasts mantêm a fonte local/streaming normal ao abrir o AirPlay; a preparação HLS e troca de fonte são exclusivas de vídeo. O visualizador psicodélico e seu processamento de áudio foram removidos; a tela de áudio é estática. A confirmação de som na Samsung, incluindo troca de vídeo para música sem desconectar, exige teste no receptor.
 
 Inicie a mídia e use o botão AirPlay do player para selecionar a TV/Apple TV. A saída solicita `resizeAspect`: mantém o aspect ratio original da mídia, sem zoom, corte ou distorção, independentemente da viewport do iPhone. Vídeos com proporção diferente da TV podem ter barras legítimas; barras gravadas no arquivo também permanecem. O player solicita continuidade em segundo plano; é possível abrir outro app ou bloquear o iPhone sem encerrar a transmissão. Não force o encerramento do Bjorn. Ligações, outro app assumindo o áudio e perda da conexão podem interromper a reprodução.
 

@@ -7,9 +7,7 @@
   "private": true,
   "main": "src/main.js",
   "scripts": {
-    "prestart": "node build-presets.js",
     "start": "electron .",
-    "prepackage:linux": "node build-presets.js",
     "package:linux": "electron-builder --linux AppImage --x64"
   },
   "build": {
@@ -30,8 +28,6 @@
   },
   "dependencies": {
     "bonjour-service": "1.4.4",
-    "butterchurn": "2.6.7",
-    "butterchurn-presets": "2.4.7",
     "hls.js": "1.7.3",
     "lucide": "1.55.0"
   }

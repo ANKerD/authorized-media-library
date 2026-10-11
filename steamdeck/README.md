@@ -21,7 +21,7 @@ Com um controle conectado: **D-pad ou analógico vertical** move o foco, **A** a
 - Vídeo, música, podcast e documentos; PDF/EPUB/CBZ/CBR abrem no aplicativo padrão depois do download.
 - Fila de reprodução de um único tipo de mídia, próxima faixa automática e ordem aleatória apenas para músicas. Clicar numa música inclui as seguintes da pasta; outras mídias começam sozinhas.
 - Player próprio com seek, velocidade de 0,5× a 4× em passos de 0,05 e controles que desaparecem após três segundos em tela cheia. Fila e velocidade abrem lateralmente.
-- Seis efeitos MilkDrop via Butterchurn, com renderização limitada a 30 fps, resolução interna 640×360 e opção sem efeito. Pausa e janela oculta interrompem a renderização.
+- Reprodução de áudio sem visualizador ou processamento adicional.
 - Downloads com progresso em bytes, seis vagas, cancelamento e prioridade com interrupção de outro download. O interrompido volta para a fila; sua transferência recomeça quando houver vaga. Confirmação nativa para lotes acima de 1 GB.
 - Limite de armazenamento de 1 a 900 GB, ou sem limite; intenção de download por dispositivo e progresso máximo sincronizados diretamente com cada servidor. Alterações offline são reenviadas na reconexão.
 - Catálogo preservado offline; arquivos sem cópia local ficam indisponíveis. Exclusões confirmadas pelo servidor removem também a cópia local. Música não exibe indicador de visto; demais mídias usam progresso cinza e “Visto” a partir de 90%.
@@ -33,7 +33,7 @@ Linux não oferece o seletor AirPlay nativo do iOS. Para TV, use a saída de ví
 
 **Áudio e legendas do servidor** usa o HLS existente do Bjorn para selecionar trilhas de vídeo, preferindo português. Requer servidor acessível. A reprodução offline usa os codecs do Electron; trilhas embutidas não expostas pelo Chromium podem ser abertas pelo menu **Abrir no player do sistema**, com um player compatível instalado.
 
-A sincronização automática atual usa qualquer conexão disponível; não diferencia Wi-Fi de rede móvel. O AppImage é Linux x64. Foram verificados no Mac o empacotamento, downloads HTTP reais, preempção das seis vagas, Range, cache offline/reconexão e a interface Chromium em 1280×800, incluindo áudio, MilkDrop, painéis laterais e troca HLS entre japonês/inglês com legenda portuguesa. Game Mode, controle físico, vibração, áudio/decodificação no SteamOS e consumo de bateria ainda precisam de validação no Deck.
+A sincronização automática atual usa qualquer conexão disponível; não diferencia Wi-Fi de rede móvel. O AppImage é Linux x64. Foram verificados no Mac o empacotamento, downloads HTTP reais, preempção das seis vagas, Range, cache offline/reconexão e a interface Chromium em 1280×800, incluindo áudio, painéis laterais e troca HLS entre japonês/inglês com legenda portuguesa. Game Mode, controle físico, vibração, áudio/decodificação no SteamOS e consumo de bateria ainda precisam de validação no Deck.
 
 ## Desenvolvimento e pacote
 

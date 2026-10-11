@@ -46,6 +46,6 @@ Saídas: `dist/firetv/app/outputs/apk/debug/app-debug.apk` e `dist/firetv/app/re
 
 ## Limites desta versão
 
-O escalonamento dos downloads pertence ao Android: ainda não há a preempção nem o limite de seis transferências do Deck/Mobile. Não há quota configurável, visualizador MilkDrop, reordenação por arrastar, remoção individual da fila de reprodução ou gesto de swipe (o controle usa Menu/OK). Não transmite por AirPlay: este app é o próprio reprodutor da TV. Leitores externos dependem de aplicativos instalados. O app pausa ao sair para a tela inicial; não há serviço de áudio em segundo plano.
+O escalonamento dos downloads pertence ao Android: ainda não há a preempção nem o limite de seis transferências do Deck/Mobile. Não há quota configurável, reordenação por arrastar, remoção individual da fila de reprodução ou gesto de swipe (o controle usa Menu/OK). Não transmite por AirPlay: este app é o próprio reprodutor da TV. Leitores externos dependem de aplicativos instalados. O app pausa ao sair para a tela inicial; não há serviço de áudio em segundo plano.
 
 Compilação e Android Lint foram executados. Em Android TV API 31/ARM64, foram verificados navegação D-pad/Menu, streaming HTTP com vídeo avançando, download real e reabertura offline com catálogo/cópia local preservados e reprodução local. Codecs, áudio audível, desempenho, descoberta multicast e controle físico ainda precisam de validação no Fire Stick real.
