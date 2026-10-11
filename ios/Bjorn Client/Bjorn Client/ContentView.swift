@@ -532,9 +532,9 @@ struct ContentView: View {
     private var connectionStatusIcon: some View {
         let offline = cache.connection == .offline
         return Image(systemName: offline ? "wifi.slash" : "wifi")
-            .foregroundStyle(offline ? .red : cache.connection == .unknown ? .secondary : .green)
+            .foregroundStyle(offline ? .red : cache.connection == .unknown ? .secondary : cache.connection == .local ? .blue : .green)
             .symbolRenderingMode(.hierarchical)
-            .accessibilityLabel(offline ? "Sem conexão" : "Conectado")
+            .accessibilityLabel(offline ? "Sem conexão" : cache.connection == .unknown ? "Verificando conexão" : cache.connection == .local ? "Conectado via P2P" : "Conectado pelo túnel")
     }
 
     private var settings: some View {
