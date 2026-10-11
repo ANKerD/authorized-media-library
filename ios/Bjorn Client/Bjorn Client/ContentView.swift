@@ -127,24 +127,19 @@ private struct VideoSurface: NSViewRepresentable {
     }
 }
 #else
-private struct VideoSurface: UIViewRepresentable {
+private struct VideoSurface: UIViewControllerRepresentable {
     let player: AVPlayer
 
-    func makeUIView(context: Context) -> PlayerLayerView { PlayerLayerView(player: player) }
-    func updateUIView(_ view: PlayerLayerView, context: Context) { view.player = player }
+    func makeUIViewController(context: Context) -> AVPlayerViewController {
+        let controller = AVPlayerViewController()
+        controller.showsPlaybackControls = false
+        controller.videoGravity = .resizeAspect
+        controller.player = player
+        return controller
+    }
 
-    final class PlayerLayerView: UIView {
-        override class var layerClass: AnyClass { AVPlayerLayer.self }
-        var player: AVPlayer { didSet { (layer as? AVPlayerLayer)?.player = player } }
-
-        init(player: AVPlayer) {
-            self.player = player
-            super.init(frame: .zero)
-            (layer as? AVPlayerLayer)?.player = player
-            (layer as? AVPlayerLayer)?.videoGravity = .resizeAspect
-        }
-
-        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+        if controller.player !== player { controller.player = player }
     }
 }
 #endif
