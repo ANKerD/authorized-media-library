@@ -1321,6 +1321,23 @@ struct ContentView: View {
     }
 
     private func useDownloadedPlaybackIfAvailable() {
+        if let item = playingItem, requestedPlaybackID == item.id,
+           playbackSource?.isFileURL == true, cache.localURL(for: item) == nil {
+            let position = player?.currentTime().seconds ?? playbackPosition
+            let paused = player?.timeControlStatus == .paused && !isBuffering
+            player?.pause()
+            guard item.isAvailable != false, cache.connection != .offline,
+                  let source = try? cache.streamingURL(for: item) else {
+                playbackError = "Download removido. Conecte ao servidor para continuar."
+                return
+            }
+            playbackSource = source
+            Task {
+                guard requestedPlaybackID == item.id else { return }
+                await play(item, url: source, resumeAt: position.isFinite ? position : playbackPosition, paused: paused)
+            }
+            return
+        }
         guard !preparingAirPlay, let item = playingItem, requestedPlaybackID == item.id,
               let local = cache.localURL(for: item), playbackSource?.isFileURL == false,
               player?.isExternalPlaybackActive != true else { return }
@@ -1334,6 +1351,10 @@ struct ContentView: View {
     private func recoverAfterAirPlay(_ disconnectedPlayer: AVPlayer) {
         guard player === disconnectedPlayer, !resetPlaybackAfterAirPlay,
               let item = playingItem, requestedPlaybackID == item.id else { return }
+        #if os(iOS)
+        // Replacing an item briefly drops external playback without disconnecting the TV route.
+        guard !AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.portType == .airPlay }) else { return }
+        #endif
         // Route and AVPlayer notifications may arrive in either order; both recover the same player.
         preparingAirPlay = false
         airPlayRouteActive = false
