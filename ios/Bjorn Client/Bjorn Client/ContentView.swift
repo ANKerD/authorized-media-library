@@ -9,6 +9,7 @@ import AppKit
 private typealias PlatformImage = NSImage
 #else
 import UIKit
+import AVRouting
 private typealias PlatformImage = UIImage
 #endif
 
@@ -1332,7 +1333,11 @@ struct ContentView: View {
         player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
         #if os(iOS)
         player.usesExternalPlaybackWhileExternalScreenIsActive = true
-        player.externalPlaybackVideoGravity = .resizeAspectFill
+        player.externalPlaybackVideoGravity = .resizeAspect
+        if #available(iOS 26.0, *) {
+            let routing = AVRoutingPlaybackArbiter.shared()
+            routing.preferredParticipantForExternalPlayback = item.content_type.hasPrefix("video/") ? player : nil
+        }
         #endif
         player.isMuted = false; player.volume = 1
         player.defaultRate = Float(speed)
