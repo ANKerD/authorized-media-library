@@ -7,6 +7,7 @@ import re
 import shutil
 import socket
 import sqlite3
+import unicodedata
 from dataclasses import dataclass
 from contextlib import contextmanager
 from hashlib import sha256
@@ -20,9 +21,12 @@ from zeroconf import ServiceInfo
 from zeroconf.asyncio import AsyncZeroconf
 
 
-def subtitle_priority(stream):
-    language = stream.get("tags", {}).get("language", "").lower().replace("_", "-").split("-")[0]
-    return 0 if language in {"pt", "por"} else 1 if language in {"en", "eng"} else 2
+def track_priority(stream):
+    tags = stream.get("tags", {})
+    text = " ".join(str(tags.get(key, "")) for key in ("language", "title", "name"))
+    text = "".join(c for c in unicodedata.normalize("NFKD", text.casefold()) if not unicodedata.combining(c))
+    tokens = set(re.findall(r"[a-z]+", text))
+    return 0 if tokens & {"pt", "por", "portugues", "portuguese", "portuguesa", "brazil", "brazilian", "brasileiro", "brasileira", "ptbr"} else 1 if tokens & {"en", "eng", "english", "ingles"} else 2
 
 
 PROCESSING_EXTENSIONS = {".mkv", ".avi", ".webm", ".flv", ".wmv", ".mpg", ".mpeg", ".ts", ".m2ts", ".mp4", ".mov", ".m4v", ".flac", ".ogg", ".opus", ".wma", ".wav", ".aiff", ".m4a", ".mp3", ".aac"}
@@ -148,7 +152,7 @@ def create_app(settings: Settings) -> FastAPI:
         if match["processing_state"] != "ready": raise HTTPException(409, "Media is still being prepared for iPhone")
         source = match["path"]
         stat = source.stat()
-        signature = sha256(f"tracks-v3:{media_id}:{stat.st_size}:{stat.st_mtime_ns}".encode()).hexdigest()
+        signature = sha256(f"tracks-v4:{media_id}:{stat.st_size}:{stat.st_mtime_ns}".encode()).hexdigest()
         folder = settings.root / ".bjorn-airplay" / signature
         playlist = folder / "index.m3u8"
         if not (folder / "complete").exists():
@@ -164,8 +168,8 @@ def create_app(settings: Settings) -> FastAPI:
                     info = json.loads(data)
                     streams = info["streams"]
                     codec = next(s["codec_name"] for s in streams if s["codec_type"] == "video")
-                    audios = [s for s in streams if s["codec_type"] == "audio"]
-                    subtitles = sorted((s for s in streams if s["codec_type"] == "subtitle"), key=subtitle_priority)
+                    audios = sorted((s for s in streams if s["codec_type"] == "audio"), key=track_priority)
+                    subtitles = sorted((s for s in streams if s["codec_type"] == "subtitle"), key=track_priority)
                     if any(s["codec_name"] not in {"mov_text", "subrip", "ass", "ssa", "webvtt", "text"} for s in subtitles):
                         raise RuntimeError("image subtitles require manual conversion; originals preserved")
                     duration = float(info["format"]["duration"])
@@ -183,7 +187,7 @@ def create_app(settings: Settings) -> FastAPI:
                             if extraction.returncode: raise RuntimeError(error.decode(errors="replace")[-500:])
                         finally:
                             if extraction.returncode is None: extraction.terminate(); await extraction.wait()
-                    command = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", str(source), "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "copy" if codec == "h264" else "libx264"]
+                    command = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", str(source), "-map", "0:v:0", "-map", f"0:{audios[0]['index']}" if audios else "0:a:0?", "-c:v", "copy" if codec == "h264" else "libx264"]
                     if codec != "h264": command += ["-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-threads", "2", "-force_key_frames", "expr:gte(t,n_forced*4)"]
                     hls = ["-muxdelay", "0", "-muxpreload", "0", "-hls_time", "4", "-hls_list_size", "0", "-hls_playlist_type", "event", "-hls_flags", "independent_segments+temp_file"]
                     command += ["-c:a", "aac", "-b:a", "192k", "-ac", "2", *hls, "-hls_segment_filename", str(folder / "segment-%05d.ts"), str(folder / "media.m3u8")]
