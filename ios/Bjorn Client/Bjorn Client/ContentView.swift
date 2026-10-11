@@ -698,6 +698,7 @@ struct ContentView: View {
         if let item = player.currentItem, audioTrackGroup != nil || subtitleTrackGroup != nil {
             Menu {
                 if let group = audioTrackGroup {
+                    Section("Áudio") {
                     Picker("Áudio", selection: Binding(get: { audioTrackIndex }, set: { index in
                         guard player.currentItem === item, group.options.indices.contains(index) else { return }
                         let option = group.options[index]
@@ -710,8 +711,11 @@ struct ContentView: View {
                             Text(mediaTrackLabels[group.options[index]]?.name ?? group.options[index].displayName).tag(index)
                         }
                     }
+                    .pickerStyle(.inline)
+                    }
                 }
                 if let group = subtitleTrackGroup {
+                    Section("Legendas") {
                     Picker("Legendas", selection: Binding(get: { subtitleTrackIndex }, set: { index in
                         guard player.currentItem === item else { return }
                         let option = group.options.indices.contains(index) ? group.options[index] : nil
@@ -724,6 +728,8 @@ struct ContentView: View {
                         ForEach(group.options.indices, id: \.self) { index in
                             Text(mediaTrackLabels[group.options[index]]?.name ?? group.options[index].displayName).tag(index)
                         }
+                    }
+                    .pickerStyle(.inline)
                     }
                 }
             } label: {
