@@ -47,6 +47,7 @@ class FolderInput(BaseModel):
 class MoveInput(BaseModel):
     source: str
     destination_folder: str = "."
+    new_name: Optional[str] = None
 
 
 class LibraryPathInput(BaseModel):
@@ -349,15 +350,20 @@ class BjornDaemon:
         target.mkdir(parents=True)
         return {"path": str(path)}
 
-    def move(self, source_raw: str, destination_raw: str):
+    def move(self, source_raw: str, destination_raw: str, new_name: Optional[str] = None):
         root, source, destination = self.root_path(), self.relative_path(source_raw), self.relative_path(destination_raw, allow_root=True)
         source_path, destination_path = (root / source).resolve(), (root / destination).resolve()
         if not source_path.is_relative_to(root) or not destination_path.is_relative_to(root): raise ValueError("Os caminhos devem ficar dentro da biblioteca.")
         if not source_path.exists() or not destination_path.is_dir(): raise ValueError("Origem ou pasta de destino não encontrada.")
         if source_path == root or source_path == destination_path or destination_path.is_relative_to(source_path): raise ValueError("Não é possível mover uma pasta para dentro dela mesma.")
-        target = destination_path / source_path.name
+        name = source_path.name if new_name is None else new_name.strip()
+        if not name or self.relative_path(name).name != name or "\x00" in name: raise ValueError("Use apenas o nome do arquivo, sem pastas.")
+        target = destination_path / name
+        if target == source_path: return {"path": str(source)}
         if target.exists(): raise ValueError("Já existe um item com esse nome no destino.")
-        shutil.move(str(source_path), str(destination_path))
+        state = None if source_path.is_dir() else media_processing(root, source_path)
+        shutil.move(str(source_path), str(target))
+        if state == "ready": media_processing(root, target, "ready")
         return {"path": str(target.relative_to(root))}
 
     def delete(self, raw: str):
@@ -705,7 +711,7 @@ def create_folder(payload: FolderInput):
 
 @app.post("/api/admin/move")
 def move(payload: MoveInput):
-    try: return daemon.move(payload.source, payload.destination_folder)
+    try: return daemon.move(payload.source, payload.destination_folder, payload.new_name)
     except ValueError as error: raise HTTPException(422, str(error))
 
 

@@ -188,6 +188,13 @@ private final class ServerModel: ObservableObject {
         if selectedFolder == item.path { selectedFolder = "." }
     }
 
+    func rename(_ item: LibraryItem, to name: String) async {
+        let parent = (item.path as NSString).deletingLastPathComponent
+        await work("Renomeando arquivo…") {
+            let _: OperationResult = try await request("move", method: "POST", body: try JSONEncoder().encode(["source": item.path, "destination_folder": parent.isEmpty ? "." : parent, "new_name": name]))
+        }
+    }
+
     func refreshLibrary() async {
         do {
             let library: LibraryState = try await request("library", method: "POST", body: try JSONEncoder().encode(["path": selectedFolder]))
@@ -241,6 +248,8 @@ struct ContentView: View {
     @State private var newFolderName = ""
     @State private var selectedItemPath: String?
     @State private var itemToDelete: LibraryItem?
+    @State private var itemToRename: LibraryItem?
+    @State private var renamedFileName = ""
 
     var body: some View {
         HSplitView {
@@ -265,6 +274,14 @@ struct ContentView: View {
             Button("Cancelar", role: .cancel) { newFolderName = "" }
             Button("Criar") { Task { await model.createFolder(named: newFolderName); newFolderName = "" } }.disabled(newFolderName.isEmpty)
         } message: { Text("Será criada em \(model.selectedFolder == "." ? "Biblioteca" : model.selectedFolder).") }
+        .alert("Renomear arquivo", isPresented: Binding(get: { itemToRename != nil }, set: { if !$0 { itemToRename = nil } })) {
+            TextField("Nome", text: $renamedFileName)
+            Button("Cancelar", role: .cancel) { itemToRename = nil }
+            Button("Renomear") {
+                if let item = itemToRename { Task { await model.rename(item, to: renamedFileName) } }
+                itemToRename = nil
+            }.disabled(renamedFileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        } message: { Text("Mantenha a extensão do arquivo, como .mp4 ou .m4a.") }
         .confirmationDialog("Apagar \(itemToDelete?.name ?? "item")?", isPresented: Binding(get: { itemToDelete != nil }, set: { if !$0 { itemToDelete = nil } })) {
             Button("Apagar", role: .destructive) { if let itemToDelete { Task { await model.delete(itemToDelete) }; selectedItemPath = nil; self.itemToDelete = nil } }
         } message: { Text("Esta ação não pode ser desfeita.") }
@@ -553,6 +570,7 @@ struct ContentView: View {
                     .draggable(item.path)
                     .contextMenu {
                         Button("Mostrar no Finder", systemImage: "folder") { model.showInFinder(item.path) }
+                        if !item.isFolder { Button("Renomear", systemImage: "pencil") { renamedFileName = item.name; itemToRename = item } }
                         Button("Excluir", systemImage: "trash", role: .destructive) { itemToDelete = item }
                     }
                     .dropDestination(for: String.self) { paths, _ in item.isFolder && move(paths, to: item.path) }
