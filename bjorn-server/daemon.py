@@ -13,7 +13,8 @@ from urllib.parse import unquote, urlparse
 from urllib.request import urlopen
 
 from fastapi import Body, FastAPI, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from send2trash import send2trash
 from watchfiles import watch
 from core import subtitle_priority, media_processing, PROCESSING_EXTENSIONS
 
@@ -52,6 +53,11 @@ class MoveInput(BaseModel):
 
 class LibraryPathInput(BaseModel):
     path: str = "."
+
+
+class LibraryDeleteInput(BaseModel):
+    path: Optional[str] = None
+    paths: list[str] = Field(default_factory=list, max_length=1000)
 
 
 class AccessInput(BaseModel):
@@ -366,13 +372,19 @@ class BjornDaemon:
         if state == "ready": media_processing(root, target, "ready")
         return {"path": str(target.relative_to(root))}
 
-    def delete(self, raw: str):
-        root, path = self.root_path(), self.relative_path(raw)
-        target = (root / path).resolve()
-        if not target.is_relative_to(root) or not target.exists(): raise ValueError("Item não encontrado.")
-        if target.is_dir(): shutil.rmtree(target)
-        else: target.unlink()
-        return {"path": str(path)}
+    def delete(self, paths: list[str]):
+        root = self.root_path()
+        targets = []
+        for raw in dict.fromkeys(paths):
+            target = root / self.relative_path(raw)
+            if target.resolve() == root or not target.resolve().is_relative_to(root) or not target.exists(): raise ValueError("Item não encontrado dentro da biblioteca.")
+            targets.append(target)
+        if not targets: raise ValueError("Selecione pelo menos um item.")
+        targets = [target for target in targets if not any(parent in targets for parent in target.parents)]
+        try: send2trash([str(target) for target in targets])
+        except OSError as error: raise ValueError(f"Não foi possível mover todos os itens à Lixeira. Confira a biblioteca antes de tentar novamente: {error}") from error
+        self.library_revision += 1
+        return {"paths": [str(target.relative_to(root)) for target in targets]}
 
     def library(self, raw: str):
         root, path = self.root_path(), self.relative_path(raw, allow_root=True)
@@ -722,8 +734,8 @@ def library(payload: LibraryPathInput):
 
 
 @app.delete("/api/admin/library")
-def delete(payload: LibraryPathInput):
-    try: return daemon.delete(payload.path)
+def delete(payload: LibraryDeleteInput):
+    try: return daemon.delete(payload.paths or ([payload.path] if payload.path else []))
     except ValueError as error: raise HTTPException(422, str(error))
 
 

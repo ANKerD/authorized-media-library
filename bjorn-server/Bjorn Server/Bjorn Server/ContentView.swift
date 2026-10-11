@@ -66,6 +66,7 @@ private struct ChromeProfile: Decodable, Identifiable {
 
 private struct ChromeProfiles: Decodable { let profiles: [ChromeProfile] }
 private struct OperationResult: Decodable { let path: String }
+private struct TrashResult: Decodable { let paths: [String] }
 private struct LibraryItem: Decodable, Identifiable {
     let name: String
     let path: String
@@ -183,9 +184,9 @@ private final class ServerModel: ObservableObject {
         guard (parent.isEmpty ? "." : parent) != destination else { return }
         await work("Movendo item…") { let _: OperationResult = try await request("move", method: "POST", body: try JSONEncoder().encode(["source": source, "destination_folder": destination])) }
     }
-    func delete(_ item: LibraryItem) async {
-        await work("Apagando \(item.name)…") { let _: OperationResult = try await request("library", method: "DELETE", body: try JSONEncoder().encode(["path": item.path])) }
-        if selectedFolder == item.path { selectedFolder = "." }
+    func delete(_ items: [LibraryItem]) async {
+        await work("Movendo \(items.count) itens para a Lixeira…") { let _: TrashResult = try await request("library", method: "DELETE", body: try JSONEncoder().encode(["paths": items.map(\.path)])) }
+        if error != nil { await refreshLibrary() }
     }
 
     func rename(_ item: LibraryItem, to name: String) async {
@@ -246,8 +247,8 @@ struct ContentView: View {
     @AppStorage("completed-download-history-hidden") private var hidesCompletedDownload = false
     @State private var isCreatingFolder = false
     @State private var newFolderName = ""
-    @State private var selectedItemPath: String?
-    @State private var itemToDelete: LibraryItem?
+    @State private var selectedItemPaths = Set<String>()
+    @State private var itemsToDelete: [LibraryItem] = []
     @State private var itemToRename: LibraryItem?
     @State private var renamedFileName = ""
 
@@ -282,10 +283,14 @@ struct ContentView: View {
                 itemToRename = nil
             }.disabled(renamedFileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         } message: { Text("Mantenha a extensão do arquivo, como .mp4 ou .m4a.") }
-        .confirmationDialog("Apagar \(itemToDelete?.name ?? "item")?", isPresented: Binding(get: { itemToDelete != nil }, set: { if !$0 { itemToDelete = nil } })) {
-            Button("Apagar", role: .destructive) { if let itemToDelete { Task { await model.delete(itemToDelete) }; selectedItemPath = nil; self.itemToDelete = nil } }
-        } message: { Text("Esta ação não pode ser desfeita.") }
-        .onChange(of: model.selectedFolder) { _, _ in selectedItemPath = nil; Task { await model.refreshLibrary() } }
+        .confirmationDialog("Mover \(itemsToDelete.count) itens para a Lixeira?", isPresented: Binding(get: { !itemsToDelete.isEmpty }, set: { if !$0 { itemsToDelete = [] } })) {
+            Button("Mover para a Lixeira", role: .destructive) {
+                let items = itemsToDelete
+                Task { await model.delete(items) }
+                selectedItemPaths.removeAll(); itemsToDelete = []
+            }
+        } message: { Text("Os itens sairão da biblioteca. Você pode recuperá-los na Lixeira do macOS.") }
+        .onChange(of: model.selectedFolder) { _, _ in selectedItemPaths.removeAll(); Task { await model.refreshLibrary() } }
         .onChange(of: model.download?.state) { _, state in
             if state != "completed" { hidesCompletedDownload = false }
         }
@@ -537,9 +542,12 @@ struct ContentView: View {
             .listStyle(.sidebar)
             .navigationTitle("Biblioteca")
         } detail: {
-            List(selection: $selectedItemPath) {
+            List(selection: $selectedItemPaths) {
                 ForEach(model.libraryItems) { item in
                     HStack(spacing: 10) {
+                        Toggle("Selecionar \(item.name)", isOn: Binding(get: { selectedItemPaths.contains(item.path) }, set: { selected in
+                            if selected { selectedItemPaths.insert(item.path) } else { selectedItemPaths.remove(item.path) }
+                        })).toggleStyle(.checkbox).labelsHidden()
                         Image(systemName: item.isFolder ? "folder.fill" : "doc")
                             .foregroundStyle(item.isFolder ? .yellow : .secondary)
                         VStack(alignment: .leading, spacing: 3) {
@@ -556,14 +564,6 @@ struct ContentView: View {
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
-                        Button(role: .destructive) { itemToDelete = item } label: {
-                            Image(systemName: "trash")
-                                .frame(width: 28, height: 28)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.borderless)
-                        .help("Excluir \(item.name)")
-                        .accessibilityLabel("Excluir \(item.name)")
                     }
                     .contentShape(Rectangle())
                     .tag(item.path)
@@ -571,7 +571,9 @@ struct ContentView: View {
                     .contextMenu {
                         Button("Mostrar no Finder", systemImage: "folder") { model.showInFinder(item.path) }
                         if !item.isFolder { Button("Renomear", systemImage: "pencil") { renamedFileName = item.name; itemToRename = item } }
-                        Button("Excluir", systemImage: "trash", role: .destructive) { itemToDelete = item }
+                        Button("Mover para a Lixeira", systemImage: "trash", role: .destructive) {
+                            itemsToDelete = selectedItemPaths.contains(item.path) ? model.libraryItems.filter { selectedItemPaths.contains($0.path) } : [item]
+                        }
                     }
                     .dropDestination(for: String.self) { paths, _ in item.isFolder && move(paths, to: item.path) }
                 }
@@ -589,8 +591,8 @@ struct ContentView: View {
             .toolbar {
                 Button { model.showInFinder(model.selectedFolder) } label: { Label("Mostrar no Finder", systemImage: "folder") }
                 Button { isCreatingFolder = true } label: { Label("Nova pasta", systemImage: "folder.badge.plus") }
-                Button(role: .destructive) { itemToDelete = model.libraryItems.first { $0.path == selectedItemPath } } label: { Label("Apagar", systemImage: "trash") }
-                    .disabled(selectedItemPath == nil)
+                Button(role: .destructive) { itemsToDelete = model.libraryItems.filter { selectedItemPaths.contains($0.path) } } label: { Label("Mover selecionados para a Lixeira", systemImage: "trash") }
+                    .disabled(selectedItemPaths.isEmpty || model.isWorking)
             }
         }
         .frame(height: 340)
