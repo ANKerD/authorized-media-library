@@ -40,3 +40,7 @@ Use o [guia Tailscale](bjorn-server/TAILSCALE.md). Não há relay permanente nem
 ## Bjorn Client (iOS)
 
 Na rede local o app encontra os servidores por Bonjour. Em **Configurações → Acesso remoto**, informe seus endereços Tailscale, um por linha. Mobile e Desktop compartilham a camada de rede; ambos preservam catálogo e downloads offline. O diretório [`ios/`](ios/README.md) descreve as limitações de tarefas em background.
+
+## TV e Steam Deck
+
+O [Bjorn Fire TV](firetv/README.md) é o cliente Android nativo para Fire Stick com Fire OS, instalável por APK. O [Bjorn Deck](steamdeck/README.md) é o cliente Linux/AppImage com suporte a controle e touch. Ambos usam a biblioteca e a sincronização dos mesmos servidores.
