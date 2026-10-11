@@ -146,7 +146,7 @@ private struct VideoSurface: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
         controller.showsPlaybackControls = nativeControls
-        controller.speeds = AVPlaybackSpeed.systemDefaultSpeeds.filter { $0.rate <= 2 }
+        controller.speeds = []
         controller.videoGravity = .resizeAspect
         controller.player = player
         return controller
@@ -186,6 +186,10 @@ struct ContentView: View {
     @State private var playbackSource: URL?
     @State private var endObserver: NSObjectProtocol?
     @State private var speed = 1.0
+    @State private var airPlaySpeedTask: Task<Void, Never>?
+    @State private var preparingSpeed = false
+    @State private var playbackTimeScale = 1.0
+    @State private var speedAssetURL: URL?
     @AppStorage("auto-play-next") private var autoPlayNext = true
     @AppStorage("preferred-audio-language") private var preferredAudioLanguage = ""
     @AppStorage("preferred-subtitle-language") private var preferredSubtitleLanguage = "pt-BR"
@@ -280,7 +284,6 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: AVPlayer.rateDidChangeNotification)) { notification in
             guard let changed = notification.object as? AVPlayer, changed === player else { return }
             tracePlayback("rate changed", player: changed)
-            if airPlayRouteActive { speed = Double(changed.defaultRate) }
             if isAirPlaySpeedLimited, changed.rate > 2 { setSpeed(2, changed) }
         }
         .onChange(of: cache.downloads) { _ in
@@ -595,7 +598,7 @@ struct ContentView: View {
                     mediaTracksButton(player)
                 }
             }
-            if !airPlayRouteActive { speedControls(player) }
+            speedControls(player)
         }
     }
 
@@ -637,6 +640,13 @@ struct ContentView: View {
                 .padding()
                 .foregroundStyle(.white)
                 .transition(.opacity)
+            }
+            if airPlayRouteActive {
+                VStack {
+                    HStack { Spacer(); playlistButton(); speedButton() }
+                    Spacer()
+                }
+                .padding()
             }
         }
         .onAppear { showLandscapeControls() }
@@ -686,6 +696,7 @@ struct ContentView: View {
     }
 
     private func prepareAirPlay(_ player: AVPlayer) {
+        guard playbackTimeScale == 1, !preparingSpeed else { return }
         guard self.player === player, !preparingAirPlay,
               cache.connection == .local || cache.connection == .web,
               let item = playingItem, requestedPlaybackID == item.id, item.content_type.hasPrefix("video/"),
@@ -834,6 +845,15 @@ struct ContentView: View {
 
     private func speedControls(_ player: AVPlayer) -> some View {
         VStack(alignment: .leading, spacing: 8) {
+            if preparingSpeed {
+                HStack {
+                    ProgressView()
+                    Text("Preparando \(speed, specifier: "%.2g")× no iPhone…")
+                    Spacer()
+                    Button("Cancelar") { airPlaySpeedTask?.cancel(); preparingSpeed = false; speed = playbackTimeScale }
+                }
+                Text("Vídeos longos podem demorar. O original não será alterado.").font(.caption).foregroundStyle(.secondary)
+            }
             HStack {
                 Text("0.5").font(.body.monospacedDigit()).foregroundStyle(.secondary)
                 speedSlider(player)
@@ -857,6 +877,10 @@ struct ContentView: View {
         NavigationStack {
             Form {
                 Section("Velocidade") {
+                    if preparingSpeed {
+                        Text("Preparando \(speed, specifier: "%.2g")× no iPhone…")
+                        Button("Cancelar preparação") { airPlaySpeedTask?.cancel(); preparingSpeed = false; speed = playbackTimeScale }
+                    }
                     HStack {
                         speedSlider(player)
                         Text("\(speed, specifier: "%.1f")x").font(.body.monospacedDigit()).frame(width: 40)
@@ -906,9 +930,48 @@ struct ContentView: View {
 
     private func setSpeed(_ rate: Double, _ player: AVPlayer) {
         speed = min(maximumPlaybackSpeed, max(0.5, (rate * 20).rounded() / 20))
+        if airPlayRouteActive {
+            prepareSpeedPlayback(player)
+            return
+        }
         player.defaultRate = Float(speed)
         if (player.timeControlStatus != .paused || player.rate > 0), abs(Double(player.rate) - speed) > 0.01 { player.rate = Float(speed) }
         tracePlayback("speed requested: \(speed)", player: player)
+    }
+
+    private func prepareSpeedPlayback(_ player: AVPlayer) {
+        airPlaySpeedTask?.cancel()
+        guard let item = playingItem, self.player === player else { return }
+        let rate = speed
+        guard rate != playbackTimeScale else { preparingSpeed = false; return }
+        guard let source = cache.localURL(for: item) ?? (cache.connection == .offline ? nil : try? cache.streamingURL(for: item)) else {
+            playbackError = "Baixe esta mídia antes de alterar a velocidade sem conexão."
+            speed = playbackTimeScale
+            return
+        }
+        preparingSpeed = true
+        airPlaySpeedTask = Task { @MainActor in
+            var output: URL?
+            do {
+                try await Task.sleep(for: .milliseconds(350))
+                if rate != 1 { output = try await AirPlaySpeedAsset.prepare(source: source, rate: rate) }
+                try Task.checkCancellation()
+                guard self.player === player, playingItem?.id == item.id, airPlayRouteActive else {
+                    if let output { try? FileManager.default.removeItem(at: output) }
+                    return
+                }
+                let position = player.currentTime().seconds * playbackTimeScale
+                let paused = player.timeControlStatus == .paused
+                preparingSpeed = false
+                await play(item, url: output ?? source, resumeAt: position, paused: paused, preparedRate: rate)
+            } catch {
+                if let output { try? FileManager.default.removeItem(at: output) }
+                guard !Task.isCancelled else { return }
+                preparingSpeed = false
+                speed = playbackTimeScale
+                playbackError = "Não foi possível preparar a velocidade no iPhone: \(error.localizedDescription)"
+            }
+        }
     }
 
     private func playbackTimeline(_ player: AVPlayer, onEditingChanged: ((Bool) -> Void)? = nil) -> some View {
@@ -916,7 +979,7 @@ struct ContentView: View {
             Slider(value: $playbackPosition, in: 0...playbackDuration, onEditingChanged: { editing in
                 isScrubbing = editing
                 onEditingChanged?(editing)
-                if !editing { player.seek(to: CMTime(seconds: playbackPosition, preferredTimescale: 600)) }
+                if !editing { seek(player, at: playbackPosition) }
             })
             .accessibilityLabel("Posição da reprodução")
             .accessibilityValue("\(timeLabel(playbackPosition)) de \(timeLabel(playbackDuration))")
@@ -939,7 +1002,7 @@ struct ContentView: View {
 
     private func seek(_ player: AVPlayer, at seconds: Double) {
         playbackPosition = seconds
-        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
+        player.seek(to: CMTime(seconds: seconds / playbackTimeScale, preferredTimescale: 600))
         if let item = playingItem { Task { await cache.savePlaybackPosition(for: item, seconds: seconds, duration: playbackDuration) } }
     }
 
@@ -1329,10 +1392,11 @@ struct ContentView: View {
     private func togglePlayback() {
         guard let player else { return }
         if player.timeControlStatus != .paused { player.pause(); savePosition() }
-        else { player.defaultRate = Float(speed); player.play() }
+        else { player.defaultRate = Float(airPlayRouteActive ? 1 : speed); player.play() }
     }
 
     private func useDownloadedPlaybackIfAvailable() {
+        guard speedAssetURL == nil, !preparingSpeed else { return }
         if let item = playingItem, requestedPlaybackID == item.id,
            playbackSource?.isFileURL == true, cache.localURL(for: item) == nil {
             let position = player?.currentTime().seconds ?? playbackPosition
@@ -1374,7 +1438,9 @@ struct ContentView: View {
         externalPlaybackObserver = nil
         let request = UUID()
         playbackRequest = request
-        let position = disconnectedPlayer.currentTime().seconds
+        airPlaySpeedTask?.cancel()
+        preparingSpeed = false
+        let position = disconnectedPlayer.currentTime().seconds * playbackTimeScale
         let paused = disconnectedPlayer.timeControlStatus == .paused
         Task {
             guard player === disconnectedPlayer, requestedPlaybackID == item.id, playbackRequest == request else { return }
@@ -1382,8 +1448,9 @@ struct ContentView: View {
         }
     }
 
-    private func play(_ item: MediaItem, url: URL? = nil, resumeAt: Double? = nil, paused: Bool = false, resetPlayer: Bool = false) async {
+    private func play(_ item: MediaItem, url: URL? = nil, resumeAt: Double? = nil, paused: Bool = false, resetPlayer: Bool = false, preparedRate: Double? = nil) async {
         guard item.isReady else { cache.status = "Arquivo ainda não está pronto para iPhone"; return }
+        if preparedRate == nil { airPlaySpeedTask?.cancel(); preparingSpeed = false }
         if playingItem?.id != item.id { preparingAirPlay = false }
         requestedPlaybackID = item.id
         var usingAirPlay = !resetPlayer && !resetPlaybackAfterAirPlay && (preparingAirPlay || player?.isExternalPlaybackActive == true)
@@ -1392,9 +1459,10 @@ struct ContentView: View {
             usingAirPlay = usingAirPlay || AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
         }
         #endif
-        let airPlayURL = usingAirPlay && item.content_type.hasPrefix("video/") && (cache.connection == .local || cache.connection == .web)
+        let airPlayURL = preparedRate == nil && usingAirPlay && item.content_type.hasPrefix("video/") && (cache.connection == .local || cache.connection == .web)
             ? try? cache.airPlayURL(for: item) : nil
         if airPlayURL != nil { preparingAirPlay = true }
+        if preparedRate != nil { preparingAirPlay = false }
         airPlayRouteActive = usingAirPlay
         // An explicit streaming/download URL must not bypass the TV-compatible source.
         guard let url = airPlayURL ?? url ?? cache.playbackURL(for: item) else { return }
@@ -1427,6 +1495,10 @@ struct ContentView: View {
         #endif
         player?.pause()
         savePosition()
+        let oldSpeedAsset = speedAssetURL
+        let timeScale = preparedRate ?? 1
+        playbackTimeScale = timeScale
+        speedAssetURL = preparedRate != nil && preparedRate != 1 ? url : nil
         if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         timeObserver = nil; stateObserver = nil; itemObserver = nil; endObserver = nil; externalPlaybackObserver = nil
@@ -1437,6 +1509,7 @@ struct ContentView: View {
         audioTrackGroup = nil; subtitleTrackGroup = nil
         let player = needsNewPlayer ? AVPlayer() : (self.player ?? AVPlayer())
         player.replaceCurrentItem(with: itemToPlay)
+        if let oldSpeedAsset, oldSpeedAsset != speedAssetURL { try? FileManager.default.removeItem(at: oldSpeedAsset) }
         player.automaticallyWaitsToMinimizeStalling = true
         player.allowsExternalPlayback = true
         player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
@@ -1449,7 +1522,7 @@ struct ContentView: View {
         }
         #endif
         player.isMuted = false; player.volume = 1
-        setSpeed(speed, player)
+        player.defaultRate = Float(usingAirPlay ? 1 : speed)
         cache.markPlayed(item)
         self.player = player; playingItem = item; playbackSource = url; playbackPosition = position; playbackDuration = 0; lastSavedPosition = position; isBuffering = true
         tracePlayback("item replaced", player: player)
@@ -1487,7 +1560,8 @@ struct ContentView: View {
                             try? await Task.sleep(for: .milliseconds(250))
                         }
                     }
-                    startPlayer(player, item: observed, position: position, paused: paused)
+                    startPlayer(player, item: observed, position: position / timeScale, paused: paused)
+                    if usingAirPlay, preparedRate == nil, speed != 1 { prepareSpeedPlayback(player) }
                     if paused { isBuffering = false }
                     return
                 }
@@ -1512,8 +1586,8 @@ struct ContentView: View {
         }
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [cache] time in
             guard player.currentItem === itemToPlay else { return }
-            let seconds = time.seconds
-            let duration = player.currentItem?.duration.seconds ?? 0
+            let seconds = time.seconds * timeScale
+            let duration = (player.currentItem?.duration.seconds ?? 0) * timeScale
             guard seconds.isFinite else { return }
             if !isScrubbing { playbackPosition = seconds; playbackDuration = duration.isFinite ? duration : 0 }
             updateNowPlaying(item, player: player)
@@ -1525,14 +1599,14 @@ struct ContentView: View {
                 guard player.currentItem === itemToPlay else { return }
                 tracePlayback("time control changed", player: player)
                 isBuffering = change.newValue == .waitingToPlayAtSpecifiedRate
-                if change.newValue == .paused { await cache.savePlaybackPosition(for: item, seconds: player.currentTime().seconds, duration: player.currentItem?.duration.seconds) }
+                if change.newValue == .paused { await cache.savePlaybackPosition(for: item, seconds: player.currentTime().seconds * timeScale, duration: (player.currentItem?.duration.seconds ?? 0) * timeScale) }
                 updateNowPlaying(item, player: player)
             }
         }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: player.currentItem, queue: .main) { [cache] _ in
             Task { @MainActor in
                 guard player.currentItem === itemToPlay else { return }
-                let duration = player.currentItem?.duration.seconds ?? 0
+                let duration = (player.currentItem?.duration.seconds ?? 0) * timeScale
                 cache.markCompleted(item, duration: duration)
                 Task { await cache.savePlaybackPosition(for: item, seconds: duration, duration: duration) }
                 if autoPlayNext, let next = nextPlayableItem(after: item) { await playOrStream(next) }
@@ -1581,7 +1655,7 @@ struct ContentView: View {
 
     private func savePosition() {
         guard let player, let item = playingItem else { return }
-        let seconds = player.currentTime().seconds, duration = player.currentItem?.duration.seconds
+        let seconds = player.currentTime().seconds * playbackTimeScale, duration = (player.currentItem?.duration.seconds ?? 0) * playbackTimeScale
         Task { await cache.savePlaybackPosition(for: item, seconds: seconds, duration: duration) }
     }
 
@@ -1591,7 +1665,7 @@ struct ContentView: View {
         commands.nextTrackCommand.removeTarget(nil); commands.previousTrackCommand.removeTarget(nil)
         commands.playCommand.addTarget { _ in
             guard let player else { return .commandFailed }
-            player.defaultRate = Float(speed); player.play(); return .success
+            player.defaultRate = Float(airPlayRouteActive ? 1 : speed); player.play(); return .success
         }
         commands.pauseCommand.addTarget { _ in
             guard let player else { return .commandFailed }
@@ -1613,9 +1687,9 @@ struct ContentView: View {
     }
 
     private func updateNowPlaying(_ item: MediaItem, player: AVPlayer) {
-        let duration = player.currentItem?.duration.seconds ?? 0
-        let elapsed = player.currentTime().seconds
-        var info: [String: Any] = [MPMediaItemPropertyTitle: item.title, MPNowPlayingInfoPropertyPlaybackRate: player.timeControlStatus == .playing ? player.rate : 0]
+        let duration = (player.currentItem?.duration.seconds ?? 0) * playbackTimeScale
+        let elapsed = player.currentTime().seconds * playbackTimeScale
+        var info: [String: Any] = [MPMediaItemPropertyTitle: item.title, MPNowPlayingInfoPropertyPlaybackRate: player.timeControlStatus == .playing ? Double(player.rate) * playbackTimeScale : 0]
         if duration.isFinite, duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
         if elapsed.isFinite, elapsed >= 0 { info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info

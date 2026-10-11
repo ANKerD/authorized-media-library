@@ -31,6 +31,8 @@ A saída temporária fica oculta na própria pasta. Antes de publicar o converti
 
 O servidor preserva todas as trilhas de áudio e legendas de texto. Ordena as legendas por português, inglês e demais idiomas, mantendo a ordem original dentro de cada grupo, e marca somente a primeira como padrão. A mesma regra vale para o MP4 e para o manifesto HLS do AirPlay; uma preferência explícita do usuário no player pode substituir o padrão. Antes de publicar o MP4, verifica também os idiomas e a marcação da legenda principal. Arquivos MP4 já compatíveis são remultiplexados se a ordem ou a legenda padrão precisar de ajuste.
 
+No Mobile, a alteração de velocidade durante AirPlay prepara uma cópia temporária no próprio dispositivo com AVFoundation. A TV reproduz essa cópia em 1×; áudio, vídeo e legendas já têm os tempos ajustados. A retomada é salva no tempo do original. O processamento não modifica o arquivo baixado e pode ser cancelado. Com a mídia baixada, a preparação não depende do Bjorn Server. A exportação prepara o arquivo inteiro antes da troca: vídeos longos exigem tempo, bateria e espaço temporário. A reprodução na Samsung e a continuidade com o servidor desligado ainda precisam de validação no aparelho.
+
 Falhas, conflitos de nome e alterações no original durante a conversão preservam o original e mostram um erro. Legendas de texto são convertidas para `mov_text` (estilos ASS/SSA podem mudar); legendas de imagem e múltiplas faixas de vídeo exigem tratamento manual para não descartar conteúdo. Arquivos que falharam são tentados novamente após serem alterados ou ao reiniciar o serviço.
 
 ### Acesso remoto e sincronização
