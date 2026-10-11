@@ -1335,7 +1335,8 @@ struct ContentView: View {
             ? try? cache.airPlayURL(for: item) : nil
         if airPlayURL != nil { preparingAirPlay = true }
         airPlayRouteActive = usingAirPlay
-        guard let url = url ?? airPlayURL ?? cache.playbackURL(for: item) else { return }
+        // An explicit streaming/download URL must not bypass the TV-compatible source.
+        guard let url = airPlayURL ?? url ?? cache.playbackURL(for: item) else { return }
         let request = UUID()
         playbackRequest = request
         playbackError = nil

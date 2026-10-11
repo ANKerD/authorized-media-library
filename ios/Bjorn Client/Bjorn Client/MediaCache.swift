@@ -291,6 +291,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         return try mediaURL(for: item)
     }
     func airPlayURL(for item: MediaItem) throws -> URL {
+        guard item.isReady else { throw URLError(.resourceUnavailable) }
         let route = routes[item.server_id]
         // shortcut: remote AirPlay keeps MP4 until relay authentication supports HLS segments.
         if item.content_type.hasPrefix("video/"), !(route?.isRemote ?? usingPrivateServer),
