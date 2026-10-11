@@ -25,6 +25,27 @@ def subtitle_priority(stream):
     return 0 if language in {"pt", "por"} else 1 if language in {"en", "eng"} else 2
 
 
+PROCESSING_EXTENSIONS = {".mkv", ".avi", ".webm", ".flv", ".wmv", ".mpg", ".mpeg", ".ts", ".m2ts", ".mp4", ".mov", ".m4v", ".flac", ".ogg", ".opus", ".wma", ".wav", ".aiff", ".m4a", ".mp3", ".aac"}
+
+
+def media_processing(root: Path, path: Path, state=None):
+    if path.suffix.lower() not in PROCESSING_EXTENSIONS: return "ready"
+    stat = path.stat()
+    signature = [stat.st_size, stat.st_mtime_ns, stat.st_ino]
+    record = root / ".bjorn-processing" / (sha256(str(path.relative_to(root)).encode()).hexdigest() + ".json")
+    if state is not None:
+        record.parent.mkdir(exist_ok=True)
+        temporary = record.with_suffix(".tmp")
+        temporary.write_text(json.dumps({"signature": signature, "state": state}))
+        temporary.replace(record)
+        return state
+    try:
+        value = json.loads(record.read_text())
+        if value["signature"] == signature: return value["state"]
+    except (OSError, ValueError, KeyError): pass
+    return "pending"
+
+
 @dataclass(frozen=True)
 class Settings:
     root: Path
@@ -124,6 +145,7 @@ def create_app(settings: Settings) -> FastAPI:
         items, _ = catalog()
         match = next((item for item in items if item["id"] == media_id and item["content_type"].startswith("video/")), None)
         if not match: raise HTTPException(404, "video not found")
+        if match["processing_state"] != "ready": raise HTTPException(409, "Media is still being prepared for iPhone")
         source = match["path"]
         stat = source.stat()
         signature = sha256(f"tracks-v3:{media_id}:{stat.st_size}:{stat.st_mtime_ns}".encode()).hexdigest()
@@ -274,6 +296,8 @@ def create_app(settings: Settings) -> FastAPI:
             add_folder(folder)
             content_type = {".epub": "application/epub+zip", ".cbz": "application/vnd.comicbook+zip", ".cbr": "application/x-cbr"}.get(path.suffix.lower(), mimetypes.guess_type(path.name)[0] or "application/octet-stream")
             media.append({"id": sha256(f"{node_id}:{relative}".encode()).hexdigest(), "server_id": node_id, "title": path.stem, "content_type": content_type, "folder_id": folder_id, "folder": str(folder), "sort_key": str(relative), "size": path.stat().st_size, "path": path, "hidden": path.stem == "__thumb__" and content_type.startswith("image/")})
+        for item in media:
+            item["processing_state"] = media_processing(settings.root, item["path"])
         thumbnails = {item["folder"]: item["id"] for item in media if item["hidden"]}
         for item in media:
             if item["content_type"].startswith(("audio/", "video/")): item["thumbnail_id"] = thumbnails.get(item["folder"])
@@ -338,6 +362,7 @@ def create_app(settings: Settings) -> FastAPI:
         items, _ = catalog()
         match = next((item for item in items if item["id"] == media_id), None)
         if not match: raise HTTPException(404, "media not found")
+        if match["processing_state"] != "ready": raise HTTPException(409, "Media is still being prepared for iPhone")
         return FileResponse(match["path"], media_type=match["content_type"])
 
     @app.get("/api/airplay/{media_id}/{filename}")

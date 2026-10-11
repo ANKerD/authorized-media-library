@@ -15,7 +15,7 @@ from urllib.request import urlopen
 from fastapi import Body, FastAPI, HTTPException
 from pydantic import BaseModel
 from watchfiles import watch
-from core import subtitle_priority
+from core import subtitle_priority, media_processing, PROCESSING_EXTENSIONS
 
 
 SERVER_DIR = Path(__file__).parent
@@ -116,7 +116,7 @@ class BjornDaemon:
 
     def normalize_library(self, root: Path, stopped: threading.Event):
         seen = {}
-        extensions = {".mkv", ".avi", ".webm", ".flv", ".wmv", ".mpg", ".mpeg", ".ts", ".m2ts", ".mp4", ".mov", ".m4v", ".flac", ".ogg", ".opus", ".wma", ".wav", ".aiff", ".m4a", ".mp3", ".aac"}
+        extensions = PROCESSING_EXTENSIONS
         while not stopped.is_set():
             for source in root.rglob("*"):
                 if stopped.is_set(): return
@@ -130,8 +130,14 @@ class BjornDaemon:
                         continue
                     if checked or time.monotonic() - since < 10: continue
                     seen[source] = (signature, since, True)
-                    self.normalize_media(source, stopped)
+                    if media_processing(root, source) == "ready": continue
+                    media_processing(root, source, "processing")
+                    result = self.normalize_media(source, stopped)
+                    if not stopped.is_set():
+                        media_processing(root, result or source, "ready")
+                        self.library_revision += 1
                 except Exception as error:
+                    if source.exists(): media_processing(root, source, "failed")
                     self.conversion_status = f"Conversão de {source.name} falhou: {error}. Original preservado."
                     print(self.conversion_status, file=sys.stderr, flush=True)
             if stopped.wait(5): return
@@ -239,6 +245,7 @@ class BjornDaemon:
                 source.unlink()
             self.library_revision += 1
             self.conversion_status = f"Compatível com iPhone: {target.name}"
+            return target
 
     def launch(self, root: Path, settings: dict):
         server_id = settings.get("server_id", "")
@@ -366,7 +373,7 @@ class BjornDaemon:
         folder = (root / path).resolve()
         if not folder.is_relative_to(root) or not folder.is_dir(): raise ValueError("Pasta não encontrada.")
         def item(entry: Path):
-            return {"name": entry.name, "path": str(entry.relative_to(root)), "kind": "folder" if entry.is_dir() else "file", "size": None if entry.is_dir() else entry.stat().st_size}
+            return {"name": entry.name, "path": str(entry.relative_to(root)), "kind": "folder" if entry.is_dir() else "file", "size": None if entry.is_dir() else entry.stat().st_size, "processing_state": None if entry.is_dir() else media_processing(root, entry)}
         def branch(folder: Path):
             children = [branch(entry) for entry in sorted(folder.iterdir(), key=lambda value: value.name.lower()) if entry.is_dir() and not entry.name.startswith(".")]
             return {"name": folder.name, "path": str(folder.relative_to(root)), "children": children}

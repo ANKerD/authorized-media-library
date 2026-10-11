@@ -71,6 +71,7 @@ private struct LibraryItem: Decodable, Identifiable {
     let path: String
     let kind: String
     let size: Int64?
+    let processing_state: String?
     var id: String { path }
     var isFolder: Bool { kind == "folder" }
 }
@@ -524,7 +525,14 @@ struct ContentView: View {
                     HStack(spacing: 10) {
                         Image(systemName: item.isFolder ? "folder.fill" : "doc")
                             .foregroundStyle(item.isFolder ? .yellow : .secondary)
-                        Text(item.name)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(item.name)
+                            if let state = item.processing_state, state != "ready" {
+                                Label(state == "failed" ? "Falha ao processar · original preservado" : state == "pending" ? "Aguardando processamento" : "Processando para iPhone", systemImage: "gearshape.2")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
                         Spacer()
                         if let size = item.size {
                             Text(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))

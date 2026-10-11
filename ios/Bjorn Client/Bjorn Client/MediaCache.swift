@@ -13,6 +13,8 @@ struct MediaItem: Codable, Identifiable {
     let thumbnail_id: String?
     let size: Int64?
     var isAvailable: Bool?
+    var processing_state: String? = nil
+    var isReady: Bool { processing_state == nil || processing_state == "ready" }
 }
 
 struct Folder: Codable, Identifiable { let id: String; let name: String; let parent_id: String?; let media_kind: String? }
@@ -241,7 +243,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     func download(_ item: MediaItem, allowsCellular: Bool, overrideManualRemoval: Bool = false, priority: Bool = false) async {
-        guard item.isAvailable != false else { return }
+        guard item.isAvailable != false, item.isReady else { return }
         guard !manuallyRemoved.contains(item.id) || overrideManualRemoval else { return }
         if overrideManualRemoval { manuallyRemoved.remove(item.id); saveManualRemovals() }
         desiredDownloads.insert(item.id); saveDesiredDownloads()
@@ -265,7 +267,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     func download(_ items: [MediaItem], allowsCellular: Bool) async {
-        let available = items.filter { $0.isAvailable != false }
+        let available = items.filter { $0.isAvailable != false && $0.isReady }
         guard !available.isEmpty else { return }
         manuallyRemoved.subtract(available.map(\.id)); saveManualRemovals()
         desiredDownloads.formUnion(available.map(\.id)); saveDesiredDownloads()
@@ -284,7 +286,10 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         return URL(fileURLWithPath: file.path)
     }
 
-    func streamingURL(for item: MediaItem) throws -> URL { try mediaURL(for: item) }
+    func streamingURL(for item: MediaItem) throws -> URL {
+        guard item.isReady else { throw URLError(.resourceUnavailable) }
+        return try mediaURL(for: item)
+    }
     func airPlayURL(for item: MediaItem) throws -> URL {
         let route = routes[item.server_id]
         // shortcut: remote AirPlay keeps MP4 until relay authentication supports HLS segments.
@@ -296,7 +301,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     func playbackURL(for item: MediaItem) -> URL? { localURL(for: item) ?? (try? streamingURL(for: item)) }
 
     func thumbnailURL(for item: MediaItem) -> URL? { item.thumbnail_id.flatMap { endpointURL("/api/media/\($0)", serverID: item.server_id) } }
-    func previewURL(for item: MediaItem) -> URL? { localURL(for: item) ?? endpointURL("/api/media/\(item.id)", serverID: item.server_id) }
+    func previewURL(for item: MediaItem) -> URL? { item.isReady ? localURL(for: item) ?? endpointURL("/api/media/\(item.id)", serverID: item.server_id) : nil }
 
     func markPlayed(_ item: MediaItem) {
         guard let index = files.firstIndex(where: { $0.id == item.id }) else { return }
@@ -456,7 +461,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     private func enqueue(_ items: [MediaItem], allowsCellular: Bool, priority: Bool = false) {
-        for item in items where localURL(for: item) == nil && downloads[item.id]?.state != .downloading {
+        for item in items where item.isReady && localURL(for: item) == nil && downloads[item.id]?.state != .downloading {
             if let index = downloadQueue.firstIndex(where: { $0.item.id == item.id }) {
                 if priority {
                     let request = downloadQueue.remove(at: index)

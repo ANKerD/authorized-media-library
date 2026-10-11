@@ -1031,7 +1031,7 @@ struct ContentView: View {
                 Color.clear.contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(isUnavailable)
+            .disabled(isUnavailable || !item.isReady)
             .accessibilityLabel(isPlaying ? "Pausar ou retomar \(item.title)" : isReaderDocument(item) ? "Abrir \(item.title)" : "Reproduzir \(item.title)")
         }
         .listRowInsets(EdgeInsets())
@@ -1039,11 +1039,13 @@ struct ContentView: View {
         .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
         .contextMenu {
             Button { open(item) } label: { Label(isReaderDocument(item) ? "Abrir no leitor" : "Abrir", systemImage: isReaderDocument(item) ? "doc" : "play.fill") }
-            if !isReaderDocument(item) { Button { addToPlaybackQueue([item]) } label: { Label("Adicionar à fila", systemImage: "text.badge.plus") } }
+                .disabled(!item.isReady)
+            if !isReaderDocument(item) { Button { addToPlaybackQueue([item]) } label: { Label("Adicionar à fila", systemImage: "text.badge.plus") }.disabled(!item.isReady) }
             if download.state == .queued || download.state == .downloading {
                 Button { cache.prioritize(item) } label: { Label("Priorizar download", systemImage: "arrow.up.to.line") }
             }
             Button { Task { await cache.download(item, allowsCellular: true, overrideManualRemoval: true) } } label: { Label("Baixar arquivo", systemImage: "arrow.down.to.line") }
+                .disabled(!item.isReady)
             Button { requestBulkDownload(downloadsStarting(at: item)) } label: { Label("Baixar este e todos os arquivos adiante", systemImage: "arrow.down.to.line.compact") }
             if isDownloaded { Button(role: .destructive) { cache.removeDownload(item) } label: { Label("Remover download", systemImage: "trash") } }
         }
@@ -1079,7 +1081,7 @@ struct ContentView: View {
     }
 
     private func canQueueBySwipe(_ item: MediaItem) -> Bool {
-        guard !isReaderDocument(item) else { return false }
+        guard item.isReady, !isReaderDocument(item) else { return false }
         guard let playingItem else { return playbackQueue.isEmpty }
         return mediaKind(for: item) == mediaKind(for: playingItem)
     }
@@ -1092,6 +1094,7 @@ struct ContentView: View {
     }
 
     private func open(_ item: MediaItem) {
+        guard item.isReady else { cache.status = "Arquivo ainda não está pronto para iPhone"; return }
         if isReaderDocument(item) {
             if let url = cache.localURL(for: item) { openInReader(url) }
             else {
@@ -1148,7 +1151,11 @@ struct ContentView: View {
                     .font(.subheadline.weight(.medium))
                     .lineLimit(nil)
                     .fixedSize(horizontal: false, vertical: true)
-                if item.isAvailable == false {
+                if !item.isReady {
+                    Label(item.processing_state == "failed" ? "Falha ao preparar para iPhone" : "Processando · ainda não disponível para iPhone", systemImage: "gearshape.2")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if item.isAvailable == false {
                     Text(isDownloaded ? "Indisponível no servidor" : "Indisponível")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -1187,6 +1194,9 @@ struct ContentView: View {
     @ViewBuilder
     private func mediaAction(_ item: MediaItem, _ status: DownloadStatus) -> some View {
         Group {
+            if !item.isReady {
+                LibraryActionIcon(name: "gearshape.2").foregroundStyle(.secondary)
+            } else {
             switch status.state {
             case .downloaded:
                 EmptyView()
@@ -1201,6 +1211,7 @@ struct ContentView: View {
                 }
                     .accessibilityLabel("Tentar baixar \(item.title) novamente")
                 }
+            }
             }
         }
         .font(.title3.weight(.light))
@@ -1224,6 +1235,7 @@ struct ContentView: View {
     }
 
     private func playOrStream(_ item: MediaItem) async {
+        guard item.isReady else { cache.status = "Arquivo ainda não está pronto para iPhone"; return }
         if cache.localURL(for: item) == nil { await stream(item) }
         else { await play(item) }
     }
@@ -1241,7 +1253,7 @@ struct ContentView: View {
 
     private func startPlaybackQueue(with item: MediaItem) async {
         let kind = mediaKind(for: item)
-        let siblings = cache.items.filter { $0.folder_id == item.folder_id && mediaKind(for: $0) == kind }
+        let siblings = cache.items.filter { $0.isReady && $0.folder_id == item.folder_id && mediaKind(for: $0) == kind }
         guard kind == "music", let index = siblings.firstIndex(where: { $0.id == item.id }) else {
             playbackQueue = [item]; playbackQueueIndex = 0; shuffleMusic = false
             await playOrStream(item)
@@ -1253,9 +1265,9 @@ struct ContentView: View {
     }
 
     private func addToPlaybackQueue(_ items: [MediaItem]) {
-        guard let first = items.first else { return }
+        guard let first = items.first(where: { $0.isReady }) else { return }
         let kind = mediaKind(for: first)
-        let additions = items.filter { mediaKind(for: $0) == kind }
+        let additions = items.filter { $0.isReady && mediaKind(for: $0) == kind }
         if playbackQueue.isEmpty || playbackQueue.contains(where: { mediaKind(for: $0) != kind }) {
             playbackQueue = additions; playbackQueueIndex = 0; shuffleMusic = false
         } else {
@@ -1312,6 +1324,7 @@ struct ContentView: View {
     }
 
     private func play(_ item: MediaItem, url: URL? = nil, resumeAt: Double? = nil, paused: Bool = false, resetPlayer: Bool = false) async {
+        guard item.isReady else { cache.status = "Arquivo ainda não está pronto para iPhone"; return }
         if playingItem?.id != item.id { preparingAirPlay = false }
         requestedPlaybackID = item.id
         var usingAirPlay = !resetPlayer && !resetPlaybackAfterAirPlay && (preparingAirPlay || player?.isExternalPlaybackActive == true)
