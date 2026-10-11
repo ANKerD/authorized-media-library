@@ -1332,7 +1332,7 @@ struct ContentView: View {
         player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
         #if os(iOS)
         player.usesExternalPlaybackWhileExternalScreenIsActive = false
-        player.externalPlaybackVideoGravity = .resizeAspect
+        player.externalPlaybackVideoGravity = .resizeAspectFill
         #endif
         player.isMuted = false; player.volume = 1
         player.defaultRate = Float(speed)
