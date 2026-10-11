@@ -260,6 +260,9 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { notification in
             if let player {
                 tracePlayback("route changed", player: player)
+                if AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.portType == .airPlay }) {
+                    prepareAirPlay(player)
+                }
                 let previous = notification.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
                 if previous?.outputs.contains(where: { $0.portType == .airPlay }) == true {
                     recoverAfterAirPlay(player)
@@ -571,7 +574,6 @@ struct ContentView: View {
                     Text(item.title).font(.title3.weight(.semibold)).lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     mediaTracksButton(player)
-                    airPlayButton(player)
                 }
             }
             speedControls(player)
@@ -659,18 +661,23 @@ struct ContentView: View {
     }
 
     private func airPlayButton(_ player: AVPlayer) -> some View {
-        AirPlayPicker(player: player, prepare: {
-            guard playingItem?.content_type.hasPrefix("video/") == true else { return }
-            guard !player.isExternalPlaybackActive,
-                  cache.connection == .local || cache.connection == .web,
-                  let item = playingItem, let url = try? cache.airPlayURL(for: item), playbackSource != url else { return }
-            let position = player.currentTime().seconds
-            let paused = player.timeControlStatus == .paused && !isBuffering
-            preparingAirPlay = true
-            Task { await play(item, url: url, resumeAt: position.isFinite ? position : playbackPosition, paused: paused) }
-        })
+        AirPlayPicker(player: player, prepare: { prepareAirPlay(player) })
             .frame(width: 44, height: 44)
             .accessibilityLabel("Transmitir na TV ou dispositivo de áudio")
+    }
+
+    private func prepareAirPlay(_ player: AVPlayer) {
+        guard self.player === player, !preparingAirPlay,
+              cache.connection == .local || cache.connection == .web,
+              let item = playingItem, requestedPlaybackID == item.id, item.content_type.hasPrefix("video/"),
+              let url = try? cache.airPlayURL(for: item), playbackSource != url else { return }
+        let position = player.currentTime().seconds
+        let paused = player.timeControlStatus == .paused && !isBuffering
+        preparingAirPlay = true
+        Task {
+            guard self.player === player, requestedPlaybackID == item.id else { return }
+            await play(item, url: url, resumeAt: position.isFinite ? position : playbackPosition, paused: paused)
+        }
     }
 
     private func speedButton() -> some View {
