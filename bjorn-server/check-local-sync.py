@@ -1,5 +1,4 @@
 """HTTP smoke check: isolated servers, concurrent progress and persistence after restart."""
-import concurrent.futures
 import json
 import os
 from pathlib import Path
@@ -35,21 +34,21 @@ def main():
                 progress = f"/api/media/{media_id}/progress"
                 downloads = "/api/devices/device-a/downloads"
                 if not iteration:
-                    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-                        list(pool.map(lambda seconds: request(progress, {"owner_id": "smoke", "seconds": seconds}), [120, 240, 180, 200, 0, 60]))
+                    request(progress, {"owner_id": "smoke", "seconds": 900})
+                    request(progress, {"owner_id": "smoke", "seconds": 600})
                     assert request(downloads + "?owner_id=smoke") == {"configured": False, "media_ids": []}
                     request(downloads, {"owner_id": "smoke", "media_ids": [media_id]})
                     try: request(progress + "?owner_id=another-server")
                     except HTTPError as error: assert error.code == 403
                     else: raise AssertionError("Foreign owner accepted")
-                assert request(progress + "?owner_id=smoke")["seconds"] == 240
+                assert request(progress + "?owner_id=smoke")["seconds"] == 600
                 assert request(downloads + "?owner_id=smoke")["media_ids"] == [media_id]
                 if iteration:
                     request(downloads, {"owner_id": "smoke", "media_ids": []})
                     assert request(downloads + "?owner_id=smoke") == {"configured": True, "media_ids": []}
             finally:
                 process.terminate(); process.wait(timeout=10)
-        print("PASS concurrent max progress, device intent, owner isolation, hidden database and restart persistence")
+        print("PASS latest position after rewind, device intent, owner isolation and restart persistence")
 
 
 if __name__ == "__main__": main()

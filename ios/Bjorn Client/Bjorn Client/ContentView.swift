@@ -1505,7 +1505,7 @@ struct ContentView: View {
             guard seconds.isFinite else { return }
             if !isScrubbing { playbackPosition = seconds; playbackDuration = duration.isFinite ? duration : 0 }
             updateNowPlaying(item, player: player)
-            if seconds - lastSavedPosition >= 10 { tracePlayback("advancing", player: player); lastSavedPosition = seconds; Task { await cache.savePlaybackPosition(for: item, seconds: seconds, duration: duration) } }
+            if !isScrubbing, player.timeControlStatus == .playing, abs(seconds - lastSavedPosition) >= 10 { tracePlayback("advancing", player: player); lastSavedPosition = seconds; Task { await cache.savePlaybackPosition(for: item, seconds: seconds, duration: duration) } }
         }
         stateObserver = player.observe(\.timeControlStatus, options: [.new]) { [cache, weak player] _, change in
             guard let player else { return }

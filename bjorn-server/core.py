@@ -123,7 +123,7 @@ def create_app(settings: Settings) -> FastAPI:
         owner(payload.owner_id)
         key = sync_key(media_id, payload.owner_id)
         with sync_database(settings.root) as db:
-            db.execute("INSERT INTO playback_progress VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET seconds=MAX(seconds, excluded.seconds)", (key, payload.seconds))
+            db.execute("INSERT INTO playback_progress VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET seconds=excluded.seconds", (key, payload.seconds))
             seconds = db.execute("SELECT seconds FROM playback_progress WHERE id=?", (key,)).fetchone()[0]
         return {"seconds": seconds}
 

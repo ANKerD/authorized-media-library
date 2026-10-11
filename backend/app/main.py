@@ -109,10 +109,8 @@ def key(*parts: str) -> str:
 
 @firestore.transactional
 def advance_progress(transaction, reference, seconds: float) -> float:
-    current = reference.get(transaction=transaction)
-    value = max(float(current.to_dict().get("seconds", 0)) if current.exists else 0, seconds)
-    transaction.set(reference, {"seconds": value, "updated_at": firestore.SERVER_TIMESTAMP}, merge=True)
-    return value
+    transaction.set(reference, {"seconds": seconds, "updated_at": firestore.SERVER_TIMESTAMP}, merge=True)
+    return seconds
 
 
 @app.get("/api/health")

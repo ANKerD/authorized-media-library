@@ -250,7 +250,7 @@ final class Library {
   }
 
   synchronized double resume(JSONObject item) {
-    if (online(item))
+    if (online(item) && !object("pending").optBoolean(item.optString("id")))
       try {
         double seconds =
             http(
@@ -261,7 +261,7 @@ final class Library {
                         + Uri.encode(item.optString("server_id")),
                     null)
                 .optDouble("seconds", 0);
-        put(object("progress"), item.optString("id"), Math.max(progress(item), seconds));
+        put(object("progress"), item.optString("id"), seconds);
         save();
       } catch (Exception ignored) {
       }
@@ -271,7 +271,7 @@ final class Library {
   synchronized void progress(JSONObject item, double seconds, double duration) {
     if (!Double.isFinite(seconds) || seconds < 0) return;
     String id = item.optString("id");
-    put(object("progress"), id, Math.max(progress(item), seconds));
+    put(object("progress"), id, seconds);
     if (Double.isFinite(duration) && duration > 0) put(object("duration"), id, duration);
     put(object("pending"), id, true);
     save();

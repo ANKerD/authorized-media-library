@@ -206,7 +206,7 @@ async function download(item) {
 async function saveProgress(id, seconds, duration) {
   const item = state.items.find((value) => value.id === id); if (!item) return;
   if (!Number.isFinite(seconds) || seconds < 0) return;
-  const next = Math.max(state.progress[id] || 0, seconds); state.progress[id] = next;
+  const next = seconds; state.progress[id] = next;
   if (Number.isFinite(duration) && duration > 0) { state.durations ||= {}; state.durations[id] = duration; }
   if (!state.pendingProgress.includes(id)) state.pendingProgress.push(id);
   save();
@@ -218,8 +218,8 @@ async function saveProgress(id, seconds, duration) {
   } catch { /* Retry pending progress on refresh. */ }
 }
 async function loadProgress(id) {
-  const item = state.items.find((value) => value.id === id); const local = state.progress[id] || 0; const route = item && routes.get(item.server_id); if (!item || !route?.controlBase) return local;
-  try { const url = new URL(`${route.controlBase}/api/media/${id}/progress`); url.searchParams.set("owner_id", item.server_id); const seconds = Math.max(local, (await (await request(url)).json()).seconds || 0); state.progress[id] = seconds; save(); return seconds; } catch { return local; }
+  const item = state.items.find((value) => value.id === id); const local = state.progress[id] || 0; const route = item && routes.get(item.server_id); if (!item || !route?.controlBase || state.pendingProgress.includes(id)) return local;
+  try { const url = new URL(`${route.controlBase}/api/media/${id}/progress`); url.searchParams.set("owner_id", item.server_id); const seconds = (await (await request(url)).json()).seconds || 0; if (state.pendingProgress.includes(id)) return state.progress[id]; state.progress[id] = seconds; save(); return seconds; } catch { return local; }
 }
 function completed(id) {
   if (state.files[id]) { state.files[id].completedAt = Date.now(); save(); }

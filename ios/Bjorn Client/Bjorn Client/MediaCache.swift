@@ -312,7 +312,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     func markCompleted(_ item: MediaItem, duration: Double? = nil) {
         if let duration, duration.isFinite, duration > 0 {
             var progress = UserDefaults.standard.dictionary(forKey: progressKey) ?? [:]
-            progress[item.id] = max(progress[item.id] as? Double ?? 0, duration)
+            progress[item.id] = duration
             UserDefaults.standard.set(progress, forKey: progressKey)
             var durations = UserDefaults.standard.dictionary(forKey: playbackDurationKey) ?? [:]
             durations[item.id] = duration
@@ -367,13 +367,15 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
     func resumePosition(for item: MediaItem) async -> Double {
         let local = UserDefaults.standard.dictionary(forKey: progressKey)?[item.id] as? Double ?? 0
+        if UserDefaults.standard.stringArray(forKey: pendingProgressKey)?.contains(item.id) == true { return local }
         guard connection != .offline, let url = progressURL(for: item) else { return local }
         do {
             var components = URLComponents(url: url, resolvingAgainstBaseURL: false)!
             components.queryItems = [URLQueryItem(name: "owner_id", value: item.server_id)]
             let (data, response) = try await URLSession.shared.data(for: URLRequest(url: components.url!, timeoutInterval: 2))
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { return local }
-            let seconds = max(local, try JSONDecoder().decode(PlaybackProgress.self, from: data).seconds)
+            if UserDefaults.standard.stringArray(forKey: pendingProgressKey)?.contains(item.id) == true { return UserDefaults.standard.dictionary(forKey: progressKey)?[item.id] as? Double ?? local }
+            let seconds = try JSONDecoder().decode(PlaybackProgress.self, from: data).seconds
             var progress = UserDefaults.standard.dictionary(forKey: progressKey) ?? [:]
             progress[item.id] = seconds; UserDefaults.standard.set(progress, forKey: progressKey)
             if let duration = UserDefaults.standard.dictionary(forKey: playbackDurationKey)?[item.id] as? Double, duration > 0 {
@@ -386,7 +388,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     func savePlaybackPosition(for item: MediaItem, seconds: Double, duration: Double? = nil) async {
         guard seconds.isFinite, seconds >= 0 else { return }
         var progress = UserDefaults.standard.dictionary(forKey: progressKey) ?? [:]
-        let value = max(progress[item.id] as? Double ?? 0, seconds)
+        let value = seconds
         progress[item.id] = value; UserDefaults.standard.set(progress, forKey: progressKey)
         var pending = Set(UserDefaults.standard.stringArray(forKey: pendingProgressKey) ?? [])
         pending.insert(item.id); UserDefaults.standard.set(Array(pending), forKey: pendingProgressKey)
