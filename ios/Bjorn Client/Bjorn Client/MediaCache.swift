@@ -543,9 +543,24 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
     private func fetchLibrary(at base: String, isRemote: Bool) async throws -> LibraryResponse {
         guard let components = URLComponents(string: base + "/api/library") else { throw URLError(.badURL) }
-        let (data, response) = try await URLSession.shared.data(for: URLRequest(url: components.url!, timeoutInterval: isRemote ? 10 : 3))
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-        return try JSONDecoder().decode(LibraryResponse.self, from: data)
+        #if DEBUG
+        print("Bjorn discovery: requesting \(base); remote=\(isRemote)")
+        defer { print("Bjorn discovery: finished \(base)") }
+        #endif
+        do {
+            let (data, response) = try await URLSession.shared.data(for: URLRequest(url: components.url!, timeoutInterval: isRemote ? 10 : 3))
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+            let library = try JSONDecoder().decode(LibraryResponse.self, from: data)
+            #if DEBUG
+            print("Bjorn discovery: connected \(library.server_id); items=\(library.media.count)")
+            #endif
+            return library
+        } catch {
+            #if DEBUG
+            print("Bjorn discovery: failed \(base): \(error)")
+            #endif
+            throw error
+        }
     }
 
     private func endpointURL(_ path: String, serverID: String? = nil) -> URL? {

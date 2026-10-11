@@ -5,7 +5,9 @@ Bonjour atende a rede local. Fora dela, os clientes tentam os endereços privado
 ## Configurar
 
 1. Instale Tailscale no Mac, iPhone/iPad e Deck e faça login. No Deck, siga a instalação Linux oficial e habilite `tailscaled` no boot. O daemon Bjorn inicia no login do macOS; o Mac precisa permanecer ligado e sem suspensão para servir mídia.
-2. Obtenha o IP privado com `/Applications/Tailscale.app/Contents/MacOS/Tailscale ip -4`. Use `http://IP:8081` em **Configurações → Acesso remoto** no Mobile/Desktop ou **Bjorn Servers no Tailscale** no Deck. É possível informar vários servidores. MagicDNS também funciona quando habilitado.
+2. Habilite MagicDNS no Tailscale e consulte o nome do servidor em `tailscale status`. Use o nome curto, por exemplo `http://nome-do-mac:8081`, em **Configurações → Acesso remoto** no Mobile/Desktop ou **Bjorn Servers no Tailscale** no Deck. É possível informar vários servidores, um por linha. No Mac de Anderson o endereço é `http://macbook-air-de-andiso:8081`. Não grave esse endereço como padrão de outros usuários.
+
+   No iPhone, use o nome curto, não o IP nem o domínio completo `*.ts.net` com HTTP: a configuração ATS atual permite nomes locais/não qualificados, mas bloqueia esses outros endereços com erro `-1022`. O tráfego remoto continua protegido pelo Tailscale. Se o nome não resolver, confira MagicDNS e a conexão VPN no cliente. Bonjour continua sendo a primeira opção na LAN.
 3. Na política Tailscale, permita somente `tcp:8081` para o IP do servidor a partir dos dispositivos autorizados. Regras são aditivas: uma regra global permitindo `*:*` precisa ser restringida, não basta acrescentar outra específica. Preserve as regras de outros equipamentos antes de salvar. Não habilite Tailscale SSH, exit node ou subnet routing para o Bjorn. A administração do daemon permanece em `127.0.0.1:8082`.
 4. Desligue o Wi-Fi do iPhone e teste biblioteca, streaming, download e retomada. Reconecte o Wi-Fi para conferir Bonjour e AirPlay.
 

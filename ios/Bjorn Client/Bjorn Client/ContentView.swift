@@ -491,7 +491,7 @@ struct ContentView: View {
                         .textInputAutocapitalization(.never)
                         .keyboardType(.URL)
                     #endif
-                    Text("Endereços dos Bjorn Servers no Tailscale, um por linha. Bonjour tem prioridade na rede local.")
+                    Text("Use o nome curto do MagicDNS, como http://nome-do-mac:8081, um servidor por linha. Tailscale deve estar conectado. Bonjour tem prioridade na rede local.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     Button("Atualizar biblioteca") { Task { await cache.load(base: apiBase, privateURLs: privateURLs, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular) } }
