@@ -215,6 +215,7 @@ struct ContentView: View {
     @State private var openWhenReadyID: String?
     @State private var externalPlaybackObserver: NSKeyValueObservation?
     @State private var preparingAirPlay = false
+    @State private var airPlayRouteActive = false
     @State private var resetPlaybackAfterAirPlay = false
     @State private var playbackError: String?
     @Environment(\.scenePhase) private var scenePhase
@@ -260,7 +261,9 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { notification in
             if let player {
                 tracePlayback("route changed", player: player)
-                if AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.portType == .airPlay }) {
+                airPlayRouteActive = AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.portType == .airPlay })
+                if airPlayRouteActive {
+                    setSpeed(speed, player)
                     prepareAirPlay(player)
                 }
                 let previous = notification.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
@@ -270,6 +273,11 @@ struct ContentView: View {
             }
         }
         #endif
+        .onReceive(NotificationCenter.default.publisher(for: AVPlayer.rateDidChangeNotification)) { notification in
+            guard let changed = notification.object as? AVPlayer, changed === player,
+                  isAirPlaySpeedLimited, changed.rate > 2 else { return }
+            setSpeed(2, changed)
+        }
         .onChange(of: cache.downloads) { _ in
             useDownloadedPlaybackIfAvailable()
             if let id = playWhenReadyID, let item = cache.items.first(where: { $0.id == id }) {
@@ -811,18 +819,20 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("0.5").font(.body.monospacedDigit()).foregroundStyle(.secondary)
-                Slider(value: Binding(get: { speed }, set: { setSpeed($0, player) }), in: 0.5...4, step: 0.05)
-                Text("4x").font(.body.monospacedDigit()).frame(width: 40)
+                Slider(value: Binding(get: { speed }, set: { setSpeed($0, player) }), in: 0.5...maximumPlaybackSpeed, step: 0.05)
+                Text(isAirPlaySpeedLimited ? "2x" : "4x").font(.body.monospacedDigit()).frame(width: 40)
             }
             .padding(.bottom, 8)
             HStack {
                 ForEach([1.0, 1.5, 2.0, 3.0, 4.0], id: \.self) { rate in
                     Button("\(rate, specifier: "%.2g")x") { setSpeed(rate, player) }
                         .buttonStyle(.bordered)
+                        .disabled(rate > maximumPlaybackSpeed)
                         .tint(rate == speed ? BjornDesign.accent : .secondary)
                         .frame(maxWidth: .infinity)
                 }
             }
+            if isAirPlaySpeedLimited { Text("AirPlay: limite de 2× para evitar engasgos no receptor.").font(.caption).foregroundStyle(.secondary) }
         }
     }
 
@@ -831,15 +841,17 @@ struct ContentView: View {
             Form {
                 Section("Velocidade") {
                     HStack {
-                        Slider(value: Binding(get: { speed }, set: { setSpeed($0, player) }), in: 0.5...4, step: 0.05)
+                        Slider(value: Binding(get: { speed }, set: { setSpeed($0, player) }), in: 0.5...maximumPlaybackSpeed, step: 0.05)
                         Text("\(speed, specifier: "%.1f")x").font(.body.monospacedDigit()).frame(width: 40)
                     }
+                    if isAirPlaySpeedLimited { Text("AirPlay: limite de 2× para evitar engasgos no receptor.").font(.caption).foregroundStyle(.secondary) }
                 }
                 Section("Acesso rápido") {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 64))], spacing: 12) {
                         ForEach([0.5, 1, 1.25, 1.5, 2, 3, 4], id: \.self) { rate in
                             Button("\(rate, specifier: "%.2g")x") { setSpeed(rate, player) }
                                 .buttonStyle(.bordered)
+                                .disabled(rate > maximumPlaybackSpeed)
                                 .tint(rate == speed ? BjornDesign.accent : .secondary)
                         }
                     }
@@ -851,10 +863,13 @@ struct ContentView: View {
         .presentationDetents([.height(320)])
     }
 
+    private var isAirPlaySpeedLimited: Bool { preparingAirPlay || airPlayRouteActive }
+    private var maximumPlaybackSpeed: Double { isAirPlaySpeedLimited ? 2 : 4 }
+
     private func setSpeed(_ rate: Double, _ player: AVPlayer) {
-        speed = (rate * 20).rounded() / 20
+        speed = min(maximumPlaybackSpeed, max(0.5, (rate * 20).rounded() / 20))
         player.defaultRate = Float(speed)
-        if player.timeControlStatus == .playing { player.rate = Float(speed) }
+        if player.timeControlStatus == .playing || (isAirPlaySpeedLimited && player.rate > 0) { player.rate = Float(speed) }
     }
 
     private func playbackTimeline(_ player: AVPlayer, onEditingChanged: ((Bool) -> Void)? = nil) -> some View {
@@ -1283,6 +1298,7 @@ struct ContentView: View {
         #endif
         // Route and AVPlayer notifications may arrive in either order; both recover the same player.
         preparingAirPlay = false
+        airPlayRouteActive = false
         resetPlaybackAfterAirPlay = true
         externalPlaybackObserver = nil
         let request = UUID()
@@ -1305,6 +1321,7 @@ struct ContentView: View {
         let airPlayURL = usingAirPlay && item.content_type.hasPrefix("video/") && (cache.connection == .local || cache.connection == .web)
             ? try? cache.airPlayURL(for: item) : nil
         if airPlayURL != nil { preparingAirPlay = true }
+        airPlayRouteActive = usingAirPlay
         guard let url = url ?? airPlayURL ?? cache.playbackURL(for: item) else { return }
         let request = UUID()
         playbackRequest = request
@@ -1350,7 +1367,7 @@ struct ContentView: View {
         }
         #endif
         player.isMuted = false; player.volume = 1
-        player.defaultRate = Float(speed)
+        setSpeed(speed, player)
         cache.markPlayed(item)
         self.player = player; playingItem = item; playbackSource = url; playbackPosition = position; playbackDuration = 0; lastSavedPosition = position; isBuffering = true
         tracePlayback("item replaced", player: player)
@@ -1359,6 +1376,10 @@ struct ContentView: View {
             Task { @MainActor in
                 guard self.player === observed, observed.currentItem === itemToPlay else { return }
                 tracePlayback("external playback changed", player: observed)
+                if observed.isExternalPlaybackActive {
+                    airPlayRouteActive = true
+                    setSpeed(speed, observed)
+                }
                 if disconnected { recoverAfterAirPlay(observed) }
             }
         }
