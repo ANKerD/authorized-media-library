@@ -274,9 +274,9 @@ struct ContentView: View {
         }
         #endif
         .onReceive(NotificationCenter.default.publisher(for: AVPlayer.rateDidChangeNotification)) { notification in
-            guard let changed = notification.object as? AVPlayer, changed === player,
-                  isAirPlaySpeedLimited, changed.rate > 2 else { return }
-            setSpeed(2, changed)
+            guard let changed = notification.object as? AVPlayer, changed === player else { return }
+            tracePlayback("rate changed", player: changed)
+            if isAirPlaySpeedLimited, changed.rate > 2 { setSpeed(2, changed) }
         }
         .onChange(of: cache.downloads) { _ in
             useDownloadedPlaybackIfAvailable()
@@ -890,7 +890,8 @@ struct ContentView: View {
     private func setSpeed(_ rate: Double, _ player: AVPlayer) {
         speed = min(maximumPlaybackSpeed, max(0.5, (rate * 20).rounded() / 20))
         player.defaultRate = Float(speed)
-        if player.timeControlStatus == .playing || (isAirPlaySpeedLimited && player.rate > 0) { player.rate = Float(speed) }
+        if player.timeControlStatus != .paused || player.rate > 0 { player.rate = Float(speed) }
+        tracePlayback("speed requested: \(speed)", player: player)
     }
 
     private func playbackTimeline(_ player: AVPlayer, onEditingChanged: ((Bool) -> Void)? = nil) -> some View {
