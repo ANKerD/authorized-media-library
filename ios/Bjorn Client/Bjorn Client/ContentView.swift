@@ -696,6 +696,9 @@ struct ContentView: View {
     }
 
     private func prepareAirPlay(_ player: AVPlayer) {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["BJORN_AIRPLAY_LOCAL_TEST"] == "1" { return }
+        #endif
         guard playbackTimeScale == 1, !preparingSpeed else { return }
         guard self.player === player, !preparingAirPlay,
               cache.connection == .local || cache.connection == .web,
@@ -1460,13 +1463,22 @@ struct ContentView: View {
             usingAirPlay = usingAirPlay || AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
         }
         #endif
-        let airPlayURL = preparedRate == nil && usingAirPlay && item.content_type.hasPrefix("video/") && (cache.connection == .local || cache.connection == .web)
+        var useServerAirPlay = true
+        var localTestURL: URL?
+        #if DEBUG
+        useServerAirPlay = ProcessInfo.processInfo.environment["BJORN_AIRPLAY_LOCAL_TEST"] != "1"
+        if !useServerAirPlay, preparedRate == nil {
+            guard let local = cache.localURL(for: item) else { playbackError = "Baixe o arquivo para o teste local de AirPlay."; return }
+            localTestURL = local
+        }
+        #endif
+        let airPlayURL = useServerAirPlay && preparedRate == nil && usingAirPlay && item.content_type.hasPrefix("video/") && (cache.connection == .local || cache.connection == .web)
             ? try? cache.airPlayURL(for: item) : nil
         if airPlayURL != nil { preparingAirPlay = true }
         if preparedRate != nil { preparingAirPlay = false }
         airPlayRouteActive = usingAirPlay
         // An explicit streaming/download URL must not bypass the TV-compatible source.
-        guard let url = airPlayURL ?? url ?? cache.playbackURL(for: item) else { return }
+        guard let url = localTestURL ?? airPlayURL ?? url ?? cache.playbackURL(for: item) else { return }
         let request = UUID()
         playbackRequest = request
         playbackError = nil
