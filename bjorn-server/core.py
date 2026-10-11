@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, FiniteFloat
 from zeroconf import ServiceInfo
 from zeroconf.asyncio import AsyncZeroconf
@@ -344,7 +344,10 @@ def create_app(settings: Settings) -> FastAPI:
     async def airplay(media_id: str, filename: str):
         target = await airplay_file(media_id, filename)
         content_type = "application/vnd.apple.mpegurl" if filename.endswith(".m3u8") else "text/vtt" if filename.endswith(".vtt") else "video/mp2t"
-        return FileResponse(target, media_type=content_type, headers={"Cache-Control": "no-store"} if filename.endswith(".m3u8") else {})
+        # Live manifests are replaced during generation; send one snapshot with its own length.
+        if filename.endswith(".m3u8"):
+            return Response(target.read_bytes(), media_type=content_type, headers={"Cache-Control": "no-store"})
+        return FileResponse(target, media_type=content_type)
 
     return app
 

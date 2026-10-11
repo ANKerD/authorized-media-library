@@ -190,6 +190,16 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
                     catalogues.append(library); nextRoutes[library.server_id] = .init(base: server.endpoint, isRemote: false, controlBase: server.endpoint, airPlayBase: library.airplay_base)
                 }
             }
+            // A missed Bonjour advertisement must not discard a reachable server already in use.
+            for (serverID, route) in routes where nextRoutes[serverID] == nil && !route.isRemote {
+                for endpoint in Set([route.base, route.airPlayBase].compactMap { $0 }) {
+                    if let library = try? await fetchLibrary(at: endpoint, isRemote: false), library.server_id == serverID {
+                        catalogues.append(library)
+                        nextRoutes[serverID] = .init(base: endpoint, isRemote: false, controlBase: endpoint, airPlayBase: library.airplay_base)
+                        break
+                    }
+                }
+            }
             for endpoint in (apiBase + "\n" + privateURLs).split(whereSeparator: { $0.isWhitespace || $0 == "," }).map({ $0.trimmingCharacters(in: CharacterSet(charactersIn: "/")) }) {
                 guard let url = URL(string: endpoint), ["http", "https"].contains(url.scheme ?? ""), url.host != nil else { continue }
                 if let library = try? await fetchLibrary(at: endpoint, isRemote: true), nextRoutes[library.server_id] == nil {
