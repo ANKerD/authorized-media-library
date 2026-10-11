@@ -215,6 +215,7 @@ struct ContentView: View {
     @State private var openWhenReadyID: String?
     @State private var externalPlaybackObserver: NSKeyValueObservation?
     @State private var preparingAirPlay = false
+    @State private var resetPlaybackAfterAirPlay = false
     @State private var playbackError: String?
     @Environment(\.scenePhase) private var scenePhase
 
@@ -256,9 +257,13 @@ struct ContentView: View {
         }
         .tint(BjornDesign.accent)
         #if os(iOS)
-        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { notification in
             if let player {
                 tracePlayback("route changed", player: player)
+                let previous = notification.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
+                if previous?.outputs.contains(where: { $0.portType == .airPlay }) == true {
+                    recoverAfterAirPlay(player)
+                }
             }
         }
         #endif
@@ -1264,10 +1269,29 @@ struct ContentView: View {
         Task { await play(item, url: local, resumeAt: position.isFinite ? position : playbackPosition, paused: paused) }
     }
 
-    private func play(_ item: MediaItem, url: URL? = nil, resumeAt: Double? = nil, paused: Bool = false) async {
+    private func recoverAfterAirPlay(_ disconnectedPlayer: AVPlayer) {
+        guard player === disconnectedPlayer, let item = playingItem, requestedPlaybackID == item.id else { return }
+        #if os(iOS)
+        guard !AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.portType == .airPlay }) else { return }
+        #endif
+        // Route and AVPlayer notifications may arrive in either order; both recover the same player.
+        preparingAirPlay = false
+        resetPlaybackAfterAirPlay = true
+        externalPlaybackObserver = nil
+        let request = UUID()
+        playbackRequest = request
+        let position = disconnectedPlayer.currentTime().seconds
+        let paused = disconnectedPlayer.timeControlStatus == .paused
+        Task {
+            guard player === disconnectedPlayer, requestedPlaybackID == item.id, playbackRequest == request else { return }
+            await play(item, url: cache.playbackURL(for: item), resumeAt: position.isFinite ? position : playbackPosition, paused: paused, resetPlayer: true)
+        }
+    }
+
+    private func play(_ item: MediaItem, url: URL? = nil, resumeAt: Double? = nil, paused: Bool = false, resetPlayer: Bool = false) async {
         if playingItem?.id != item.id { preparingAirPlay = false }
         requestedPlaybackID = item.id
-        var usingAirPlay = preparingAirPlay || player?.isExternalPlaybackActive == true
+        var usingAirPlay = !resetPlayer && !resetPlaybackAfterAirPlay && (preparingAirPlay || player?.isExternalPlaybackActive == true)
         #if os(iOS)
         usingAirPlay = usingAirPlay || AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
         #endif
@@ -1277,6 +1301,7 @@ struct ContentView: View {
         guard let url = url ?? airPlayURL ?? cache.playbackURL(for: item) else { return }
         let request = UUID()
         playbackRequest = request
+        playbackError = nil
         let position = if let resumeAt { resumeAt } else { await cache.resumePosition(for: item) }
         guard playbackRequest == request else { return }
         #if !os(macOS)
@@ -1293,12 +1318,18 @@ struct ContentView: View {
         savePosition()
         if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
-        timeObserver = nil; stateObserver = nil; itemObserver = nil; endObserver = nil
+        timeObserver = nil; stateObserver = nil; itemObserver = nil; endObserver = nil; externalPlaybackObserver = nil
+        let needsNewPlayer = resetPlayer || resetPlaybackAfterAirPlay || self.player?.status == .failed
+        resetPlaybackAfterAirPlay = false
+        if needsNewPlayer {
+            self.player?.currentItem?.cancelPendingSeeks()
+            self.player?.replaceCurrentItem(with: nil)
+        }
         let playerItem = preloadedID == item.id && (preloadedItem?.asset as? AVURLAsset)?.url == url ? preloadedItem : nil
         preloadedItem = nil; preloadedID = nil
         let itemToPlay = playerItem ?? AVPlayerItem(url: url)
         audioTrackGroup = nil; subtitleTrackGroup = nil
-        let player = self.player ?? AVPlayer()
+        let player = needsNewPlayer ? AVPlayer() : (self.player ?? AVPlayer())
         player.replaceCurrentItem(with: itemToPlay)
         player.automaticallyWaitsToMinimizeStalling = true
         player.allowsExternalPlayback = true
@@ -1316,17 +1347,12 @@ struct ContentView: View {
         cache.markPlayed(item)
         self.player = player; playingItem = item; playbackSource = url; playbackPosition = position; playbackDuration = 0; lastSavedPosition = position; isBuffering = true
         tracePlayback("item replaced", player: player)
-        externalPlaybackObserver = player.observe(\.isExternalPlaybackActive, options: [.new]) { observed, _ in
+        externalPlaybackObserver = player.observe(\.isExternalPlaybackActive, options: [.old, .new]) { observed, change in
+            let disconnected = change.oldValue == true && change.newValue == false
             Task { @MainActor in
-                guard observed.currentItem === itemToPlay else { return }
+                guard self.player === observed, observed.currentItem === itemToPlay else { return }
                 tracePlayback("external playback changed", player: observed)
-                if !observed.isExternalPlaybackActive {
-                    #if os(iOS)
-                    guard !AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.portType == .airPlay }) else { return }
-                    #endif
-                    preparingAirPlay = false
-                    useDownloadedPlaybackIfAvailable()
-                }
+                if disconnected { recoverAfterAirPlay(observed) }
             }
         }
         playbackQueueIndex = playbackQueue.firstIndex(where: { $0.id == item.id }) ?? 0
