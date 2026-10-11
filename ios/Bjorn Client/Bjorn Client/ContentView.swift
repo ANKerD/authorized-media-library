@@ -52,20 +52,31 @@ private struct LibraryActionIcon: View {
 #if os(macOS)
 private struct AirPlayPicker: NSViewRepresentable {
     let player: AVPlayer
+    var prepare: () -> Void = {}
     func makeNSView(context: Context) -> AVRoutePickerView { AVRoutePickerView() }
     func updateNSView(_ view: AVRoutePickerView, context: Context) { view.player = player }
 }
 #else
 private struct AirPlayPicker: UIViewRepresentable {
     let player: AVPlayer
+    var prepare: () -> Void = {}
+    func makeCoordinator() -> Coordinator { Coordinator(prepare: prepare) }
     func makeUIView(context: Context) -> AVRoutePickerView {
         let view = AVRoutePickerView()
         view.activeTintColor = .systemGreen
+        view.delegate = context.coordinator
         return view
     }
     func updateUIView(_ view: AVRoutePickerView, context: Context) {
+        context.coordinator.prepare = prepare
         view.prioritizesVideoDevices = true
         view.tintColor = context.environment.colorScheme == .dark ? .white : .label
+    }
+
+    final class Coordinator: NSObject, AVRoutePickerViewDelegate {
+        var prepare: () -> Void
+        init(prepare: @escaping () -> Void) { self.prepare = prepare }
+        func routePickerViewWillBeginPresentingRoutes(_ routePickerView: AVRoutePickerView) { prepare() }
     }
 }
 #endif
@@ -304,6 +315,7 @@ struct ContentView: View {
     @State private var playWhenReadyID: String?
     @State private var openWhenReadyID: String?
     @State private var externalPlaybackObserver: NSKeyValueObservation?
+    @State private var preparingAirPlay = false
     @State private var playbackError: String?
     @Environment(\.scenePhase) private var scenePhase
 
@@ -752,7 +764,15 @@ struct ContentView: View {
     }
 
     private func airPlayButton(_ player: AVPlayer) -> some View {
-        AirPlayPicker(player: player)
+        AirPlayPicker(player: player, prepare: {
+            guard !player.isExternalPlaybackActive, playbackSource?.isFileURL == true,
+                  cache.connection == .local || cache.connection == .web,
+                  let item = playingItem, let url = try? cache.streamingURL(for: item) else { return }
+            let position = player.currentTime().seconds
+            let paused = player.timeControlStatus == .paused && !isBuffering
+            preparingAirPlay = true
+            Task { await play(item, url: url, resumeAt: position.isFinite ? position : playbackPosition, paused: paused) }
+        })
             .frame(width: 44, height: 44)
             .accessibilityLabel("Transmitir na TV ou dispositivo de áudio")
     }
@@ -1261,7 +1281,7 @@ struct ContentView: View {
     }
 
     private func useDownloadedPlaybackIfAvailable() {
-        guard let item = playingItem, requestedPlaybackID == item.id,
+        guard !preparingAirPlay, let item = playingItem, requestedPlaybackID == item.id,
               let local = cache.localURL(for: item), playbackSource?.isFileURL == false,
               player?.isExternalPlaybackActive != true else { return }
         playbackSource = local
@@ -1272,8 +1292,11 @@ struct ContentView: View {
     }
 
     private func play(_ item: MediaItem, url: URL? = nil, resumeAt: Double? = nil, paused: Bool = false) async {
+        if playingItem?.id != item.id { preparingAirPlay = false }
         requestedPlaybackID = item.id
-        guard let url = url ?? cache.playbackURL(for: item) else { return }
+        let airPlayURL = (preparingAirPlay || player?.isExternalPlaybackActive == true) && (cache.connection == .local || cache.connection == .web)
+            ? try? cache.streamingURL(for: item) : nil
+        guard let url = url ?? airPlayURL ?? cache.playbackURL(for: item) else { return }
         let request = UUID()
         playbackRequest = request
         let position = if let resumeAt { resumeAt } else { await cache.resumePosition(for: item) }
@@ -1315,7 +1338,10 @@ struct ContentView: View {
             Task { @MainActor in
                 guard observed.currentItem === itemToPlay else { return }
                 tracePlayback("external playback changed", player: observed)
-                if !observed.isExternalPlaybackActive { useDownloadedPlaybackIfAvailable() }
+                if !observed.isExternalPlaybackActive {
+                    preparingAirPlay = false
+                    useDownloadedPlaybackIfAvailable()
+                }
             }
         }
         playbackQueueIndex = playbackQueue.firstIndex(where: { $0.id == item.id }) ?? 0
