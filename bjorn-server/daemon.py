@@ -15,6 +15,7 @@ from urllib.request import urlopen
 from fastapi import Body, FastAPI, HTTPException
 from pydantic import BaseModel
 from watchfiles import watch
+from core import subtitle_priority
 
 
 SERVER_DIR = Path(__file__).parent
@@ -155,6 +156,9 @@ class BjornDaemon:
         videos = [s for s in streams if s["codec_type"] == "video" and not s.get("disposition", {}).get("attached_pic")]
         audios = [s for s in streams if s["codec_type"] == "audio"]
         subtitles = [s for s in streams if s["codec_type"] == "subtitle"]
+        ordered_subtitles = sorted(subtitles, key=subtitle_priority)
+        subtitles_ok = subtitles == ordered_subtitles and all(bool(s.get("disposition", {}).get("default")) == (i == 0) for i, s in enumerate(subtitles))
+        subtitles = ordered_subtitles
         if not videos and not audios: return
         video_ok = all((s["codec_name"] == "h264" and s.get("pix_fmt") == "yuv420p") or (s["codec_name"] == "hevc" and s.get("pix_fmt") in {"yuv420p", "yuv420p10le"}) for s in videos)
         audio_ok = all(s["codec_name"] == "aac" for s in audios)
@@ -175,8 +179,8 @@ class BjornDaemon:
                         size = int.from_bytes(extended, "big")
                     if size < media.tell() - offset or offset + size > original.st_size: break
                     media.seek(offset + size)
-        if fast_start and videos and source.suffix.lower() in {".mp4", ".m4v", ".mov"} and video_ok and audio_ok and all(s["codec_name"] != "hevc" or s.get("codec_tag_string") == "hvc1" for s in videos): return
-        if fast_start and not videos and source.suffix.lower() in {".mp3", ".aac", ".m4a", ".wav", ".aiff"} and all(s["codec_name"] in {"aac", "mp3", "alac", "pcm_s16le", "pcm_s24le"} for s in audios): return
+        if fast_start and videos and source.suffix.lower() in {".mp4", ".m4v", ".mov"} and video_ok and audio_ok and subtitles_ok and all(s["codec_name"] != "hevc" or s.get("codec_tag_string") == "hvc1" for s in videos): return
+        if fast_start and not videos and subtitles_ok and source.suffix.lower() in {".mp3", ".aac", ".m4a", ".wav", ".aiff"} and all(s["codec_name"] in {"aac", "mp3", "alac", "pcm_s16le", "pcm_s24le"} for s in audios): return
         if len(videos) > 1: raise ValueError("Múltiplas faixas de vídeo exigem conversão manual")
         if any(s["codec_name"] not in {"subrip", "ass", "ssa", "webvtt", "mov_text", "text"} for s in subtitles):
             raise ValueError("Legendas de imagem não podem ser descartadas automaticamente")
@@ -195,7 +199,9 @@ class BjornDaemon:
                 if video_ok and videos[0]["codec_name"] == "hevc": command += ["-tag:v", "hvc1"]
             command += ["-map", "0:a?", "-c:a", "copy" if audio_ok else "aac"]
             if not audio_ok: command += ["-b:a", "192k"]
-            if subtitles: command += ["-map", "0:s?", "-c:s", "mov_text"]
+            for i, stream in enumerate(subtitles):
+                command += ["-map", f"0:{stream['index']}", f"-disposition:s:{i}", "+default" if i == 0 else "-default"]
+            if subtitles: command += ["-c:s", "mov_text"]
             command += ["-map_metadata", "0", "-map_chapters", "0", "-movflags", "+faststart", str(output)]
             def run(arguments):
                 with tempfile.TemporaryFile() as log:
@@ -215,6 +221,12 @@ class BjornDaemon:
             if abs(float(result["format"].get("duration", 0)) - duration) > max(1, duration * 0.001): raise ValueError("Duração da conversão não confere")
             for kind, expected in (("video", len(videos)), ("audio", len(audios)), ("subtitle", len(subtitles))):
                 if sum(s["codec_type"] == kind for s in result["streams"]) != expected: raise ValueError(f"Faixas de {kind} incompletas")
+            for kind, expected in (("audio", audios), ("subtitle", subtitles)):
+                actual = [s for s in result["streams"] if s["codec_type"] == kind]
+                if [s.get("tags", {}).get("language", "und") for s in actual] != [s.get("tags", {}).get("language", "und") for s in expected]:
+                    raise ValueError(f"Idiomas de {kind} não preservados")
+                if kind == "subtitle" and any(bool(s.get("disposition", {}).get("default")) != (i == 0) for i, s in enumerate(actual)):
+                    raise ValueError("Legenda primária não preservada")
             self.conversion_status = f"Validando conversão: {source.name}"
             if not run([ffmpeg, "-nostdin", "-v", "error", "-xerror", "-threads", "2", "-i", str(output), "-map", "0:v?", "-map", "0:a?", "-f", "null", "-"]): return
             current = source.stat()

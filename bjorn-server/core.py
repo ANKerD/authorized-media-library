@@ -20,6 +20,11 @@ from zeroconf import ServiceInfo
 from zeroconf.asyncio import AsyncZeroconf
 
 
+def subtitle_priority(stream):
+    language = stream.get("tags", {}).get("language", "").lower().replace("_", "-").split("-")[0]
+    return 0 if language in {"pt", "por"} else 1 if language in {"en", "eng"} else 2
+
+
 @dataclass(frozen=True)
 class Settings:
     root: Path
@@ -112,7 +117,7 @@ def create_app(settings: Settings) -> FastAPI:
         if not match: raise HTTPException(404, "video not found")
         source = match["path"]
         stat = source.stat()
-        signature = sha256(f"tracks-v2:{media_id}:{stat.st_size}:{stat.st_mtime_ns}".encode()).hexdigest()
+        signature = sha256(f"tracks-v3:{media_id}:{stat.st_size}:{stat.st_mtime_ns}".encode()).hexdigest()
         folder = settings.root / ".bjorn-airplay" / signature
         playlist = folder / "index.m3u8"
         if not (folder / "complete").exists():
@@ -129,7 +134,7 @@ def create_app(settings: Settings) -> FastAPI:
                     streams = info["streams"]
                     codec = next(s["codec_name"] for s in streams if s["codec_type"] == "video")
                     audios = [s for s in streams if s["codec_type"] == "audio"]
-                    subtitles = [s for s in streams if s["codec_type"] == "subtitle"]
+                    subtitles = sorted((s for s in streams if s["codec_type"] == "subtitle"), key=subtitle_priority)
                     if any(s["codec_name"] not in {"mov_text", "subrip", "ass", "ssa", "webvtt", "text"} for s in subtitles):
                         raise RuntimeError("image subtitles require manual conversion; originals preserved")
                     duration = float(info["format"]["duration"])
@@ -175,7 +180,7 @@ def create_app(settings: Settings) -> FastAPI:
                                 language = tags.get("language", "und")
                                 language = {"jpn": "ja", "eng": "en", "por": "pt-BR" if title.lower() == "brazil" else "pt"}.get(language, language)
                                 name = f"{language} — {title or kind.lower()} {i + 1}"
-                                attributes = f'TYPE={kind},GROUP-ID="{kind.lower()}",NAME={quoted(name)},LANGUAGE={quoted(language)},AUTOSELECT=YES,DEFAULT={"YES" if kind == "AUDIO" and i == 0 else "NO"}'
+                                attributes = f'TYPE={kind},GROUP-ID="{kind.lower()}",NAME={quoted(name)},LANGUAGE={quoted(language)},AUTOSELECT=YES,DEFAULT={"YES" if i == 0 else "NO"}'
                                 if kind == "AUDIO" and i: attributes += f',URI="audio-{i}.m3u8"'
                                 if kind == "SUBTITLES":
                                     attributes += f',FORCED={"YES" if stream.get("disposition", {}).get("forced") else "NO"},URI="subtitle-{i}.m3u8"'

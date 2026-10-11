@@ -27,6 +27,8 @@ O daemon verifica arquivos novos e existentes na pasta de mídia, inclusive os c
 
 A saída temporária fica oculta na própria pasta. Antes de publicar o convertido, o daemon verifica duração, quantidade de faixas e decodifica todo o vídeo/áudio para detectar erros. O original exato fica preservado na subpasta `.bjorn-originals`, ao lado do convertido, sem sobrescrever versões já guardadas. Pastas ocultas não entram no catálogo: apenas o convertido fica disponível para download e streaming. No Finder, use `Command + Shift + .` para ver os originais. A mudança é propagada pela sincronização normal; cópias antigas baixadas no celular precisam ser substituídas pelo novo item. Manter as duas versões exige espaço adicional; a conversão pode consumir CPU. O estado aparece na biblioteca do Bjorn Server.
 
+O servidor preserva todas as trilhas de áudio e legendas de texto. Ordena as legendas por português, inglês e demais idiomas, mantendo a ordem original dentro de cada grupo, e marca somente a primeira como padrão. A mesma regra vale para o MP4 e para o manifesto HLS do AirPlay; uma preferência explícita do usuário no player pode substituir o padrão. Antes de publicar o MP4, verifica também os idiomas e a marcação da legenda principal. Arquivos MP4 já compatíveis são remultiplexados se a ordem ou a legenda padrão precisar de ajuste.
+
 Falhas, conflitos de nome e alterações no original durante a conversão preservam o original e mostram um erro. Legendas de texto são convertidas para `mov_text` (estilos ASS/SSA podem mudar); legendas de imagem e múltiplas faixas de vídeo exigem tratamento manual para não descartar conteúdo. Arquivos que falharam são tentados novamente após serem alterados ou ao reiniciar o serviço.
 
 ### Fallback remoto pelo Cloud Run
