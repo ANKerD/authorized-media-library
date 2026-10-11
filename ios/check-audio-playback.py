@@ -20,6 +20,7 @@ import Combine
 """ + meter + """
 @MainActor private final class Host {
     let audioMeter = AudioLevelMeter()
+    var player: AVPlayer?
 """ + install + start + """
 }
 @main struct Check {
@@ -29,6 +30,7 @@ import Combine
         var host: Host? = Host()
         host!.installAudioMeter(on: item)
         let player = AVPlayer(playerItem: item)
+        host!.player = player
         player.isMuted = true
         for _ in 0..<200 where item.status != .readyToPlay {
             precondition(item.status != .failed, "Local asset failed to load")

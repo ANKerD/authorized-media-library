@@ -54,6 +54,8 @@ No iOS, a superfície de vídeo em tela cheia usa `AVPlayerViewController`, com 
 
 No iPhone/iPad, vídeos configuram a sessão `.playback` com política `.longFormVideo`; músicas e podcasts usam `.longFormAudio`. O `Info.plist` declara `AVInitialRouteSharingPolicy = LongFormVideo`. Priorizar TVs no seletor não substitui essa configuração da sessão. Falhas ao configurar a saída são exibidas, não ignoradas.
 
+Músicas e podcasts mantêm a fonte local/streaming normal ao abrir o AirPlay; a preparação HLS e troca de fonte são exclusivas de vídeo. O tap de áudio do visualizador é removido ao abrir o seletor de áudio ou entrar em AirPlay e não é instalado numa rota AirPlay já ativa. A confirmação de som na Samsung, incluindo troca de vídeo para música sem desconectar, exige teste no receptor.
+
 Inicie a mídia e use o botão AirPlay do player para selecionar a TV/Apple TV. A saída solicita `resizeAspect`: mantém o aspect ratio original da mídia, sem zoom, corte ou distorção, independentemente da viewport do iPhone. Vídeos com proporção diferente da TV podem ter barras legítimas; barras gravadas no arquivo também permanecem. O player solicita continuidade em segundo plano; é possível abrir outro app ou bloquear o iPhone sem encerrar a transmissão. Não force o encerramento do Bjorn. Ligações, outro app assumindo o áudio e perda da conexão podem interromper a reprodução.
 
 Validação em aparelho real: reproduzir um vídeo horizontal em uma TV AirPlay, manter o iPhone em retrato, abrir outro app e bloquear/desbloquear a tela; confirmar imagem e áudio na TV, controles da tela bloqueada e retorno ao player. Repetir com um arquivo local e streaming, incluindo o término do download durante a transmissão. O simulador e o build não comprovam esse comportamento no receptor.

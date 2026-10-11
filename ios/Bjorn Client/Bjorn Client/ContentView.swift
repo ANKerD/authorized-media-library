@@ -361,7 +361,13 @@ struct ContentView: View {
         .tint(BjornDesign.accent)
         #if os(iOS)
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { _ in
-            if let player { tracePlayback("route changed", player: player) }
+            if let player {
+                if AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.portType == .airPlay }) {
+                    player.currentItem?.audioMix = nil
+                    audioMeter.reset()
+                }
+                tracePlayback("route changed", player: player)
+            }
         }
         #endif
         .onChange(of: cache.downloads) { _ in
@@ -768,6 +774,12 @@ struct ContentView: View {
 
     private func airPlayButton(_ player: AVPlayer) -> some View {
         AirPlayPicker(player: player, prepare: {
+            guard playingItem?.content_type.hasPrefix("video/") == true else {
+                // The visualizer's local audio tap must not compete with AirPlay audio rendering.
+                player.currentItem?.audioMix = nil
+                audioMeter.reset()
+                return
+            }
             guard !player.isExternalPlaybackActive,
                   cache.connection == .local || cache.connection == .web,
                   let item = playingItem, let url = try? cache.airPlayURL(for: item), playbackSource != url else { return }
@@ -1383,7 +1395,7 @@ struct ContentView: View {
         #if os(iOS)
         usingAirPlay = usingAirPlay || AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
         #endif
-        let airPlayURL = usingAirPlay && (cache.connection == .local || cache.connection == .web)
+        let airPlayURL = usingAirPlay && item.content_type.hasPrefix("video/") && (cache.connection == .local || cache.connection == .web)
             ? try? cache.airPlayURL(for: item) : nil
         if airPlayURL != nil { preparingAirPlay = true }
         guard let url = url ?? airPlayURL ?? cache.playbackURL(for: item) else { return }
@@ -1410,7 +1422,8 @@ struct ContentView: View {
         preloadedItem = nil; preloadedID = nil
         let itemToPlay = playerItem ?? AVPlayerItem(url: url)
         audioTrackGroup = nil; subtitleTrackGroup = nil
-        if item.content_type.hasPrefix("audio/") { installAudioMeter(on: itemToPlay) }
+        audioMeter.reset()
+        if item.content_type.hasPrefix("audio/"), !usingAirPlay { installAudioMeter(on: itemToPlay) }
         let player = self.player ?? AVPlayer()
         player.replaceCurrentItem(with: itemToPlay)
         player.automaticallyWaitsToMinimizeStalling = true
@@ -1433,6 +1446,10 @@ struct ContentView: View {
             Task { @MainActor in
                 guard observed.currentItem === itemToPlay else { return }
                 tracePlayback("external playback changed", player: observed)
+                if observed.isExternalPlaybackActive {
+                    itemToPlay.audioMix = nil
+                    audioMeter.reset()
+                }
                 if !observed.isExternalPlaybackActive {
                     #if os(iOS)
                     guard !AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.portType == .airPlay }) else { return }
@@ -1560,6 +1577,10 @@ struct ContentView: View {
         Task {
             let asset = item.asset
             guard let track = try? await asset.loadTracks(withMediaType: .audio).first else { return }
+            #if os(iOS)
+            guard !AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.portType == .airPlay }) else { return }
+            #endif
+            guard player?.isExternalPlaybackActive != true else { return }
             // The tap can outlive the view; it must initialize and own its callback storage.
             var callbacks = MTAudioProcessingTapCallbacks(version: kMTAudioProcessingTapCallbacksVersion_0, clientInfo: Unmanaged.passUnretained(audioMeter).toOpaque(), init: { _, clientInfo, storage in
                 storage.pointee = Unmanaged<AudioLevelMeter>.fromOpaque(clientInfo!).retain().toOpaque()
