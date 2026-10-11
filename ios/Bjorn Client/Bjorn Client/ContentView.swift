@@ -705,7 +705,7 @@ struct ContentView: View {
               let item = playingItem, requestedPlaybackID == item.id, item.content_type.hasPrefix("video/"),
               let url = cache.localURL(for: item) ?? (try? cache.airPlayURL(for: item)),
               playbackSource != url || url.isFileURL else { return }
-        let position = player.currentTime().seconds * playbackTimeScale
+        let position = pendingSeek ?? (player.currentTime().seconds * playbackTimeScale)
         let paused = player.timeControlStatus == .paused && !isBuffering
         preparingAirPlay = true
         Task {
@@ -957,7 +957,7 @@ struct ContentView: View {
         airPlaySpeedTask = Task { @MainActor in
             do {
                 try await Task.sleep(for: .milliseconds(350))
-                let position = player.currentTime().seconds * playbackTimeScale
+                let position = pendingSeek ?? (player.currentTime().seconds * playbackTimeScale)
                 let paused = player.timeControlStatus == .paused
                 try Task.checkCancellation()
                 guard self.player === player, playingItem?.id == item.id, airPlayRouteActive else { return }
@@ -1406,7 +1406,7 @@ struct ContentView: View {
         guard playbackTimeScale == 1, !preparingSpeed else { return }
         if let item = playingItem, requestedPlaybackID == item.id,
            playbackSource?.isFileURL == true, cache.localURL(for: item) == nil {
-            let position = player?.currentTime().seconds ?? playbackPosition
+            let position = pendingSeek ?? player?.currentTime().seconds ?? playbackPosition
             let paused = player?.timeControlStatus == .paused && !isBuffering
             player?.pause()
             guard item.isAvailable != false, cache.connection != .offline,
@@ -1425,7 +1425,7 @@ struct ContentView: View {
               let local = cache.localURL(for: item), playbackSource?.isFileURL == false,
               player?.isExternalPlaybackActive != true else { return }
         playbackSource = local
-        let position = player?.currentTime().seconds ?? playbackPosition
+        let position = pendingSeek ?? player?.currentTime().seconds ?? playbackPosition
         let paused = player?.timeControlStatus == .paused && !isBuffering && playWhenReadyID != item.id
         playWhenReadyID = nil
         Task { await play(item, url: local, resumeAt: position.isFinite ? position : playbackPosition, paused: paused) }
@@ -1447,7 +1447,7 @@ struct ContentView: View {
         playbackRequest = request
         airPlaySpeedTask?.cancel()
         preparingSpeed = false
-        let position = disconnectedPlayer.currentTime().seconds * playbackTimeScale
+        let position = pendingSeek ?? (disconnectedPlayer.currentTime().seconds * playbackTimeScale)
         let paused = disconnectedPlayer.timeControlStatus == .paused
         Task {
             guard player === disconnectedPlayer, requestedPlaybackID == item.id, playbackRequest == request else { return }
@@ -1626,7 +1626,7 @@ struct ContentView: View {
             }
             if !isScrubbing, pendingSeek == nil { playbackPosition = seconds; playbackDuration = duration.isFinite ? duration : 0 }
             updateNowPlaying(item, player: player)
-            if !isScrubbing, player.timeControlStatus == .playing, abs(seconds - lastSavedPosition) >= 10 { tracePlayback("advancing", player: player); lastSavedPosition = seconds; Task { await cache.savePlaybackPosition(for: item, seconds: seconds, duration: duration) } }
+            if !isScrubbing, pendingSeek == nil, player.timeControlStatus == .playing, abs(seconds - lastSavedPosition) >= 10 { tracePlayback("advancing", player: player); lastSavedPosition = seconds; Task { await cache.savePlaybackPosition(for: item, seconds: seconds, duration: duration) } }
         }
         stateObserver = player.observe(\.timeControlStatus, options: [.new]) { [cache, weak player] _, change in
             guard let player else { return }
@@ -1634,7 +1634,7 @@ struct ContentView: View {
                 guard player.currentItem === itemToPlay else { return }
                 tracePlayback("time control changed", player: player)
                 isBuffering = change.newValue == .waitingToPlayAtSpecifiedRate
-                if change.newValue == .paused { await cache.savePlaybackPosition(for: item, seconds: player.currentTime().seconds * timeScale, duration: (player.currentItem?.duration.seconds ?? 0) * timeScale) }
+                if change.newValue == .paused { savePosition() }
                 updateNowPlaying(item, player: player)
             }
         }
@@ -1694,7 +1694,7 @@ struct ContentView: View {
 
     private func savePosition() {
         guard let player, let item = playingItem else { return }
-        let seconds = player.currentTime().seconds * playbackTimeScale, duration = (player.currentItem?.duration.seconds ?? 0) * playbackTimeScale
+        let seconds = pendingSeek ?? (player.currentTime().seconds * playbackTimeScale), duration = (player.currentItem?.duration.seconds ?? 0) * playbackTimeScale
         Task { await cache.savePlaybackPosition(for: item, seconds: seconds, duration: duration) }
     }
 
@@ -1727,7 +1727,7 @@ struct ContentView: View {
 
     private func updateNowPlaying(_ item: MediaItem, player: AVPlayer) {
         let duration = (player.currentItem?.duration.seconds ?? 0) * playbackTimeScale
-        let elapsed = player.currentTime().seconds * playbackTimeScale
+        let elapsed = pendingSeek ?? (player.currentTime().seconds * playbackTimeScale)
         var info: [String: Any] = [MPMediaItemPropertyTitle: item.title, MPNowPlayingInfoPropertyPlaybackRate: player.timeControlStatus == .playing ? Double(player.rate) * playbackTimeScale : 0]
         if duration.isFinite, duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
         if elapsed.isFinite, elapsed >= 0 { info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed }
