@@ -292,6 +292,13 @@ struct ContentView: View {
     @State private var speed = 1.0
     @AppStorage("audio-visualizer") private var audioVisualizer = AudioVisualizerStyle.aurora.rawValue
     @AppStorage("auto-play-next") private var autoPlayNext = true
+    @AppStorage("preferred-audio-language") private var preferredAudioLanguage = ""
+    @AppStorage("preferred-subtitle-language") private var preferredSubtitleLanguage = "pt-BR"
+    @State private var audioTrackGroup: AVMediaSelectionGroup?
+    @State private var subtitleTrackGroup: AVMediaSelectionGroup?
+    @State private var audioTrackIndex = 0
+    @State private var subtitleTrackIndex = -1
+    @State private var mediaTrackLabels: [AVMediaSelectionOption: (name: String, language: String)] = [:]
     @State private var showsSpeedPicker = false
     @State private var showsPlaylist = false
     @State private var playbackQueue: [MediaItem] = []
@@ -680,6 +687,7 @@ struct ContentView: View {
                 HStack(alignment: .top) {
                     Text(item.title).font(.title3.weight(.semibold)).lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    mediaTracksButton(player)
                     airPlayButton(player)
                 }
             }
@@ -701,7 +709,7 @@ struct ContentView: View {
             if isBuffering { ProgressView().controlSize(.large).tint(.white) }
             if showsLandscapeControls {
                 VStack(spacing: 16) {
-                    HStack(spacing: 12) { Spacer(); airPlayButton(player).environment(\.colorScheme, .dark); playlistButton(); speedButton() }
+                    HStack(spacing: 12) { Spacer(); mediaTracksButton(player); airPlayButton(player).environment(\.colorScheme, .dark); playlistButton(); speedButton() }
                     Spacer()
                     Button { togglePlayback(); showLandscapeControls() } label: {
                         Image(systemName: player.timeControlStatus == .playing ? "pause.fill" : "play.fill")
@@ -787,6 +795,88 @@ struct ContentView: View {
         Button { showsPlaylist = false; showsSpeedPicker = true } label: {
             BjornActionLabel(title: "\(String(format: "%.1f", speed))x", icon: "gauge.with.dots.needle.50percent")
         }
+    }
+
+    @ViewBuilder private func mediaTracksButton(_ player: AVPlayer) -> some View {
+        if let item = player.currentItem, audioTrackGroup != nil || subtitleTrackGroup != nil {
+            Menu {
+                if let group = audioTrackGroup {
+                    Picker("Áudio", selection: Binding(get: { audioTrackIndex }, set: { index in
+                        guard player.currentItem === item, group.options.indices.contains(index) else { return }
+                        let option = group.options[index]
+                        item.select(option, in: group)
+                        audioTrackIndex = index
+                        preferredAudioLanguage = mediaTrackLabels[option]?.language ?? ""
+                        showLandscapeControls()
+                    })) {
+                        ForEach(group.options.indices, id: \.self) { index in
+                            Text(mediaTrackLabels[group.options[index]]?.name ?? group.options[index].displayName).tag(index)
+                        }
+                    }
+                }
+                if let group = subtitleTrackGroup {
+                    Picker("Legendas", selection: Binding(get: { subtitleTrackIndex }, set: { index in
+                        guard player.currentItem === item else { return }
+                        let option = group.options.indices.contains(index) ? group.options[index] : nil
+                        item.select(option, in: group)
+                        subtitleTrackIndex = index
+                        preferredSubtitleLanguage = option.flatMap { mediaTrackLabels[$0]?.language } ?? ""
+                        showLandscapeControls()
+                    })) {
+                        Text("Desativadas").tag(-1)
+                        ForEach(group.options.indices, id: \.self) { index in
+                            Text(mediaTrackLabels[group.options[index]]?.name ?? group.options[index].displayName).tag(index)
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "captions.bubble").frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Áudio e legendas")
+            .simultaneousGesture(TapGesture().onEnded { keepLandscapeControlsVisible() })
+            .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.mediaSelectionDidChangeNotification, object: item)) { _ in
+                updateMediaTrackSelection(item)
+            }
+        }
+    }
+
+    private func loadMediaTracks(_ item: AVPlayerItem) async {
+        let audio = try? await item.asset.loadMediaSelectionGroup(for: .audible)
+        let subtitles = try? await item.asset.loadMediaSelectionGroup(for: .legible)
+        var labels: [AVMediaSelectionOption: (name: String, language: String)] = [:]
+        for option in (audio?.options ?? []) + (subtitles?.options ?? []) {
+            var title = ""
+            for metadata in option.availableMetadataFormats.flatMap({ option.metadata(forFormat: $0) }) where metadata.identifier?.rawValue == "uiso/name" {
+                title = (try? await metadata.load(.stringValue)) ?? ""
+                if title.isEmpty, let data = try? await metadata.load(.dataValue) { title = String(data: data, encoding: .utf8) ?? "" }
+            }
+            let language = option.extendedLanguageTag ?? option.locale?.identifier ?? ""
+            let brazilian = language.hasPrefix("pt") && title.localizedCaseInsensitiveContains("brazil")
+            let name = option.displayName(with: Locale(identifier: "pt_BR"))
+            labels[option] = (title.isEmpty ? name : "\(name) — \(title)", brazilian ? "pt-BR" : language)
+        }
+        guard player?.currentItem === item else { return }
+        mediaTrackLabels = labels
+        for (group, preference) in [(audio, preferredAudioLanguage), (subtitles, preferredSubtitleLanguage)] {
+            guard let group else { continue }
+            if preference.isEmpty {
+                if group === subtitles { item.select(nil, in: group) }
+            } else {
+                let matches = AVMediaSelectionGroup.mediaSelectionOptions(from: group.options, with: Locale(identifier: preference))
+                if let option = group.options.first(where: { labels[$0]?.language == preference && !$0.hasMediaCharacteristic(.containsOnlyForcedSubtitles) }) ?? matches.first {
+                    item.select(option, in: group)
+                }
+            }
+        }
+        audioTrackGroup = audio
+        subtitleTrackGroup = subtitles
+        updateMediaTrackSelection(item)
+    }
+
+    private func updateMediaTrackSelection(_ item: AVPlayerItem) {
+        guard player?.currentItem === item else { return }
+        audioTrackIndex = audioTrackGroup.flatMap { group in item.currentMediaSelection.selectedMediaOption(in: group).flatMap { group.options.firstIndex(of: $0) } } ?? 0
+        subtitleTrackIndex = subtitleTrackGroup.flatMap { group in item.currentMediaSelection.selectedMediaOption(in: group).flatMap { group.options.firstIndex(of: $0) } } ?? -1
     }
 
     private func playlistButton() -> some View {
@@ -1330,6 +1420,7 @@ struct ContentView: View {
         let playerItem = preloadedID == item.id && (preloadedItem?.asset as? AVURLAsset)?.url == url ? preloadedItem : nil
         preloadedItem = nil; preloadedID = nil
         let itemToPlay = playerItem ?? AVPlayerItem(url: url)
+        audioTrackGroup = nil; subtitleTrackGroup = nil
         if item.content_type.hasPrefix("audio/") { installAudioMeter(on: itemToPlay) }
         let player = self.player ?? AVPlayer()
         player.replaceCurrentItem(with: itemToPlay)
@@ -1369,6 +1460,8 @@ struct ContentView: View {
             Task { @MainActor in
                 guard player.currentItem === observed else { return }
                 if observed.status == .readyToPlay {
+                    await loadMediaTracks(observed)
+                    guard player.currentItem === observed else { return }
                     // An EVENT playlist may still be generating the segment containing the saved position.
                     if url.pathExtension == "m3u8", position > 0 {
                         let deadline = Date().addingTimeInterval(180)

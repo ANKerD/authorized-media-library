@@ -1,7 +1,9 @@
 import asyncio
 import json
+import math
 import mimetypes
 import os
+import re
 import shutil
 import socket
 import uuid
@@ -103,45 +105,104 @@ def create_app(settings: Settings) -> FastAPI:
     airplay_tasks = {}
 
     async def airplay_file(media_id: str, filename: str):
-        if filename != "index.m3u8" and not (filename.startswith("segment-") and filename.endswith(".ts") and filename[8:-3].isdigit()):
+        if not re.fullmatch(r"(?:index|media|audio-\d+|subtitle-\d+)\.m3u8|subtitle-\d+\.vtt|segment-(?:a\d+-)?\d+\.ts", filename):
             raise HTTPException(404, "segment not found")
         items, _ = catalog()
         match = next((item for item in items if item["id"] == media_id and item["content_type"].startswith("video/")), None)
         if not match: raise HTTPException(404, "video not found")
         source = match["path"]
         stat = source.stat()
-        signature = sha256(f"{media_id}:{stat.st_size}:{stat.st_mtime_ns}".encode()).hexdigest()
+        signature = sha256(f"tracks-v2:{media_id}:{stat.st_size}:{stat.st_mtime_ns}".encode()).hexdigest()
         folder = settings.root / ".bjorn-airplay" / signature
         playlist = folder / "index.m3u8"
-        if not playlist.exists() or "#EXT-X-ENDLIST" not in playlist.read_text():
+        if not (folder / "complete").exists():
             if signature not in airplay_tasks:
+                playlist.unlink(missing_ok=True)
                 async def generate():
                     ffmpeg = shutil.which("ffmpeg") or next((p for p in ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg") if Path(p).is_file()), None)
                     if not ffmpeg: raise RuntimeError("ffmpeg is not installed")
-                    probe = await asyncio.create_subprocess_exec(str(Path(ffmpeg).with_name("ffprobe")), "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name", "-of", "json", str(source), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+                    ffprobe = str(Path(ffmpeg).with_name("ffprobe"))
+                    probe = await asyncio.create_subprocess_exec(ffprobe, "-v", "error", "-show_streams", "-show_format", "-of", "json", str(source), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
                     data, _ = await probe.communicate()
                     if probe.returncode: raise RuntimeError("video probe failed")
-                    codec = json.loads(data)["streams"][0]["codec_name"]
+                    info = json.loads(data)
+                    streams = info["streams"]
+                    codec = next(s["codec_name"] for s in streams if s["codec_type"] == "video")
+                    audios = [s for s in streams if s["codec_type"] == "audio"]
+                    subtitles = [s for s in streams if s["codec_type"] == "subtitle"]
+                    if any(s["codec_name"] not in {"mov_text", "subrip", "ass", "ssa", "webvtt", "text"} for s in subtitles):
+                        raise RuntimeError("image subtitles require manual conversion; originals preserved")
+                    duration = float(info["format"]["duration"])
+                    if not math.isfinite(duration) or duration <= 0: raise RuntimeError("invalid video duration")
                     folder.mkdir(parents=True, exist_ok=True)
+                    playlist.unlink(missing_ok=True)
+                    # Extract text tracks without burning them into the video or losing selection.
+                    extract = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", str(source)]
+                    for i, stream in enumerate(subtitles):
+                        extract += ["-map", f"0:{stream['index']}", "-c:s", "webvtt", str(folder / f"subtitle-{i}.vtt")]
+                    if subtitles:
+                        extraction = await asyncio.create_subprocess_exec(*extract, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+                        try:
+                            _, error = await extraction.communicate()
+                            if extraction.returncode: raise RuntimeError(error.decode(errors="replace")[-500:])
+                        finally:
+                            if extraction.returncode is None: extraction.terminate(); await extraction.wait()
                     command = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", str(source), "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "copy" if codec == "h264" else "libx264"]
                     if codec != "h264": command += ["-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-threads", "2", "-force_key_frames", "expr:gte(t,n_forced*4)"]
-                    command += ["-c:a", "aac", "-b:a", "192k", "-ac", "2", "-hls_time", "4", "-hls_list_size", "0", "-hls_playlist_type", "event", "-hls_flags", "independent_segments+temp_file", "-hls_segment_filename", str(folder / "segment-%05d.ts"), str(playlist)]
+                    hls = ["-muxdelay", "0", "-muxpreload", "0", "-hls_time", "4", "-hls_list_size", "0", "-hls_playlist_type", "event", "-hls_flags", "independent_segments+temp_file"]
+                    command += ["-c:a", "aac", "-b:a", "192k", "-ac", "2", *hls, "-hls_segment_filename", str(folder / "segment-%05d.ts"), str(folder / "media.m3u8")]
+                    for i, stream in enumerate(audios[1:], 1):
+                        command += ["-map", f"0:{stream['index']}", "-c:a", "aac", "-b:a", "192k", "-ac", "2", *hls, "-hls_segment_filename", str(folder / f"segment-a{i}-%05d.ts"), str(folder / f"audio-{i}.m3u8")]
                     process = await asyncio.create_subprocess_exec(*command, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+                    communication = asyncio.create_task(process.communicate())
                     try:
-                        _, error = await process.communicate()
+                        manifests = [folder / "media.m3u8"] + [folder / f"audio-{i}.m3u8" for i in range(1, len(audios))]
+                        while any(not p.exists() or "#EXTINF:" not in p.read_text() for p in manifests):
+                            if communication.done():
+                                _, error = communication.result()
+                                raise RuntimeError(error.decode(errors="replace")[-500:] or "empty HLS output")
+                            await asyncio.sleep(0.1)
+                        if subtitles:
+                            timing = await asyncio.create_subprocess_exec(ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=start_time", "-of", "json", str(folder / "segment-00000.ts"), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+                            timing_data, _ = await timing.communicate()
+                            timestamp = round(float(json.loads(timing_data)["streams"][0]["start_time"]) * 90000)
+                        def quoted(value): return '"' + re.sub(r'["\\\x00-\x1f]', " ", str(value)) + '"'
+                        master = ["#EXTM3U", "#EXT-X-VERSION:6"]
+                        for kind, tracks in (("AUDIO", audios), ("SUBTITLES", subtitles)):
+                            for i, stream in enumerate(tracks):
+                                tags = stream.get("tags", {})
+                                title = tags.get("title", tags.get("name", ""))
+                                language = tags.get("language", "und")
+                                language = {"jpn": "ja", "eng": "en", "por": "pt-BR" if title.lower() == "brazil" else "pt"}.get(language, language)
+                                name = f"{language} — {title or kind.lower()} {i + 1}"
+                                attributes = f'TYPE={kind},GROUP-ID="{kind.lower()}",NAME={quoted(name)},LANGUAGE={quoted(language)},AUTOSELECT=YES,DEFAULT={"YES" if kind == "AUDIO" and i == 0 else "NO"}'
+                                if kind == "AUDIO" and i: attributes += f',URI="audio-{i}.m3u8"'
+                                if kind == "SUBTITLES":
+                                    attributes += f',FORCED={"YES" if stream.get("disposition", {}).get("forced") else "NO"},URI="subtitle-{i}.m3u8"'
+                                    vtt = folder / f"subtitle-{i}.vtt"
+                                    vtt.write_text(vtt.read_text().replace("WEBVTT\n", f"WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:{timestamp}\n", 1))
+                                    (folder / f"subtitle-{i}.m3u8").write_text(f"#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:{math.ceil(duration)}\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:{duration:.6f},\nsubtitle-{i}.vtt\n#EXT-X-ENDLIST\n")
+                                master.append("#EXT-X-MEDIA:" + attributes)
+                        master.append('#EXT-X-STREAM-INF:BANDWIDTH=12000000' + (',AUDIO="audio"' if audios else '') + (',SUBTITLES="subtitles"' if subtitles else ''))
+                        master.append("media.m3u8")
+                        temporary = folder / "index.tmp"
+                        temporary.write_text("\n".join(master) + "\n"); temporary.replace(playlist)
+                        _, error = await communication
                         if process.returncode: raise RuntimeError(error.decode(errors="replace")[-500:])
+                        (folder / "complete").touch()
                     finally:
                         if process.returncode is None:
                             process.terminate()
-                            await process.wait()
+                        await communication
                 airplay_tasks[signature] = asyncio.create_task(generate())
             task = airplay_tasks[signature]
-            while not playlist.exists() or "#EXTINF:" not in playlist.read_text():
+            while not playlist.exists():
                 if task.done():
                     try: task.result()
                     except Exception as error:
                         airplay_tasks.pop(signature, None)
                         raise HTTPException(503, "AirPlay preparation failed") from error
+                    if playlist.exists(): break
                     raise HTTPException(503, "AirPlay playlist is empty")
                 await asyncio.sleep(0.1)
             if task.done() and task.exception():
@@ -319,7 +380,8 @@ def create_app(settings: Settings) -> FastAPI:
     @app.get("/api/airplay/{media_id}/{filename}")
     async def airplay(media_id: str, filename: str):
         target = await airplay_file(media_id, filename)
-        return FileResponse(target, media_type="application/vnd.apple.mpegurl" if filename.endswith(".m3u8") else "video/mp2t", headers={"Cache-Control": "no-store"} if filename.endswith(".m3u8") else {})
+        content_type = "application/vnd.apple.mpegurl" if filename.endswith(".m3u8") else "text/vtt" if filename.endswith(".vtt") else "video/mp2t"
+        return FileResponse(target, media_type=content_type, headers={"Cache-Control": "no-store"} if filename.endswith(".m3u8") else {})
 
     return app
 
