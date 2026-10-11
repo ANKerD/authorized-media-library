@@ -38,6 +38,12 @@ Sem argumento, gera um WAV temporário de três segundos. O workflow **Local aud
 
 ### AirPlay para TV
 
+Na rede local, o botão de TV do Bjorn prepara `/api/airplay/{id}/index.m3u8`. O servidor usa ffmpeg para HLS H.264/AAC, publica segmentos atomicamente e guarda o resultado em `.bjorn-airplay`, fora do catálogo, sem substituir o original ou o download offline. O catálogo fornece `airplay_base` com o IPv4 da rota padrão: o receptor não deve receber o endereço USB/link-local resolvido pelo iPhone. Alterações no tamanho ou na data do arquivo invalidam a versão preparada. A primeira conversão pode demorar; as seguintes reutilizam os segmentos. Ao retomar, o player espera pelo segmento da posição salva, com limite de três minutos e mensagem de erro.
+
+Validação de 10/10/2026: MP4 direto ficou em espera na Samsung; HLS no Safari do Mac buscou segmentos pelo IP da própria TV, e o usuário confirmou movimento e som. O endpoint integrado passou por seis leituras concorrentes, decodificação H.264/AAC, rejeição de nomes inválidos e comparação byte a byte do download MP4. O iPhone registrou saída externa ativa e avanço de Rohan por mais de três minutos; confirmação visual desta versão do Bjorn ainda pendente.
+
+Limites atuais desse caminho: apenas rede local; o túnel continua com MP4 autenticado. HLS usa a primeira faixa de áudio em estéreo e ainda não inclui legendas selecionáveis. As faixas originais permanecem no MP4. O cache HLS não tem limpeza automática e depende do servidor ligado, mesmo se o MP4 estiver baixado no celular.
+
 No iOS 26+, `AVRoutingPlaybackArbiter` indica explicitamente o `AVPlayer` atual como fonte preferida para vídeo externo. Se o espelhamento já estiver ativo, `usesExternalPlaybackWhileExternalScreenIsActive = true` permite ao iOS sair dele durante a reprodução e transmitir o vídeo dedicado. O app não captura nem transmite sua interface; a confirmação de saída dedicada e enquadramento na Samsung continua pendente.
 
 No iOS, a superfície de vídeo em tela cheia usa `AVPlayerViewController`, com controles nativos ocultos e os controles do Bjorn sobrepostos. O controlador permanece associado ao mesmo `AVPlayer` durante as atualizações da interface. Em 10/10/2026, o usuário confirmou vídeo e som do teste H264 AAC na Samsung pelo Bjorn, após a correção `2fa07a3`. Pausa, avanço, tela bloqueada e outros vídeos da biblioteca ainda precisam de confirmação no receptor.

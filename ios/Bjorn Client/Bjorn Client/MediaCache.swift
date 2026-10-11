@@ -25,8 +25,8 @@ struct DownloadStatus: Equatable {
     var fractionCompleted: Double { expected > 0 ? min(1, max(0, Double(downloaded) / Double(expected))) : 0 }
 }
 
-private struct LibraryResponse: Codable { let server_id: String; let media: [MediaItem]; let folders: [Folder] }
-private struct ServerRoute { let base: String; let usesTunnel: Bool; let controlBase: String? }
+private struct LibraryResponse: Codable { let server_id: String; let media: [MediaItem]; let folders: [Folder]; var airplay_base: String? = nil }
+private struct ServerRoute { let base: String; let usesTunnel: Bool; let controlBase: String?; var airPlayBase: String? = nil }
 private struct OrderRequest: Encodable { let folder_id: String?; let media_ids: [String] }
 private struct PlaybackProgress: Codable { let seconds: Double }
 private struct PlaybackProgressInput: Encodable { let owner_id: String; let seconds: Double }
@@ -188,14 +188,14 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             var catalogues: [LibraryResponse] = [], nextRoutes: [String: ServerRoute] = [:]
             for server in local {
                 if let library = try? await fetchLibrary(at: server.endpoint, usesTunnel: false) {
-                    catalogues.append(library); nextRoutes[library.server_id] = .init(base: server.endpoint, usesTunnel: false, controlBase: nil)
+                    catalogues.append(library); nextRoutes[library.server_id] = .init(base: server.endpoint, usesTunnel: false, controlBase: nil, airPlayBase: library.airplay_base)
                 }
             }
             if !cloudToken.isEmpty {
                 for cloudBase in cloudBases {
                     for id in await availableTunnelIDs(at: cloudBase) {
                         if let route = nextRoutes[id] {
-                            nextRoutes[id] = .init(base: route.base, usesTunnel: false, controlBase: cloudBase)
+                            nextRoutes[id] = .init(base: route.base, usesTunnel: false, controlBase: cloudBase, airPlayBase: route.airPlayBase)
                             continue
                         }
                         let base = cloudBase + "/api/tunnel/" + id
@@ -276,6 +276,14 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     func streamingURL(for item: MediaItem) throws -> URL { try mediaURL(for: item) }
+    func airPlayURL(for item: MediaItem) throws -> URL {
+        let route = routes[item.server_id]
+        // shortcut: remote AirPlay keeps MP4 until relay authentication supports HLS segments.
+        if item.content_type.hasPrefix("video/"), !(route?.usesTunnel ?? usingCloudTunnel),
+           let url = URL(string: (route?.airPlayBase ?? route?.base ?? homeBase) + "/api/airplay/\(item.id)/index.m3u8"),
+           ["http", "https"].contains(url.scheme), url.host != nil { return url }
+        return try streamingURL(for: item)
+    }
     func playbackURL(for item: MediaItem) -> URL? { localURL(for: item) ?? (try? streamingURL(for: item)) }
 
     func thumbnailURL(for item: MediaItem) -> URL? { item.thumbnail_id.flatMap { endpointURL("/api/media/\($0)", serverID: item.server_id) } }

@@ -771,9 +771,9 @@ struct ContentView: View {
 
     private func airPlayButton(_ player: AVPlayer) -> some View {
         AirPlayPicker(player: player, prepare: {
-            guard !player.isExternalPlaybackActive, playbackSource?.isFileURL == true,
+            guard !player.isExternalPlaybackActive,
                   cache.connection == .local || cache.connection == .web,
-                  let item = playingItem, let url = try? cache.streamingURL(for: item) else { return }
+                  let item = playingItem, let url = try? cache.airPlayURL(for: item), playbackSource != url else { return }
             let position = player.currentTime().seconds
             let paused = player.timeControlStatus == .paused && !isBuffering
             preparingAirPlay = true
@@ -1305,7 +1305,7 @@ struct ContentView: View {
         usingAirPlay = usingAirPlay || AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
         #endif
         let airPlayURL = usingAirPlay && (cache.connection == .local || cache.connection == .web)
-            ? try? cache.streamingURL(for: item) : nil
+            ? try? cache.airPlayURL(for: item) : nil
         if airPlayURL != nil { preparingAirPlay = true }
         guard let url = url ?? airPlayURL ?? cache.playbackURL(for: item) else { return }
         let request = UUID()
@@ -1354,6 +1354,9 @@ struct ContentView: View {
                 guard observed.currentItem === itemToPlay else { return }
                 tracePlayback("external playback changed", player: observed)
                 if !observed.isExternalPlaybackActive {
+                    #if os(iOS)
+                    guard !AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.portType == .airPlay }) else { return }
+                    #endif
                     preparingAirPlay = false
                     useDownloadedPlaybackIfAvailable()
                 }
@@ -1366,6 +1369,19 @@ struct ContentView: View {
             Task { @MainActor in
                 guard player.currentItem === observed else { return }
                 if observed.status == .readyToPlay {
+                    // An EVENT playlist may still be generating the segment containing the saved position.
+                    if url.pathExtension == "m3u8", position > 0 {
+                        let deadline = Date().addingTimeInterval(180)
+                        while observed.seekableTimeRanges.last.map({ CMTimeRangeGetEnd($0.timeRangeValue).seconds < position }) ?? true {
+                            guard player.currentItem === observed, observed.status == .readyToPlay else { return }
+                            guard Date() < deadline else {
+                                isBuffering = false
+                                playbackError = "A preparação do vídeo para a TV demorou demais. Tente novamente."
+                                return
+                            }
+                            try? await Task.sleep(for: .milliseconds(250))
+                        }
+                    }
                     startPlayer(player, item: observed, position: position, paused: paused)
                     if paused { isBuffering = false }
                     return
@@ -1373,7 +1389,7 @@ struct ContentView: View {
                 guard observed.status == .failed else { return }
                 tracePlayback("item failed", player: player)
                 isBuffering = false
-                if player.isExternalPlaybackActive {
+                if preparingAirPlay || player.isExternalPlaybackActive {
                     player.pause()
                     playbackError = "A TV não conseguiu carregar esta mídia. Desconecte o AirPlay para continuar no celular."
                     return

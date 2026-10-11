@@ -2,6 +2,7 @@ import asyncio
 import json
 import mimetypes
 import os
+import shutil
 import socket
 import uuid
 from dataclasses import dataclass
@@ -99,6 +100,56 @@ def create_app(settings: Settings) -> FastAPI:
     if not settings.root.is_dir(): raise ValueError("MEDIA_ROOT must be an existing directory")
     app = FastAPI(title="Bjorn Server")
     node_id = settings.server_id or sha256(str(settings.root).encode()).hexdigest()
+    airplay_tasks = {}
+
+    async def airplay_file(media_id: str, filename: str):
+        if filename != "index.m3u8" and not (filename.startswith("segment-") and filename.endswith(".ts") and filename[8:-3].isdigit()):
+            raise HTTPException(404, "segment not found")
+        items, _ = catalog()
+        match = next((item for item in items if item["id"] == media_id and item["content_type"].startswith("video/")), None)
+        if not match: raise HTTPException(404, "video not found")
+        source = match["path"]
+        stat = source.stat()
+        signature = sha256(f"{media_id}:{stat.st_size}:{stat.st_mtime_ns}".encode()).hexdigest()
+        folder = settings.root / ".bjorn-airplay" / signature
+        playlist = folder / "index.m3u8"
+        if not playlist.exists() or "#EXT-X-ENDLIST" not in playlist.read_text():
+            if signature not in airplay_tasks:
+                async def generate():
+                    ffmpeg = shutil.which("ffmpeg") or next((p for p in ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg") if Path(p).is_file()), None)
+                    if not ffmpeg: raise RuntimeError("ffmpeg is not installed")
+                    probe = await asyncio.create_subprocess_exec(str(Path(ffmpeg).with_name("ffprobe")), "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name", "-of", "json", str(source), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+                    data, _ = await probe.communicate()
+                    if probe.returncode: raise RuntimeError("video probe failed")
+                    codec = json.loads(data)["streams"][0]["codec_name"]
+                    folder.mkdir(parents=True, exist_ok=True)
+                    command = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", str(source), "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "copy" if codec == "h264" else "libx264"]
+                    if codec != "h264": command += ["-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-threads", "2", "-force_key_frames", "expr:gte(t,n_forced*4)"]
+                    command += ["-c:a", "aac", "-b:a", "192k", "-ac", "2", "-hls_time", "4", "-hls_list_size", "0", "-hls_playlist_type", "event", "-hls_flags", "independent_segments+temp_file", "-hls_segment_filename", str(folder / "segment-%05d.ts"), str(playlist)]
+                    process = await asyncio.create_subprocess_exec(*command, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+                    try:
+                        _, error = await process.communicate()
+                        if process.returncode: raise RuntimeError(error.decode(errors="replace")[-500:])
+                    finally:
+                        if process.returncode is None:
+                            process.terminate()
+                            await process.wait()
+                airplay_tasks[signature] = asyncio.create_task(generate())
+            task = airplay_tasks[signature]
+            while not playlist.exists() or "#EXTINF:" not in playlist.read_text():
+                if task.done():
+                    try: task.result()
+                    except Exception as error:
+                        airplay_tasks.pop(signature, None)
+                        raise HTTPException(503, "AirPlay preparation failed") from error
+                    raise HTTPException(503, "AirPlay playlist is empty")
+                await asyncio.sleep(0.1)
+            if task.done() and task.exception():
+                airplay_tasks.pop(signature, None)
+                raise HTTPException(503, "AirPlay preparation failed")
+        target = folder / filename
+        if not target.is_file(): raise HTTPException(404, "segment not found")
+        return target
 
     def orders():
         try: return json.loads((settings.root / ".bjorn-order.json").read_text())
@@ -120,6 +171,14 @@ def create_app(settings: Settings) -> FastAPI:
 
     def addresses():
         return list({sockaddr[0] for *_, sockaddr in socket.getaddrinfo(socket.gethostname(), None) if not sockaddr[0].startswith(("127.", "::1"))}) or ["127.0.0.1"]
+
+    def airplay_base():
+        # The TV cannot use the USB/link-local address resolved by the iPhone.
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as connection:
+                connection.connect(("192.0.2.1", 9))
+                return f"http://{connection.getsockname()[0]}:{settings.port}"
+        except OSError: return None
 
     def catalog():
         media, folders = [], {}
@@ -221,6 +280,8 @@ def create_app(settings: Settings) -> FastAPI:
 
     @app.on_event("shutdown")
     async def stop_advertising():
+        for task in airplay_tasks.values(): task.cancel()
+        await asyncio.gather(*airplay_tasks.values(), return_exceptions=True)
         if register_task := getattr(app.state, "register_task", None):
             register_task.cancel()
         if tunnel_task := getattr(app.state, "tunnel_task", None):
@@ -236,7 +297,7 @@ def create_app(settings: Settings) -> FastAPI:
     @app.get("/api/library")
     def library():
         media, folders = catalog()
-        return {"server_id": node_id, "media": [{key: value for key, value in item.items() if key not in {"path", "folder", "hidden"}} for item in media if not item["hidden"]], "folders": folders}
+        return {"server_id": node_id, "airplay_base": airplay_base(), "media": [{key: value for key, value in item.items() if key not in {"path", "folder", "hidden"}} for item in media if not item["hidden"]], "folders": folders}
 
     @app.put("/api/library/order")
     def reorder_library(payload: OrderInput):
@@ -254,6 +315,11 @@ def create_app(settings: Settings) -> FastAPI:
         match = next((item for item in items if item["id"] == media_id), None)
         if not match: raise HTTPException(404, "media not found")
         return FileResponse(match["path"], media_type=match["content_type"])
+
+    @app.get("/api/airplay/{media_id}/{filename}")
+    async def airplay(media_id: str, filename: str):
+        target = await airplay_file(media_id, filename)
+        return FileResponse(target, media_type="application/vnd.apple.mpegurl" if filename.endswith(".m3u8") else "video/mp2t", headers={"Cache-Control": "no-store"} if filename.endswith(".m3u8") else {})
 
     return app
 
