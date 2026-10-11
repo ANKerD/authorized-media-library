@@ -1293,12 +1293,13 @@ struct ContentView: View {
     private func startPlaybackQueue(with item: MediaItem) async {
         let kind = mediaKind(for: item)
         let siblings = cache.items.filter { $0.isReady && $0.folder_id == item.folder_id && mediaKind(for: $0) == kind }
-        guard kind == "music", let index = siblings.firstIndex(where: { $0.id == item.id }) else {
+        guard let index = siblings.firstIndex(where: { $0.id == item.id }) else {
             playbackQueue = [item]; playbackQueueIndex = 0; shuffleMusic = false
             await playOrStream(item)
             return
         }
         playbackQueue = Array(siblings[index...]); playbackQueueIndex = 0
+        if kind != "music" { shuffleMusic = false }
         if shuffleMusic { shuffleRemaining() }
         await playOrStream(item)
     }
