@@ -1294,8 +1294,13 @@ struct ContentView: View {
     private func play(_ item: MediaItem, url: URL? = nil, resumeAt: Double? = nil, paused: Bool = false) async {
         if playingItem?.id != item.id { preparingAirPlay = false }
         requestedPlaybackID = item.id
-        let airPlayURL = (preparingAirPlay || player?.isExternalPlaybackActive == true) && (cache.connection == .local || cache.connection == .web)
+        var usingAirPlay = preparingAirPlay || player?.isExternalPlaybackActive == true
+        #if os(iOS)
+        usingAirPlay = usingAirPlay || AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
+        #endif
+        let airPlayURL = usingAirPlay && (cache.connection == .local || cache.connection == .web)
             ? try? cache.streamingURL(for: item) : nil
+        if airPlayURL != nil { preparingAirPlay = true }
         guard let url = url ?? airPlayURL ?? cache.playbackURL(for: item) else { return }
         let request = UUID()
         playbackRequest = request
