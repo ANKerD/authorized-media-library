@@ -12,7 +12,14 @@ start = source[source.index("    private func startPlayer"):source.index("    pr
 harness = """
 import Foundation
 import AVFoundation
+@MainActor private final class PlaybackWindow {
+    var position = 0.0
+    func update(position: Double) { self.position = position }
+}
 @MainActor private final class Host {
+    var playbackTimeScale = 1.0
+    var pendingSeek: Double?
+    let airPlayFileServer = PlaybackWindow()
 """ + start + """
 }
 @main struct Check {
