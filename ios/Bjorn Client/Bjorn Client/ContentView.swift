@@ -215,6 +215,7 @@ struct ContentView: View {
     @State private var removalFolder: Folder?
     @State private var pendingBulkDownload: PendingBulkDownload?
     @State private var folderPath: [Folder] = []
+    @State private var selectedTab = 0
     @State private var confirmsCellularSync = false
     @State private var showsQuotaPicker = false
     @State private var selectedQuotaGB = 0
@@ -254,9 +255,12 @@ struct ContentView: View {
                     .animation(.easeInOut(duration: 0.25), value: showsPlaylist)
                     .animation(.easeInOut(duration: 0.25), value: showsSpeedPicker)
                 } else {
-                    TabView {
-                        library.tabItem { Label("Biblioteca", systemImage: "folder") }
-                        settings.tabItem { Label("Configurações", systemImage: "gearshape") }
+                    TabView(selection: Binding(get: { selectedTab }, set: { tab in
+                        selectedTab = tab
+                        if tab == 0 { folderPath.removeAll() }
+                    })) {
+                        library.tabItem { Label("Biblioteca", systemImage: "folder") }.tag(0)
+                        settings.tabItem { Label("Configurações", systemImage: "gearshape") }.tag(1)
                     }
                     .safeAreaInset(edge: .bottom, spacing: 0) { downloadQueueBar }
                     .sheet(isPresented: $showsPlaylist) { playlistPicker }
