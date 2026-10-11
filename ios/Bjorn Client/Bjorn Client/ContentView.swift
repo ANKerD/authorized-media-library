@@ -259,10 +259,13 @@ struct ContentView: View {
                         selectedTab = tab
                         if tab == 0 { folderPath.removeAll() }
                     })) {
-                        library.tabItem { Label("Biblioteca", systemImage: "folder") }.tag(0)
-                        settings.tabItem { Label("Configurações", systemImage: "gearshape") }.tag(1)
+                        library
+                            .safeAreaInset(edge: .bottom, spacing: 0) { downloadQueueBar }
+                            .tabItem { Label("Biblioteca", systemImage: "folder") }.tag(0)
+                        settings
+                            .safeAreaInset(edge: .bottom, spacing: 0) { downloadQueueBar }
+                            .tabItem { Label("Configurações", systemImage: "gearshape") }.tag(1)
                     }
-                    .safeAreaInset(edge: .bottom, spacing: 0) { downloadQueueBar }
                     .sheet(isPresented: $showsPlaylist) { playlistPicker }
                     .sheet(isPresented: $showsSpeedPicker) { if let player { speedPicker(player) } }
                 }
