@@ -880,7 +880,7 @@ struct ContentView: View {
                         HStack(spacing: 0) {
                             Spacer().frame(width: geometry.size.width * (2 - 0.5) / (4 - 0.5))
                             Capsule().fill(.secondary.opacity(0.3))
-                                .overlay(alignment: .trailing) { Image(systemName: "lock.fill").font(.caption2).foregroundStyle(.secondary) }
+                                .overlay(alignment: .leading) { Image(systemName: "lock.fill").font(.caption2).foregroundStyle(.secondary) }
                         }
                         .frame(height: 6)
                         .frame(maxHeight: .infinity)
