@@ -26,6 +26,14 @@ enum AirPlaySpeedAsset {
         }
         export.audioTimePitchAlgorithm = .spectral
         export.shouldOptimizeForNetworkUse = true
+        if let track = tracks.first(where: { $0.mediaType == .video }) {
+            // Retiming must not double the frame rate beyond the source H.264 level.
+            let frameRate = try await track.load(.nominalFrameRate)
+            let videoComposition = try await AVMutableVideoComposition.videoComposition(withPropertiesOf: composition)
+            videoComposition.sourceTrackIDForFrameTiming = kCMPersistentTrackID_Invalid
+            videoComposition.frameDuration = CMTime(seconds: 1 / Double(frameRate.isFinite && frameRate > 0 ? frameRate : 30), preferredTimescale: 60000)
+            export.videoComposition = videoComposition
+        }
         let output = FileManager.default.temporaryDirectory.appendingPathComponent("bjorn-airplay-\(UUID().uuidString)").appendingPathExtension(video ? "mp4" : "m4a")
         let muxed = output.deletingPathExtension().appendingPathExtension("subtitles.mp4")
         var resultURL = output
