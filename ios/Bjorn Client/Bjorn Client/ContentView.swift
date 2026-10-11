@@ -1332,10 +1332,8 @@ struct ContentView: View {
     }
 
     private func recoverAfterAirPlay(_ disconnectedPlayer: AVPlayer) {
-        guard player === disconnectedPlayer, let item = playingItem, requestedPlaybackID == item.id else { return }
-        #if os(iOS)
-        guard !AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.portType == .airPlay }) else { return }
-        #endif
+        guard player === disconnectedPlayer, !resetPlaybackAfterAirPlay,
+              let item = playingItem, requestedPlaybackID == item.id else { return }
         // Route and AVPlayer notifications may arrive in either order; both recover the same player.
         preparingAirPlay = false
         airPlayRouteActive = false
@@ -1357,7 +1355,9 @@ struct ContentView: View {
         requestedPlaybackID = item.id
         var usingAirPlay = !resetPlayer && !resetPlaybackAfterAirPlay && (preparingAirPlay || player?.isExternalPlaybackActive == true)
         #if os(iOS)
-        usingAirPlay = usingAirPlay || AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
+        if !resetPlayer && !resetPlaybackAfterAirPlay {
+            usingAirPlay = usingAirPlay || AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
+        }
         #endif
         let airPlayURL = usingAirPlay && item.content_type.hasPrefix("video/") && (cache.connection == .local || cache.connection == .web)
             ? try? cache.airPlayURL(for: item) : nil
@@ -1370,8 +1370,20 @@ struct ContentView: View {
         playbackError = nil
         let position = if let resumeAt { resumeAt } else { await cache.resumePosition(for: item) }
         guard playbackRequest == request else { return }
+        let needsNewPlayer = resetPlayer || resetPlaybackAfterAirPlay || self.player?.status == .failed
+        if needsNewPlayer {
+            // Release the old external-playback participant before reactivating the audio session.
+            player?.pause()
+            player?.allowsExternalPlayback = false
+            player?.currentItem?.cancelPendingSeeks()
+            player?.replaceCurrentItem(with: nil)
+            #if os(iOS)
+            if #available(iOS 26.0, *) { AVRoutingPlaybackArbiter.shared().preferredParticipantForExternalPlayback = nil }
+            #endif
+        }
         #if !os(macOS)
         do {
+            if needsNewPlayer { try AVAudioSession.sharedInstance().setActive(false) }
             let video = item.content_type.hasPrefix("video/")
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: video ? .moviePlayback : .default, policy: video ? .longFormVideo : .longFormAudio, options: [])
             try AVAudioSession.sharedInstance().setActive(true)
@@ -1385,12 +1397,7 @@ struct ContentView: View {
         if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         timeObserver = nil; stateObserver = nil; itemObserver = nil; endObserver = nil; externalPlaybackObserver = nil
-        let needsNewPlayer = resetPlayer || resetPlaybackAfterAirPlay || self.player?.status == .failed
         resetPlaybackAfterAirPlay = false
-        if needsNewPlayer {
-            self.player?.currentItem?.cancelPendingSeeks()
-            self.player?.replaceCurrentItem(with: nil)
-        }
         let playerItem = preloadedID == item.id && (preloadedItem?.asset as? AVURLAsset)?.url == url ? preloadedItem : nil
         preloadedItem = nil; preloadedID = nil
         let itemToPlay = playerItem ?? AVPlayerItem(url: url)
@@ -1405,7 +1412,7 @@ struct ContentView: View {
         player.externalPlaybackVideoGravity = .resizeAspect
         if #available(iOS 26.0, *) {
             let routing = AVRoutingPlaybackArbiter.shared()
-            routing.preferredParticipantForExternalPlayback = item.content_type.hasPrefix("video/") ? player : nil
+            routing.preferredParticipantForExternalPlayback = !resetPlayer && item.content_type.hasPrefix("video/") ? player : nil
         }
         #endif
         player.isMuted = false; player.volume = 1
