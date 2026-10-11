@@ -819,8 +819,8 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("0.5").font(.body.monospacedDigit()).foregroundStyle(.secondary)
-                Slider(value: Binding(get: { speed }, set: { setSpeed($0, player) }), in: 0.5...maximumPlaybackSpeed, step: 0.05)
-                Text(isAirPlaySpeedLimited ? "2x" : "4x").font(.body.monospacedDigit()).frame(width: 40)
+                speedSlider(player)
+                Text("4x").font(.body.monospacedDigit()).frame(width: 40)
             }
             .padding(.bottom, 8)
             HStack {
@@ -841,7 +841,7 @@ struct ContentView: View {
             Form {
                 Section("Velocidade") {
                     HStack {
-                        Slider(value: Binding(get: { speed }, set: { setSpeed($0, player) }), in: 0.5...maximumPlaybackSpeed, step: 0.05)
+                        speedSlider(player)
                         Text("\(speed, specifier: "%.1f")x").font(.body.monospacedDigit()).frame(width: 40)
                     }
                     if isAirPlaySpeedLimited { Text("AirPlay: limite de 2× para evitar engasgos no receptor.").font(.caption).foregroundStyle(.secondary) }
@@ -865,6 +865,27 @@ struct ContentView: View {
 
     private var isAirPlaySpeedLimited: Bool { preparingAirPlay || airPlayRouteActive }
     private var maximumPlaybackSpeed: Double { isAirPlaySpeedLimited ? 2 : 4 }
+
+    private func speedSlider(_ player: AVPlayer) -> some View {
+        Slider(value: Binding(get: { speed }, set: { setSpeed($0, player) }), in: 0.5...4, step: 0.05)
+            .overlay {
+                if isAirPlaySpeedLimited {
+                    GeometryReader { geometry in
+                        HStack(spacing: 0) {
+                            Spacer().frame(width: geometry.size.width * (2 - 0.5) / (4 - 0.5))
+                            Capsule().fill(.secondary.opacity(0.3))
+                                .overlay(alignment: .trailing) { Image(systemName: "lock.fill").font(.caption2).foregroundStyle(.secondary) }
+                        }
+                        .frame(height: 6)
+                        .frame(maxHeight: .infinity)
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
+            .accessibilityLabel("Velocidade")
+            .accessibilityHint(isAirPlaySpeedLimited ? "Acima de 2 vezes bloqueado durante AirPlay" : "Até 4 vezes")
+    }
 
     private func setSpeed(_ rate: Double, _ player: AVPlayer) {
         speed = min(maximumPlaybackSpeed, max(0.5, (rate * 20).rounded() / 20))
