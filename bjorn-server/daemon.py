@@ -76,10 +76,6 @@ class BjornDaemon:
         except Exception:
             return {}
 
-    def secret(self, server_id: str) -> str:
-        result = subprocess.run(["security", "find-generic-password", "-s", "Bjorn Server Tunnel", "-a", server_id, "-w"], capture_output=True, text=True)
-        return result.stdout.strip() if not result.returncode else ""
-
     def save(self, value: ConfigInput, enabled: bool):
         root = Path(value.root_path).expanduser().resolve()
         server_id = value.server_id.strip().lower()
@@ -87,17 +83,12 @@ class BjornDaemon:
             raise ValueError("Preencha uma pasta existente e o nome da biblioteca.")
         if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,127}", server_id):
             raise ValueError("O ID deve ter letras minúsculas, números, hífen ou sublinhado.")
-        remote = [value.control_plane_url.strip(), value.tunnel_secret.strip() or self.secret(server_id)]
-        if any(remote) and not all(remote):
-            raise ValueError("Para o fallback remoto, preencha URL do Cloud Run e chave do túnel.")
         CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
         profile = value.chrome_profile.strip()
         if profile and profile not in {item["id"] for item in self.chrome_profiles()}:
             raise ValueError("Escolha um perfil Chrome existente.")
-        CONFIG_PATH.write_text(json.dumps({"root_path": str(root), "library_name": value.library_name.strip(), "server_id": server_id, "control_plane_url": remote[0], "chrome_profile": profile, "enabled": enabled}))
+        CONFIG_PATH.write_text(json.dumps({"root_path": str(root), "library_name": value.library_name.strip(), "server_id": server_id, "control_plane_url": "", "chrome_profile": profile, "enabled": enabled}))
         os.chmod(CONFIG_PATH, 0o600)
-        if value.tunnel_secret.strip():
-            subprocess.run(["security", "add-generic-password", "-U", "-s", "Bjorn Server Tunnel", "-a", server_id, "-w", value.tunnel_secret.strip()], check=True)
 
     def stop(self):
         with self.lock:
@@ -112,7 +103,8 @@ class BjornDaemon:
             self.process = None
 
     def watch_library(self, root: Path):
-        for _ in watch(root, stop_event=self.watch_stop, debounce=250, ignore_permission_denied=True):
+        for changes in watch(root, stop_event=self.watch_stop, debounce=250, ignore_permission_denied=True):
+            if not any(not any(part.startswith(".") for part in Path(path).relative_to(root).parts) for _, path in changes): continue
             with self.lock:
                 self.library_revision += 1
 
@@ -251,8 +243,8 @@ class BjornDaemon:
     def launch(self, root: Path, settings: dict):
         server_id = settings.get("server_id", "")
         environment = os.environ | {"MEDIA_ROOT": str(root.resolve()), "LIBRARY_NAME": settings.get("library_name", "Bjorn"), "BJORN_SERVER_ID": server_id, "PORT": "8081"}
-        if control_url := settings.get("control_plane_url", ""):
-            environment |= {"CONTROL_PLANE_URL": control_url, "BJORN_TUNNEL_SECRET": self.secret(server_id)}
+        environment.pop("CONTROL_PLANE_URL", None)
+        environment.pop("BJORN_TUNNEL_SECRET", None)
         self.process = subprocess.Popen([PYTHON, "-m", "uvicorn", "core:app_from_env", "--factory", "--host", "0.0.0.0", "--port", "8081", "--log-level", "warning"], cwd=SERVER_DIR, env=environment)
 
     def supervise(self):

@@ -19,7 +19,7 @@ if [ ! -x "$PYTHON" ] || ! "$PYTHON" -c 'import sys; assert sys.version_info >= 
   rm -rf "$SERVER_DIR/.venv"
   "$BOOTSTRAP_PYTHON" -m venv "$SERVER_DIR/.venv"
 fi
-if ! "$PYTHON" -c 'import fastapi, uvicorn, yt_dlp, zeroconf, websockets' >/dev/null 2>&1; then
+if ! "$PYTHON" -c 'import fastapi, uvicorn, yt_dlp, zeroconf' >/dev/null 2>&1; then
   "$PYTHON" -m pip install -r "$SERVER_DIR/requirements.txt"
 fi
 cat > "$PLIST" <<EOF

@@ -26,13 +26,12 @@ struct DownloadStatus: Equatable {
 }
 
 private struct LibraryResponse: Codable { let server_id: String; let media: [MediaItem]; let folders: [Folder]; var airplay_base: String? = nil }
-private struct ServerRoute { let base: String; let usesTunnel: Bool; let controlBase: String?; var airPlayBase: String? = nil }
+private struct ServerRoute { let base: String; let isRemote: Bool; let controlBase: String?; var airPlayBase: String? = nil }
 private struct OrderRequest: Encodable { let folder_id: String?; let media_ids: [String] }
 private struct PlaybackProgress: Codable { let seconds: Double }
 private struct PlaybackProgressInput: Encodable { let owner_id: String; let seconds: Double }
 private struct DeviceDownloads: Codable { let media_ids: [String]; let configured: Bool }
 private struct DeviceDownloadsInput: Encodable { let owner_id: String; let media_ids: [String] }
-private struct TunnelList: Decodable { let node_ids: [String] }
 private struct DownloadRequest { let item: MediaItem; let allowsCellular: Bool; var task: URLSessionDownloadTask? = nil }
 private struct CachedFile: Codable { let id: String; let server_id: String?; let path: String; var accessedAt: Date; var completedAt: Date?; let size: Int64 }
 
@@ -109,9 +108,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     @Published private(set) var queuedDownloads: [MediaItem] = []
     private var apiBase = ""
     private var homeBase = ""
-    private var cloudBases: [String] = []
-    private var cloudToken = ""
-    private var usingCloudTunnel = false
+    private var usingPrivateServer = false
     private var routes: [String: ServerRoute] = [:]
     private var quotaBytes: Int64?
     private var wifiSession: URLSession!
@@ -125,9 +122,12 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     private let progressKey = "authorized-media-progress"
     private let playbackDurationKey = "authorized-media-playback-durations"
     private let desiredDownloadsKey = "authorized-media-desired-downloads"
+    private let dirtyDownloadsKey = "bjorn-pending-download-sync"
+    private let pendingProgressKey = "bjorn-pending-progress"
     private let deviceID: String
     private var manuallyRemoved: Set<String> = []
     private var desiredDownloads: Set<String> = []
+    private var dirtyDownloads: Set<String> = []
     private var downloadQueue: [DownloadRequest] = []
     private var activeDownloadIDs: Set<String> = []
     private var activeRequests: [String: DownloadRequest] = [:]
@@ -164,6 +164,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         folders = (try? JSONDecoder().decode([Folder].self, from: UserDefaults.standard.data(forKey: foldersKey) ?? Data())) ?? []
         manuallyRemoved = Set(UserDefaults.standard.stringArray(forKey: manuallyRemovedKey) ?? [])
         desiredDownloads = Set(UserDefaults.standard.stringArray(forKey: desiredDownloadsKey) ?? [])
+        dirtyDownloads = Set(UserDefaults.standard.stringArray(forKey: dirtyDownloadsKey) ?? [])
         let positions = UserDefaults.standard.dictionary(forKey: progressKey) ?? [:]
         let durations = UserDefaults.standard.dictionary(forKey: playbackDurationKey) ?? [:]
         watchedProgress = Dictionary(uniqueKeysWithValues: positions.compactMap { id, seconds in
@@ -176,51 +177,49 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         restoreDownloadStatus(from: wifiSession); restoreDownloadStatus(from: cellularSession)
     }
 
-    func load(base: String, cloudURLs: String, cloudToken: String, quotaMB: Int, syncOnWiFi: Bool, syncOnCellular: Bool) async -> Bool {
+    func load(base: String, privateURLs: String, quotaMB: Int, syncOnWiFi: Bool, syncOnCellular: Bool) async -> Bool {
         isLoading = true
         defer { isLoading = false }
         apiBase = base.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        cloudBases = cloudURLs.split(whereSeparator: { $0.isWhitespace || $0 == "," }).map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "/")) }.filter { $0.hasPrefix("https://") }
-        self.cloudToken = cloudToken
         quotaBytes = quotaMB > 0 ? Int64(quotaMB) * 1_024 * 1_024 : nil
         do {
-            let local = apiBase.hasPrefix(("http")) ? [DiscoveredServer(id: apiBase, endpoint: apiBase)] : await discoverLocalServers()
+            let local = await discoverLocalServers()
             var catalogues: [LibraryResponse] = [], nextRoutes: [String: ServerRoute] = [:]
             for server in local {
-                if let library = try? await fetchLibrary(at: server.endpoint, usesTunnel: false) {
-                    catalogues.append(library); nextRoutes[library.server_id] = .init(base: server.endpoint, usesTunnel: false, controlBase: nil, airPlayBase: library.airplay_base)
+                if let library = try? await fetchLibrary(at: server.endpoint, isRemote: false) {
+                    catalogues.append(library); nextRoutes[library.server_id] = .init(base: server.endpoint, isRemote: false, controlBase: server.endpoint, airPlayBase: library.airplay_base)
                 }
             }
-            if !cloudToken.isEmpty {
-                for cloudBase in cloudBases {
-                    for id in await availableTunnelIDs(at: cloudBase) {
-                        if let route = nextRoutes[id] {
-                            nextRoutes[id] = .init(base: route.base, usesTunnel: false, controlBase: cloudBase, airPlayBase: route.airPlayBase)
-                            continue
-                        }
-                        let base = cloudBase + "/api/tunnel/" + id
-                        if let library = try? await fetchLibrary(at: base, usesTunnel: true) {
-                            catalogues.append(library); nextRoutes[library.server_id] = .init(base: base, usesTunnel: true, controlBase: cloudBase)
-                    }
-                    }
+            for endpoint in (apiBase + "\n" + privateURLs).split(whereSeparator: { $0.isWhitespace || $0 == "," }).map({ $0.trimmingCharacters(in: CharacterSet(charactersIn: "/")) }) {
+                guard let url = URL(string: endpoint), ["http", "https"].contains(url.scheme ?? ""), url.host != nil else { continue }
+                if let library = try? await fetchLibrary(at: endpoint, isRemote: true), nextRoutes[library.server_id] == nil {
+                    catalogues.append(library)
+                    nextRoutes[library.server_id] = .init(base: endpoint, isRemote: true, controlBase: endpoint, airPlayBase: library.airplay_base)
                 }
             }
             guard !catalogues.isEmpty else { throw URLError(.cannotFindHost) }
             routes = nextRoutes
-            homeBase = nextRoutes.values.first?.base ?? ""; usingCloudTunnel = nextRoutes.values.allSatisfy(\.usesTunnel)
+            homeBase = nextRoutes.values.first?.base ?? ""; usingPrivateServer = nextRoutes.values.allSatisfy(\.isRemote)
             let library = LibraryResponse(server_id: "", media: catalogues.flatMap(\.media), folders: catalogues.flatMap(\.folders))
             mergeServerLibrary(library, connectedServerIDs: Set(nextRoutes.keys))
             saveLibrary()
             removeExpiredDownloads()
-            connection = usingCloudTunnel ? .web : .local
+            connection = usingPrivateServer ? .web : .local
             status = "\(library.media.count) itens disponíveis"
             for serverID in nextRoutes.keys {
+                if dirtyDownloads.contains(serverID) { continue }
                 if let serverDownloads = await fetchDesiredDownloads(for: serverID) {
-                    if serverDownloads.configured { desiredDownloads.formUnion(serverDownloads.media_ids) }
+                    if serverDownloads.configured { desiredDownloads.formUnion(serverDownloads.media_ids.filter { !manuallyRemoved.contains($0) }) }
                     else { await saveDesiredDownloadsToServer() }
                 }
             }
-            saveDesiredDownloads()
+            UserDefaults.standard.set(Array(desiredDownloads), forKey: desiredDownloadsKey)
+            await saveDesiredDownloadsToServer()
+            let pending = Set(UserDefaults.standard.stringArray(forKey: pendingProgressKey) ?? [])
+            for item in items where pending.contains(item.id) {
+                let seconds = UserDefaults.standard.dictionary(forKey: progressKey)?[item.id] as? Double ?? 0
+                await savePlaybackPosition(for: item, seconds: seconds)
+            }
             if syncOnWiFi || syncOnCellular { syncDesiredDownloads(allowsCellular: syncOnCellular) }
             return true
         } catch { connection = .offline; status = "Não foi possível carregar: \(error.localizedDescription)"; return false }
@@ -279,7 +278,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     func airPlayURL(for item: MediaItem) throws -> URL {
         let route = routes[item.server_id]
         // shortcut: remote AirPlay keeps MP4 until relay authentication supports HLS segments.
-        if item.content_type.hasPrefix("video/"), !(route?.usesTunnel ?? usingCloudTunnel),
+        if item.content_type.hasPrefix("video/"), !(route?.isRemote ?? usingPrivateServer),
            let url = URL(string: (route?.airPlayBase ?? route?.base ?? homeBase) + "/api/airplay/\(item.id)/index.m3u8"),
            ["http", "https"].contains(url.scheme), url.host != nil { return url }
         return try streamingURL(for: item)
@@ -373,6 +372,8 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         var progress = UserDefaults.standard.dictionary(forKey: progressKey) ?? [:]
         let value = max(progress[item.id] as? Double ?? 0, seconds)
         progress[item.id] = value; UserDefaults.standard.set(progress, forKey: progressKey)
+        var pending = Set(UserDefaults.standard.stringArray(forKey: pendingProgressKey) ?? [])
+        pending.insert(item.id); UserDefaults.standard.set(Array(pending), forKey: pendingProgressKey)
         if let duration, duration.isFinite, duration > 0 {
             var durations = UserDefaults.standard.dictionary(forKey: playbackDurationKey) ?? [:]
             durations[item.id] = duration; UserDefaults.standard.set(durations, forKey: playbackDurationKey)
@@ -384,6 +385,10 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             request.httpMethod = "PUT"; request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONEncoder().encode(PlaybackProgressInput(owner_id: item.server_id, seconds: value))
             guard (try await URLSession.shared.data(for: request).1 as? HTTPURLResponse)?.statusCode == 200 else { return }
+            if (UserDefaults.standard.dictionary(forKey: progressKey)?[item.id] as? Double ?? 0) == value {
+                var remaining = Set(UserDefaults.standard.stringArray(forKey: pendingProgressKey) ?? [])
+                remaining.remove(item.id); UserDefaults.standard.set(Array(remaining), forKey: pendingProgressKey)
+            }
         } catch { return }
     }
 
@@ -501,28 +506,17 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         return url
     }
 
-    private func fetchLibrary(at base: String, usesTunnel: Bool) async throws -> LibraryResponse {
-        guard var components = URLComponents(string: base + "/api/library") else { throw URLError(.badURL) }
-        if usesTunnel { components.queryItems = [URLQueryItem(name: "token", value: cloudToken)] }
-        let (data, response) = try await URLSession.shared.data(for: URLRequest(url: components.url!, timeoutInterval: usesTunnel ? 10 : 3))
+    private func fetchLibrary(at base: String, isRemote: Bool) async throws -> LibraryResponse {
+        guard let components = URLComponents(string: base + "/api/library") else { throw URLError(.badURL) }
+        let (data, response) = try await URLSession.shared.data(for: URLRequest(url: components.url!, timeoutInterval: isRemote ? 10 : 3))
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
         return try JSONDecoder().decode(LibraryResponse.self, from: data)
     }
 
-    private func availableTunnelIDs(at cloudBase: String) async -> [String] {
-        guard var components = URLComponents(string: cloudBase + "/api/tunnels") else { return [] }
-        components.queryItems = [URLQueryItem(name: "token", value: cloudToken)]
-        guard let url = components.url,
-              let (data, response) = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 10)),
-              (response as? HTTPURLResponse)?.statusCode == 200 else { return [] }
-        return (try? JSONDecoder().decode(TunnelList.self, from: data).node_ids) ?? []
-    }
-
     private func endpointURL(_ path: String, serverID: String? = nil) -> URL? {
         let route = serverID.flatMap { routes[$0] }
-        guard var components = URLComponents(string: (route?.base ?? homeBase) + path),
+        guard let components = URLComponents(string: (route?.base ?? homeBase) + path),
               ["http", "https"].contains(components.scheme), components.host != nil else { return nil }
-        if route?.usesTunnel ?? usingCloudTunnel { components.queryItems = [URLQueryItem(name: "token", value: cloudToken)] }
         return components.url
     }
 
@@ -546,10 +540,15 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         for serverID in Set(items.map(\.server_id)) {
             guard let url = desiredDownloadsURL(for: serverID) else { continue }
             do {
+                let ids = desiredDownloads.filter { id in items.first(where: { $0.id == id })?.server_id == serverID }.sorted()
                 var request = URLRequest(url: url)
                 request.httpMethod = "PUT"; request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                request.httpBody = try JSONEncoder().encode(DeviceDownloadsInput(owner_id: serverID, media_ids: desiredDownloads.filter { id in items.first(where: { $0.id == id })?.server_id == serverID }.sorted()))
-                _ = try await URLSession.shared.data(for: request)
+                request.httpBody = try JSONEncoder().encode(DeviceDownloadsInput(owner_id: serverID, media_ids: ids))
+                guard (try await URLSession.shared.data(for: request).1 as? HTTPURLResponse)?.statusCode == 200 else { continue }
+                if ids == desiredDownloads.filter({ id in items.first(where: { $0.id == id })?.server_id == serverID }).sorted() {
+                    dirtyDownloads.remove(serverID)
+                    UserDefaults.standard.set(Array(dirtyDownloads), forKey: dirtyDownloadsKey)
+                }
             } catch { continue }
         }
     }
@@ -631,5 +630,9 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         UserDefaults.standard.set(try? JSONEncoder().encode(folders), forKey: foldersKey)
     }
     private func saveManualRemovals() { UserDefaults.standard.set(Array(manuallyRemoved), forKey: manuallyRemovedKey) }
-    private func saveDesiredDownloads() { UserDefaults.standard.set(Array(desiredDownloads), forKey: desiredDownloadsKey) }
+    private func saveDesiredDownloads() {
+        UserDefaults.standard.set(Array(desiredDownloads), forKey: desiredDownloadsKey)
+        dirtyDownloads.formUnion(items.map(\.server_id))
+        UserDefaults.standard.set(Array(dirtyDownloads), forKey: dirtyDownloadsKey)
+    }
 }

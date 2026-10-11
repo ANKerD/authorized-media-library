@@ -5,7 +5,7 @@ private struct Configuration: Codable {
     var root_path = ""
     var library_name = "Bjorn"
     var server_id = "andisso"
-    var control_plane_url = "https://authorized-media-library-970382168972.southamerica-east1.run.app"
+    var control_plane_url = ""
     var tunnel_secret = ""
     var chrome_profile = ""
 }
@@ -117,7 +117,6 @@ private final class ServerModel: ObservableObject {
                 configuration.root_path = state.config.root_path
                 configuration.library_name = state.config.library_name
                 configuration.server_id = state.config.server_id
-                if !state.config.control_plane_url.isEmpty { configuration.control_plane_url = state.config.control_plane_url }
                 configuration.chrome_profile = state.config.chrome_profile ?? ""
             }
             download = state.download
@@ -295,12 +294,10 @@ struct ContentView: View {
                     }
                 Text("Nome da biblioteca").font(.caption).foregroundStyle(.secondary)
                 TextField("Nome da biblioteca", text: $model.configuration.library_name)
-                Text("URL do Cloud Run").font(.caption).foregroundStyle(.secondary)
-                TextField("URL do Cloud Run", text: $model.configuration.control_plane_url)
                 Text("ID do servidor").font(.caption).foregroundStyle(.secondary)
                 TextField("ID do servidor", text: $model.configuration.server_id)
-                Text("Chave do túnel").font(.caption).foregroundStyle(.secondary)
-                SecureField("Chave do túnel", text: $model.configuration.tunnel_secret)
+                Text("Acesso remoto pelo Tailscale. Configure o endereço privado deste Mac nos clientes.")
+                    .font(.caption).foregroundStyle(.secondary)
                 Picker("Perfil do Chrome", selection: Binding(get: { model.configuration.chrome_profile }, set: { profile in
                     model.configuration.chrome_profile = profile
                     Task { await model.selectChromeProfile(profile) }

@@ -6,16 +6,16 @@ import os
 import re
 import shutil
 import socket
-import uuid
+import sqlite3
 from dataclasses import dataclass
+from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
-from websockets.asyncio.client import connect
+from pydantic import BaseModel, Field, FiniteFloat
 from zeroconf import ServiceInfo
 from zeroconf.asyncio import AsyncZeroconf
 
@@ -30,13 +30,11 @@ class Settings:
     root: Path
     library_name: str
     port: int
-    control_plane_url: str = ""
-    tunnel_secret: str = ""
     server_id: str = ""
 
     @classmethod
     def from_env(cls):
-        return cls(Path(os.environ["MEDIA_ROOT"]).expanduser().resolve(), os.environ.get("LIBRARY_NAME", "Bjorn"), int(os.environ.get("PORT", "8081")), os.environ.get("CONTROL_PLANE_URL", "").rstrip("/"), os.environ.get("BJORN_TUNNEL_SECRET", ""), os.environ.get("BJORN_SERVER_ID", os.environ.get("BJORN_TUNNEL_ID", "")))
+        return cls(Path(os.environ["MEDIA_ROOT"]).expanduser().resolve(), os.environ.get("LIBRARY_NAME", "Bjorn"), int(os.environ.get("PORT", "8081")), os.environ.get("BJORN_SERVER_ID", os.environ.get("BJORN_TUNNEL_ID", "")))
 
 
 class OrderInput(BaseModel):
@@ -49,65 +47,76 @@ class FolderMediaKindInput(BaseModel):
     media_kind: str
 
 
-class CloudTunnel:
-    def __init__(self, settings: Settings, handler, connected): self.settings, self.handler, self.connected = settings, handler, connected
+class PlaybackProgressInput(BaseModel):
+    owner_id: str = Field(min_length=1, max_length=128)
+    seconds: FiniteFloat = Field(ge=0)
 
-    async def run(self):
-        url = self.settings.control_plane_url.replace("https://", "wss://").replace("http://", "ws://") + f"/api/tunnel/connect?node_id={self.settings.server_id}"
-        delay = 1
-        while True:
-            try:
-                async with connect(url, additional_headers={"x-bjorn-tunnel-secret": self.settings.tunnel_secret}, max_size=None, ping_interval=20) as websocket:
-                    self.connected(True)
-                    delay = 1
-                    transfers, windows = {}, {}
-                    try:
-                        async for raw in websocket:
-                            if isinstance(raw, bytes): continue
-                            request = json.loads(raw)
-                            request_id = request.get("id")
-                            if request.get("type") == "request":
-                                window = asyncio.Semaphore(4) if request.get("window") else None
-                                windows[request_id] = window
-                                task = asyncio.create_task(self.forward(websocket, request, window))
-                                transfers[request_id] = task
-                                def finished(_, request_id=request_id):
-                                    transfers.pop(request_id, None); windows.pop(request_id, None)
-                                task.add_done_callback(finished)
-                            elif request.get("type") == "ack" and windows.get(request_id): windows[request_id].release()
-                            elif request.get("type") == "cancel" and request_id in transfers: transfers[request_id].cancel()
-                    finally:
-                        pending = list(transfers.values())
-                        for task in pending: task.cancel()
-                        await asyncio.gather(*pending, return_exceptions=True)
-            except asyncio.CancelledError: raise
-            except Exception: pass
-            finally: self.connected(False)
-            await asyncio.sleep(delay)
-            delay = min(delay * 2, 30)
 
-    async def forward(self, websocket, request, window=None):
-        request_id = request["id"]
-        try:
-            status, content_type, length, body, headers = await self.handler(request)
-            await websocket.send(json.dumps({"type": "response", "id": request_id, "status": status, "content_type": content_type, "headers": {**headers, **({"content-length": str(length)} if length else {})}}))
-            async for chunk in body:
-                if window: await window.acquire()
-                await websocket.send(uuid.UUID(request_id).bytes + chunk)
-        except HTTPException as error:
-            await websocket.send(json.dumps({"type": "response", "id": request_id, "status": error.status_code, "content_type": "text/plain", "headers": {}}))
-        except Exception:
-            await websocket.send(json.dumps({"type": "response", "id": request_id, "status": 500, "content_type": "text/plain", "headers": {}}))
-        finally:
-            try: await websocket.send(json.dumps({"type": "end", "id": request_id}))
-            except Exception: pass
+class DeviceDownloadsInput(BaseModel):
+    owner_id: str = Field(min_length=1, max_length=128)
+    media_ids: list[str] = Field(max_length=10_000)
+
+
+@contextmanager
+def sync_database(root: Path):
+    path = root / ".bjorn-sync.sqlite3"
+    if path.is_symlink(): raise ValueError("Sync database cannot be a symbolic link")
+    connection = sqlite3.connect(path, timeout=10)
+    os.chmod(path, 0o600)
+    connection.execute("PRAGMA journal_mode=WAL")
+    connection.execute("CREATE TABLE IF NOT EXISTS playback_progress (id TEXT PRIMARY KEY, seconds REAL NOT NULL)")
+    connection.execute("CREATE TABLE IF NOT EXISTS device_downloads (id TEXT PRIMARY KEY, media_ids TEXT NOT NULL)")
+    try:
+        with connection: yield connection
+    finally: connection.close()
+
+
+def sync_key(*parts):
+    return sha256(":".join(parts).encode()).hexdigest()
+
 
 
 def create_app(settings: Settings) -> FastAPI:
     if not settings.root.is_dir(): raise ValueError("MEDIA_ROOT must be an existing directory")
     app = FastAPI(title="Bjorn Server")
+    with sync_database(settings.root): pass
     node_id = settings.server_id or sha256(str(settings.root).encode()).hexdigest()
     airplay_tasks = {}
+
+    def owner(owner_id):
+        if owner_id != node_id: raise HTTPException(403, "owner does not match this server")
+
+    @app.get("/api/media/{media_id}/progress")
+    def get_progress(media_id: str, owner_id: str = Query(min_length=1, max_length=128)):
+        owner(owner_id)
+        with sync_database(settings.root) as db:
+            row = db.execute("SELECT seconds FROM playback_progress WHERE id=?", (sync_key(media_id, owner_id),)).fetchone()
+        return {"seconds": row[0] if row else 0}
+
+    @app.put("/api/media/{media_id}/progress")
+    def save_progress(media_id: str, payload: PlaybackProgressInput):
+        owner(payload.owner_id)
+        key = sync_key(media_id, payload.owner_id)
+        with sync_database(settings.root) as db:
+            db.execute("INSERT INTO playback_progress VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET seconds=MAX(seconds, excluded.seconds)", (key, payload.seconds))
+            seconds = db.execute("SELECT seconds FROM playback_progress WHERE id=?", (key,)).fetchone()[0]
+        return {"seconds": seconds}
+
+    @app.get("/api/devices/{device_id}/downloads")
+    def get_downloads(device_id: str, owner_id: str = Query(min_length=1, max_length=128)):
+        owner(owner_id)
+        with sync_database(settings.root) as db:
+            row = db.execute("SELECT media_ids FROM device_downloads WHERE id=?", (sync_key(owner_id, device_id),)).fetchone()
+        return {"media_ids": json.loads(row[0]) if row else [], "configured": row is not None}
+
+    @app.put("/api/devices/{device_id}/downloads")
+    def save_downloads(device_id: str, payload: DeviceDownloadsInput):
+        owner(payload.owner_id)
+        if any(not re.fullmatch(r"[a-f0-9]{64}", media_id) for media_id in payload.media_ids):
+            raise HTTPException(422, "invalid media id")
+        with sync_database(settings.root) as db:
+            db.execute("INSERT INTO device_downloads VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET media_ids=excluded.media_ids", (sync_key(payload.owner_id, device_id), json.dumps(sorted(set(payload.media_ids)))))
+        return {"ok": True}
 
     async def airplay_file(media_id: str, filename: str):
         if not re.fullmatch(r"(?:index|media|audio-\d+|subtitle-\d+)\.m3u8|subtitle-\d+\.vtt|segment-(?:a\d+-)?\d+\.ts", filename):
@@ -287,52 +296,6 @@ def create_app(settings: Settings) -> FastAPI:
         if not target.is_relative_to(settings.root) or not target.is_dir(): raise HTTPException(404, "folder not found")
         value = folder_media_kinds(); value[str(folder)] = payload.media_kind; save_folder_media_kinds(value)
 
-    async def bytes_body(data: bytes):
-        yield data
-
-    async def file_body(path: Path, start=0, length=None):
-        with path.open("rb") as file:
-            file.seek(start)
-            while length is None or length > 0:
-                chunk = await asyncio.to_thread(file.read, min(64 * 1024, length) if length else 64 * 1024)
-                if not chunk: break
-                if length is not None: length -= len(chunk)
-                yield chunk
-
-    async def tunnel_request(request):
-        path = request["path"]
-        if path == "/api/library/order" and request.get("method") == "PUT":
-            update_order(OrderInput(**request.get("body", {})))
-            return 200, "application/json", 0, bytes_body(b""), {}
-        if path == "/api/library/folder-media-kind" and request.get("method") == "PUT":
-            update_folder_media_kind(FolderMediaKindInput(**request.get("body", {})))
-            return 200, "application/json", 0, bytes_body(b""), {}
-        if path == "/api/library":
-            media, folders = catalog()
-            data = json.dumps({"server_id": node_id, "media": [{key: value for key, value in item.items() if key not in {"path", "folder", "hidden"}} for item in media if not item["hidden"]], "folders": folders}).encode()
-            return 200, "application/json", len(data), bytes_body(data), {}
-        prefix = "/api/media/"
-        if not path.startswith(prefix): raise HTTPException(404, "not found")
-        media_id = path.removeprefix(prefix)
-        items, _ = catalog()
-        match = next((item for item in items if item["id"] == media_id), None)
-        if not match: raise HTTPException(404, "media not found")
-        size, start, end = match["path"].stat().st_size, 0, None
-        if value := request.get("range"):
-            try:
-                unit, bounds = value.split("=", 1); first, _, last = bounds.partition("-")
-                if unit != "bytes": raise ValueError
-                if first:
-                    start, end = int(first), min(int(last), size - 1) if last else size - 1
-                else:
-                    start, end = max(0, size - int(last)), size - 1
-                if start < 0 or start > end or end >= size: raise ValueError
-            except ValueError: raise HTTPException(416, "invalid range")
-        length = (end - start + 1) if end is not None else size
-        headers = {"accept-ranges": "bytes", "x-bjorn-total-length": str(size)}
-        if end is not None: headers["content-range"] = f"bytes {start}-{end}/{size}"
-        return (206 if end is not None else 200), match["content_type"], length if length <= 32 * 1024 * 1024 else 0, file_body(match["path"], start, length), headers
-
     @app.on_event("startup")
     async def advertise():
         service_type = "_bjorn._tcp.local."
@@ -341,8 +304,7 @@ def create_app(settings: Settings) -> FastAPI:
         app.state.zeroconf, app.state.service = AsyncZeroconf(), service
         app.state.tunnel_connected = False
         app.state.register_task = asyncio.create_task(app.state.zeroconf.async_register_service(service, allow_name_change=True))
-        if settings.control_plane_url and settings.server_id and settings.tunnel_secret:
-            app.state.tunnel_task = asyncio.create_task(CloudTunnel(settings, tunnel_request, lambda value: setattr(app.state, "tunnel_connected", value)).run())
+        # Remote clients connect directly over Tailscale; never keep a cloud relay alive.
 
     @app.on_event("shutdown")
     async def stop_advertising():
@@ -350,10 +312,6 @@ def create_app(settings: Settings) -> FastAPI:
         await asyncio.gather(*airplay_tasks.values(), return_exceptions=True)
         if register_task := getattr(app.state, "register_task", None):
             register_task.cancel()
-        if tunnel_task := getattr(app.state, "tunnel_task", None):
-            tunnel_task.cancel()
-            try: await tunnel_task
-            except asyncio.CancelledError: pass
         await app.state.zeroconf.async_unregister_service(app.state.service)
         await app.state.zeroconf.async_close()
 

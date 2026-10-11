@@ -1,10 +1,10 @@
 # Bjorn Mobile
 
-Abra [`Bjorn Client.xcodeproj`](Bjorn%20Client/Bjorn%20Client.xcodeproj) no Xcode e execute o esquema **Bjorn Mobile** em um simulador ou iPhone. O projeto já inclui os modos de segundo plano para *Background fetch* e *Background processing*. Com o Bjorn Server aberto na mesma rede, o app o encontra automaticamente por Bonjour/mDNS. Em um build pessoal, injete `BJORN_TUNNEL_TOKEN` durante o build para habilitar o fallback automático via Cloud Run quando Bonjour/mDNS falhar; o token não é salvo no projeto. Builds sem token podem configurar em **Acesso remoto** uma ou mais URLs do Cloud Run e a chave do túnel; a descoberta local continua sendo a prioridade. O guia completo de configuração e verificação está no [README principal](../README.md#fallback-remoto-pelo-cloud-run).
+Abra [`Bjorn Client.xcodeproj`](Bjorn%20Client/Bjorn%20Client.xcodeproj) no Xcode e execute **Bjorn Mobile**. Bonjour descobre a rede local; em **Configurações → Acesso remoto**, cadastre os endereços privados dos servidores no Tailscale, um por linha. Sincronização ocorre diretamente com cada servidor. Não é necessário token Google. Veja o [guia de configuração e migração](../bjorn-server/TAILSCALE.md).
 
 ## Bjorn Desktop
 
-O [Bjorn Desktop](Bjorn%20Desktop/Bjorn%20Desktop.xcodeproj) é outro app, com bundle próprio e cache independente. Ele é um cliente — não confundir com o **Bjorn Server**, que administra e serve a pasta de mídia. O alvo é iPad e Mac Catalyst, reutilizando as mesmas telas e a mesma camada de rede do Bjorn Mobile: descoberta Bonjour, relay Cloud Run, downloads offline, fila, sincronização e player.
+O [Bjorn Desktop](Bjorn%20Desktop/Bjorn%20Desktop.xcodeproj) tem bundle e cache independentes. É um cliente para iPad e Mac Catalyst, não o administrador Bjorn Server. Compartilha telas e rede com o Mobile: Bonjour, servidores privados Tailscale, downloads, fila, sincronização e player.
 
 ```bash
 xcodebuild -project 'ios/Bjorn Desktop/Bjorn Desktop.xcodeproj' \
@@ -46,7 +46,7 @@ O menu **Áudio e legendas** (balão de legendas) fica ao lado do título e nos 
 
 O HLS publica um manifesto mestre com todas as trilhas de áudio e legendas de texto WebVTT, sincronizadas ao timestamp do vídeo. O áudio principal continua multiplexado com o vídeo; alternativas são rendições separadas. Legendas não são queimadas na imagem. A versão do cache muda para impedir a reutilização do HLS anterior sem trilhas. Validação local: o código de seleção do app foi executado com MP4 offline e HLS, selecionou PT-BR, desativou/reativou legendas e manteve avanço da reprodução. Uma amostra sintética com dois áudios confirmou as duas opções nativas e a troca entre elas. A apresentação e a troca de trilhas na Samsung ainda exigem conferência no receptor.
 
-Limites atuais desse caminho: apenas rede local; o túnel continua com MP4 autenticado. Áudios HLS são AAC estéreo; legendas de imagem exigem conversão manual e geram erro, não são descartadas. As faixas originais permanecem no MP4. O cache HLS não tem limpeza automática e depende do servidor ligado, mesmo se o MP4 estiver baixado no celular.
+Limites atuais desse caminho: HLS para AirPlay apenas na rede local; o acesso privado usa MP4 direto. A TV precisa alcançar o servidor, não basta o iPhone ter Tailscale. Áudios HLS são AAC estéreo; legendas de imagem exigem conversão manual e geram erro, não são descartadas. As faixas originais permanecem no MP4. O cache HLS não tem limpeza automática e depende do servidor ligado, mesmo se o MP4 estiver baixado no celular.
 
 No iOS 26+, `AVRoutingPlaybackArbiter` indica explicitamente o `AVPlayer` atual como fonte preferida para vídeo externo. Se o espelhamento já estiver ativo, `usesExternalPlaybackWhileExternalScreenIsActive = true` permite ao iOS sair dele durante a reprodução e transmitir o vídeo dedicado. O app não captura nem transmite sua interface; a confirmação de saída dedicada e enquadramento na Samsung continua pendente.
 
@@ -60,4 +60,4 @@ Validação em aparelho real: reproduzir um vídeo horizontal em uma TV AirPlay,
 
 O botão do app usa a transmissão nativa de vídeo do AVPlayer. Não há uma segunda cena externa competindo pelo mesmo player. Ao abrir o seletor, se houver conexão com o servidor, o app prepara a URL HTTP antes da escolha da TV, preservando posição e pausa. Isso também vale para o próximo item durante AirPlay. O download local permanece intacto. Não há troca de fonte durante a negociação da rota ou quando o download termina com AirPlay ativo; ao desconectar, o player volta à cópia local, se disponível. Cancelar o seletor pode manter o streaming da mídia atual até trocar de item. Sem servidor, a cópia local continua disponível, mas seu AirPlay na Samsung ainda não foi validado. Barras gravadas no vídeo ou impostas pela proporção da TV não são removidas.
 
-O daemon prepara MP4/M4A com `faststart` e converte codecs incompatíveis, preservando o original em `.bjorn-originals` (oculto do catálogo). O túnel respeita o intervalo de bytes solicitado pelo player, sem truncá-lo. O relay e o daemon usam uma janela de quatro blocos de 64 KiB por transferência e cancelamento explícito: um consumidor parado não pode bloquear os demais. Atualize os dois componentes juntos para habilitar esse controle de fluxo.
+O daemon prepara MP4/M4A com `faststart` e converte codecs incompatíveis, preservando o original em `.bjorn-originals` (oculto do catálogo). O cliente usa HTTP Range diretamente no servidor, por Bonjour ou Tailscale; não há relay Google no caminho.

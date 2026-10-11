@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreAudio
 import AVKit
 import AVFoundation
 import AudioToolbox
@@ -265,15 +266,9 @@ private struct AudioVisualizer: View {
 }
 
 struct ContentView: View {
-    private static let bundledTunnelToken: String = {
-        let token = Bundle.main.object(forInfoDictionaryKey: "BjornTunnelToken") as? String ?? ""
-        return token.hasPrefix("$(") ? "" : token
-    }()
-
     @StateObject private var cache = MediaCache()
     @AppStorage("api-base") private var apiBase = ""
-    @AppStorage("cloud-urls") private var cloudURLs = "https://authorized-media-library-970382168972.southamerica-east1.run.app"
-    @AppStorage("cloud-token") private var cloudToken = bundledTunnelToken
+    @AppStorage("private-server-urls") private var privateURLs = ""
     @AppStorage("quota-mb") private var quotaMB = 0
     @AppStorage("sync-on-wifi") private var syncOnWiFi = true
     @AppStorage("sync-on-cellular") private var syncOnCellular = false
@@ -327,7 +322,6 @@ struct ContentView: View {
     @State private var playbackError: String?
     @Environment(\.scenePhase) private var scenePhase
 
-    private var effectiveCloudToken: String { Self.bundledTunnelToken.isEmpty ? cloudToken : Self.bundledTunnelToken }
     var body: some View {
 #if TRUST_ANCHOR
         ContentUnavailableView("Pronto", systemImage: "checkmark.shield", description: Text("Este app mantém o perfil de desenvolvedor ativo neste iPhone."))
@@ -514,15 +508,15 @@ struct ContentView: View {
                 ToolbarItem(placement: .topBarTrailing) { connectionStatusIcon }
                 #endif
             }
-            .task(id: "\(apiBase)|\(cloudURLs)|\(effectiveCloudToken)") {
+            .task(id: "\(apiBase)|\(privateURLs)") {
                 while !Task.isCancelled {
-                    await cache.load(base: apiBase, cloudURLs: cloudURLs, cloudToken: effectiveCloudToken, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular)
+                    await cache.load(base: apiBase, privateURLs: privateURLs, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular)
                     try? await Task.sleep(nanoseconds: 15_000_000_000)
                 }
             }
             .onChange(of: scenePhase) { phase in
                 if phase != .active { savePosition() }
-                else { Task { await cache.load(base: apiBase, cloudURLs: cloudURLs, cloudToken: effectiveCloudToken, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular) } }
+                else { Task { await cache.load(base: apiBase, privateURLs: privateURLs, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular) } }
             }
             .onChange(of: syncOnWiFi) { enabled in if enabled { cache.syncDesiredDownloads(allowsCellular: syncOnCellular) } }
             .onChange(of: syncOnCellular) { enabled in if enabled { cache.syncDesiredDownloads(allowsCellular: true) } }
@@ -534,7 +528,7 @@ struct ContentView: View {
         return Image(systemName: offline ? "wifi.slash" : "wifi")
             .foregroundStyle(offline ? .red : cache.connection == .unknown ? .secondary : cache.connection == .local ? .blue : .green)
             .symbolRenderingMode(.hierarchical)
-            .accessibilityLabel(offline ? "Sem conexão" : cache.connection == .unknown ? "Verificando conexão" : cache.connection == .local ? "Conectado via P2P" : "Conectado pelo túnel")
+            .accessibilityLabel(offline ? "Sem conexão" : cache.connection == .unknown ? "Verificando conexão" : cache.connection == .local ? "Conectado via Bonjour" : "Conectado pelo servidor privado")
     }
 
     private var settings: some View {
@@ -563,22 +557,17 @@ struct ContentView: View {
                 }
                 Section("Acesso remoto") {
                     #if os(macOS)
-                    TextEditor(text: $cloudURLs).frame(minHeight: 72)
+                    TextEditor(text: $privateURLs).frame(minHeight: 72)
                     #else
-                    TextEditor(text: $cloudURLs)
+                    TextEditor(text: $privateURLs)
                         .frame(minHeight: 72)
                         .textInputAutocapitalization(.never)
                         .keyboardType(.URL)
                     #endif
-                    Text("URLs do Cloud Run, uma por linha. Os servidores online são descobertos automaticamente.")
+                    Text("Endereços dos Bjorn Servers no Tailscale, um por linha. Bonjour tem prioridade na rede local.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                    #if os(macOS)
-                    SecureField("Chave do túnel", text: $cloudToken)
-                    #else
-                    SecureField("Chave do túnel", text: $cloudToken).textInputAutocapitalization(.never)
-                    #endif
-                    Button("Atualizar biblioteca") { Task { await cache.load(base: apiBase, cloudURLs: cloudURLs, cloudToken: effectiveCloudToken, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular) } }
+                    Button("Atualizar biblioteca") { Task { await cache.load(base: apiBase, privateURLs: privateURLs, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular) } }
                 }
                 if !cache.status.isEmpty { Section { Text(cache.status).foregroundStyle(.secondary) } }
             }
