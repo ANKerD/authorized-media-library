@@ -251,6 +251,12 @@ struct ContentView: View {
     @State private var itemsToDelete: [LibraryItem] = []
     @State private var itemToRename: LibraryItem?
     @State private var renamedFileName = ""
+    @State private var folderSearch = ""
+
+    private var filteredLibraryItems: [LibraryItem] {
+        let query = folderSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        return query.isEmpty ? model.libraryItems : model.libraryItems.filter { $0.name.localizedStandardContains(query) }
+    }
 
     var body: some View {
         HSplitView {
@@ -290,7 +296,8 @@ struct ContentView: View {
                 selectedItemPaths.removeAll(); itemsToDelete = []
             }
         } message: { Text("Os itens sairão da biblioteca. Você pode recuperá-los na Lixeira do macOS.") }
-        .onChange(of: model.selectedFolder) { _, _ in selectedItemPaths.removeAll(); Task { await model.refreshLibrary() } }
+        .onChange(of: model.selectedFolder) { _, _ in folderSearch = ""; selectedItemPaths.removeAll(); Task { await model.refreshLibrary() } }
+        .onChange(of: folderSearch) { _, _ in selectedItemPaths.formIntersection(filteredLibraryItems.map(\.path)) }
         .onChange(of: model.download?.state) { _, state in
             if state != "completed" { hidesCompletedDownload = false }
         }
@@ -543,7 +550,7 @@ struct ContentView: View {
             .navigationTitle("Biblioteca")
         } detail: {
             List(selection: $selectedItemPaths) {
-                ForEach(model.libraryItems) { item in
+                ForEach(filteredLibraryItems) { item in
                     HStack(spacing: 10) {
                         Toggle("Selecionar \(item.name)", isOn: Binding(get: { selectedItemPaths.contains(item.path) }, set: { selected in
                             if selected { selectedItemPaths.insert(item.path) } else { selectedItemPaths.remove(item.path) }
@@ -586,7 +593,14 @@ struct ContentView: View {
                     }
                 } else if model.libraryItems.isEmpty {
                     ContentUnavailableView("Pasta vazia", systemImage: "folder", description: Text("Arraste arquivos para cá ou crie uma pasta."))
+                } else if filteredLibraryItems.isEmpty {
+                    ContentUnavailableView("Nenhum item encontrado", systemImage: "magnifyingglass", description: Text("Tente outro nome nesta pasta."))
                 }
+            }
+            .safeAreaInset(edge: .top) {
+                TextField("Pesquisar nesta pasta", text: $folderSearch)
+                    .textFieldStyle(.roundedBorder)
+                    .padding(8)
             }
             .toolbar {
                 Button { model.showInFinder(model.selectedFolder) } label: { Label("Mostrar no Finder", systemImage: "folder") }
