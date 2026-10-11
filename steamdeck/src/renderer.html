@@ -1,48 +1,28 @@
 <!doctype html>
-<html lang="pt-BR">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; media-src http: https:; img-src http: https: data:" />
-    <title>Bjorn Deck</title>
-    <style>
-      :root { color-scheme: dark; font-family: Inter, system-ui, sans-serif; background: #101820; color: #f6f7fb; --accent: #ff355e; --panel: #17222d; --line: #ffffff1a; --muted: #9daaba; }
-      * { box-sizing: border-box; } body { margin: 0; min-height: 100vh; background: radial-gradient(circle at top right, #1f4050, transparent 38%), #101820; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
-      button, input { font: inherit; } button { min-height: 48px; border: 1px solid transparent; border-radius: 12px; color: inherit; background: #ffffff12; cursor: pointer; } button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; } button:hover { background: #ffffff20; }
-      .shell { display: grid; grid-template-columns: minmax(0, 1fr) 310px; min-height: 100vh; } main { min-width: 0; padding: 32px 40px 104px; } aside { padding: 24px; background: #0c131a99; border-left: 1px solid var(--line); }
-      .brand, .topline, .row, .controls, .crumbs { display: flex; align-items: center; gap: 14px; } .brand { font-size: 28px; font-weight: 800; letter-spacing: -.04em; } .brand span { color: var(--accent); } .topline { justify-content: space-between; margin: 26px 0 16px; } .online { color: #60df91; } .web { color: #7ec8ff; } .offline { color: #f1b65d; }
-      .player { display: grid; grid-template-columns: minmax(280px, 1fr) 360px; gap: 24px; padding: 20px; margin-bottom: 24px; background: #071016; border: 1px solid var(--line); border-radius: 20px; } video, audio { width: 100%; max-height: 420px; background: #000; border-radius: 12px; } .now { align-self: center; } .now h1 { margin: 0 0 10px; font-size: clamp(24px, 3vw, 42px); } .now p { color: var(--muted); } .time, .speed-slider { width: 100%; accent-color: var(--accent); } .speed-slider { margin: 0 0 12px; } .speed { display: flex; gap: 8px; flex: 1; flex-wrap: wrap; } .speed button.active { background: var(--accent); }
-      .crumbs { min-height: 44px; color: var(--muted); } .crumbs button { min-height: 36px; padding: 0 8px; background: none; }
-      .list { border-top: 1px solid var(--line); } .row { position: relative; min-height: 104px; border-bottom: 1px solid var(--line); overflow: hidden; touch-action: pan-y; } .row-content { position: relative; z-index: 1; display: flex; align-items: center; gap: 14px; min-height: 104px; padding: 14px 0; background: #101820; transition: transform .16s ease-out; } .row:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; border-radius: 12px; } .row.unavailable { opacity: .55; } .row[draggable="true"] { cursor: grab; } .swipe-queue { position: absolute; inset: 0; display: flex; align-items: center; justify-content: space-between; padding: 0 22px; color: white; background: var(--accent); opacity: 0; } .thumb { width: 116px; height: 70px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 10px; background: #ffffff12; color: var(--muted); overflow: hidden; font-size: 25px; } .thumb img { width: 100%; height: 100%; object-fit: cover; } .details { min-width: 0; flex: 1; } .title { font-size: 20px; font-weight: 650; overflow-wrap: anywhere; } .sub { margin-top: 5px; color: var(--muted); font-size: 14px; } .row.playing .row-content { background: #2b1920; padding-left: 16px; padding-right: 16px; } .icon { width: 52px; flex: 0 0 52px; font-size: 24px; color: var(--accent); } .icon.remove { color: #ff8a9e; } .folder .thumb { font-size: 34px; }
-      .progress { height: 5px; margin-top: 10px; border-radius: 99px; overflow: hidden; background: #ffffff1a; } .progress > i { display: block; height: 100%; background: var(--accent); transition: width .15s linear; } .spinning { animation: spin 1s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } } .queue { position: fixed; z-index: 2; left: 40px; right: 350px; bottom: 18px; padding: 13px 16px; background: #1f2932ee; border: 1px solid #ffffff20; border-radius: 14px; box-shadow: 0 16px 50px #0008; } .queue[hidden] { display: none; }
-      dialog { width: min(640px, calc(100vw - 40px)); color: inherit; background: #17222d; border: 1px solid var(--line); border-radius: 18px; padding: 22px; } dialog::backdrop { background: #0009; } .queue-item { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); } .queue-item span { flex: 1; overflow-wrap: anywhere; } .queue-item button { min-height: 40px; padding: 0 12px; }
-      h2 { font-size: 18px; margin: 0 0 16px; } .setting { margin: 0 0 15px; } label { display: block; margin-bottom: 7px; color: var(--muted); font-size: 13px; } input { width: 100%; min-height: 42px; border: 1px solid var(--line); background: #ffffff0d; color: inherit; border-radius: 9px; padding: 0 10px; } .primary { background: var(--accent); } .wide { width: 100%; } .notice { min-height: 22px; margin: 10px 0; color: var(--muted); font-size: 14px; }
-      @media (max-width: 900px) { .shell { grid-template-columns: 1fr; } aside { border: 0; border-top: 1px solid var(--line); } .player { grid-template-columns: 1fr; } main { padding: 24px 20px 104px; } .queue { left: 20px; right: 20px; } }
-    </style>
-  </head>
-  <body>
-    <div class="shell">
-      <main>
-        <div class="brand">bjorn <span>deck</span></div>
-        <div class="topline"><strong id="location">Biblioteca</strong><span id="connection">Carregando…</span></div>
-        <section id="player" class="player" hidden></section>
-        <nav id="crumbs" class="crumbs"></nav>
-        <section id="list" class="list"></section>
-      </main>
-      <aside>
-        <h2>Configurações</h2>
-        <div class="setting"><label for="manualServer">Servidor manual (opcional)</label><input id="manualServer" placeholder="http://deck.local:8081" /></div>
-        <div class="setting"><label for="cloudURLs">URLs do relay Cloud Run</label><input id="cloudURLs" /></div>
-        <div class="setting"><label for="cloudToken">Chave do relay</label><input id="cloudToken" type="password" /></div>
-        <div class="setting"><label for="quotaGB">Limite no SSD (GB, 0 = sem limite)</label><input id="quotaGB" type="number" min="0" max="900" /></div>
-        <div class="setting"><label><input id="autoSync" type="checkbox" /> Sincronizar downloads desejados automaticamente</label></div>
-        <button id="save" class="primary wide">Salvar e atualizar</button>
-        <p class="notice" id="notice"></p>
-      </aside>
-    </div>
-    <button id="queue" class="queue" hidden></button>
-    <dialog id="queueDialog"><div class="topline"><h2>Fila de downloads</h2><button id="closeQueue" class="icon" aria-label="Fechar">×</button></div><div id="queueItems"></div></dialog>
-    <dialog id="playbackDialog"><div class="topline"><h2>Fila de reprodução</h2><button id="closePlayback" class="icon" aria-label="Fechar">×</button></div><div id="playbackItems"></div></dialog>
-    <script src="renderer.js"></script>
-  </body>
-</html>
+<html lang="pt-BR"><head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; connect-src http://127.0.0.1:*; style-src 'self' 'unsafe-inline'; media-src http: https: blob: data:; img-src http: https: data:" />
+  <title>Bjorn Deck</title><link rel="stylesheet" href="renderer.css" />
+</head><body>
+  <div class="shell"><main>
+    <div class="brand">Bjorn Deck</div>
+    <div class="topline"><strong id="location">Biblioteca</strong><button id="connection" aria-label="Atualizar conexão"><i data-lucide="wifi"></i></button></div>
+    <section id="player" class="player" hidden></section><nav id="crumbs" class="crumbs"></nav><section id="list" class="list"></section>
+  </main><aside>
+    <h2>Configurações</h2>
+    <div class="setting"><label for="manualServer">Servidor manual</label><input id="manualServer" placeholder="http://bjorn.local:8081" /></div>
+    <div class="setting"><label for="privateServers">Servidores Tailscale (separados por espaço)</label><input id="privateServers" /></div>
+    <div class="setting"><label>Limite de armazenamento</label><button id="quotaButton" class="wide">Sem limite</button></div>
+    <div class="setting"><label><input id="autoSync" type="checkbox" /> Sincronizar downloads automaticamente</label></div>
+    <div class="setting"><label><input id="autoplay" type="checkbox" /> Reproduzir próximo automaticamente</label></div>
+    <button id="save" class="primary wide">Salvar e atualizar</button><p id="notice" class="notice" role="status"></p>
+  </aside></div>
+  <button id="queue" class="queue" hidden></button>
+  <dialog id="queueDialog" class="side"><div class="topline"><h2>Fila de downloads</h2><button data-close aria-label="Fechar">×</button></div><div id="queueItems"></div></dialog>
+  <dialog id="playbackDialog" class="side"><div class="topline"><h2>Fila de reprodução</h2><button data-close aria-label="Fechar">×</button></div><div id="playbackItems"></div></dialog>
+  <dialog id="contextDialog"><div class="topline"><h2 id="contextTitle"></h2><button data-close aria-label="Fechar">×</button></div><div id="contextItems" class="context-actions"></div></dialog>
+  <dialog id="speedDialog" class="side"><div class="topline"><h2>Velocidade</h2><button data-close aria-label="Fechar">×</button></div><label for="speedRange">0,5× — 4×</label><input id="speedRange" type="range" min=".5" max="4" step=".05" value="1" /><div id="speedPresets" class="speed-presets"></div></dialog>
+  <dialog id="quotaDialog"><div class="topline"><h2>Limite em GB</h2><button data-close aria-label="Fechar">×</button></div><label for="quotaGB">De 1 a 900 GB</label><input id="quotaGB" type="number" min="1" max="900" step="1" value="100" /><input id="quotaRange" type="range" min="1" max="900" step="1" value="100" aria-label="Limite em GB" /><button id="unlimited" class="wide">Sem limite</button></dialog>
+  <script src="../node_modules/lucide/dist/umd/lucide.min.js"></script><script src="../node_modules/hls.js/dist/hls.min.js"></script>
+  <script src="../node_modules/butterchurn/lib/butterchurn.min.js"></script><script src="presets.js"></script><script src="renderer.js"></script>
+</body></html>
