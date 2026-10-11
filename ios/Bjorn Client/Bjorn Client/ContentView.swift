@@ -223,6 +223,9 @@ struct ContentView: View {
     @State private var openWhenReadyID: String?
     @State private var externalPlaybackObserver: NSKeyValueObservation?
     @State private var preparingAirPlay = false
+    #if os(iOS)
+    @State private var airPlayFileServer = AirPlayFileServer()
+    #endif
     @State private var airPlayRouteActive = false
     @State private var resetPlaybackAfterAirPlay = false
     @State private var playbackError: String?
@@ -701,10 +704,10 @@ struct ContentView: View {
         #endif
         guard playbackTimeScale == 1, !preparingSpeed else { return }
         guard self.player === player, !preparingAirPlay,
-              cache.connection == .local || cache.connection == .web,
               let item = playingItem, requestedPlaybackID == item.id, item.content_type.hasPrefix("video/"),
-              let url = try? cache.airPlayURL(for: item), playbackSource != url else { return }
-        let position = player.currentTime().seconds
+              let url = cache.localURL(for: item) ?? (try? cache.airPlayURL(for: item)),
+              playbackSource != url || url.isFileURL else { return }
+        let position = player.currentTime().seconds * playbackTimeScale
         let paused = player.timeControlStatus == .paused && !isBuffering
         preparingAirPlay = true
         Task {
@@ -1473,17 +1476,25 @@ struct ContentView: View {
         }
         #endif
         let airPlayURL = useServerAirPlay && preparedRate == nil && usingAirPlay && item.content_type.hasPrefix("video/") && (cache.connection == .local || cache.connection == .web)
-            ? try? cache.airPlayURL(for: item) : nil
+            ? cache.localURL(for: item) ?? (try? cache.airPlayURL(for: item)) : nil
         if airPlayURL != nil { preparingAirPlay = true }
         if preparedRate != nil { preparingAirPlay = false }
         airPlayRouteActive = usingAirPlay
         // An explicit streaming/download URL must not bypass the TV-compatible source.
-        guard let url = localTestURL ?? airPlayURL ?? url ?? cache.playbackURL(for: item) else { return }
+        guard var url = localTestURL ?? airPlayURL ?? url ?? cache.playbackURL(for: item) else { return }
         let request = UUID()
         playbackRequest = request
         playbackError = nil
         let position = if let resumeAt { resumeAt } else { await cache.resumePosition(for: item) }
         guard playbackRequest == request else { return }
+        let preparedFile = preparedRate != nil && preparedRate != 1 ? url : nil
+        #if os(iOS)
+        if usingAirPlay, url.isFileURL, item.content_type.hasPrefix("video/") {
+            do { url = try await airPlayFileServer.serve(url) }
+            catch { playbackError = "Não foi possível enviar o arquivo do iPhone à TV: \(error.localizedDescription)"; return }
+            guard playbackRequest == request else { return }
+        } else { airPlayFileServer.stop() }
+        #endif
         savePosition()
         let needsNewPlayer = resetPlayer || resetPlaybackAfterAirPlay || self.player?.status == .failed
         if needsNewPlayer {
@@ -1511,7 +1522,7 @@ struct ContentView: View {
         let oldSpeedAsset = speedAssetURL
         let timeScale = preparedRate ?? 1
         playbackTimeScale = timeScale
-        speedAssetURL = preparedRate != nil && preparedRate != 1 ? url : nil
+        speedAssetURL = preparedFile
         if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         timeObserver = nil; stateObserver = nil; itemObserver = nil; endObserver = nil; externalPlaybackObserver = nil

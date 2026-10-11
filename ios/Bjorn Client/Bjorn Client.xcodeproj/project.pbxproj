@@ -5,6 +5,9 @@
 	};
 	objectVersion = 110;
 	objects = {
+		B10000000000000000000001 = {isa = PBXBuildFile; productRef = B10000000000000000000002; };
+		B10000000000000000000002 = {isa = XCSwiftPackageProductDependency; package = B10000000000000000000003; productName = FlyingFox; };
+		B10000000000000000000003 = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/swhitty/FlyingFox.git"; requirement = {kind = exactVersion; version = 0.27.1; }; };
 
 /* Begin PBXFileReference section */
 		9448744A3077232D008A4955 /* Bjorn Mobile.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Bjorn Mobile.app"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -35,6 +38,7 @@
 		944874473077232D008A4955 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			files = (
+				B10000000000000000000001,
 			);
 		};
 /* End PBXFrameworksBuildPhase section */
@@ -73,6 +77,7 @@
 				9448744C3077232D008A4955 /* Bjorn Client */,
 			);
 			name = "Bjorn Mobile";
+			packageProductDependencies = (B10000000000000000000002);
 			productName = "Bjorn Mobile";
 			productReference = 9448744A3077232D008A4955 /* Bjorn Mobile.app */;
 			productType = "com.apple.product-type.application";
@@ -100,6 +105,7 @@
 				Base,
 			);
 			mainGroup = 944874413077232D008A4955;
+			packageReferences = (B10000000000000000000003);
 			minimizedProjectReferenceProxies = 1;
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 9448744B3077232D008A4955 /* Products */;

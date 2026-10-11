@@ -4,6 +4,13 @@
 	classes = {};
 	objectVersion = 77;
 	objects = {
+		B10000000000000000000001 = {isa = PBXBuildFile; productRef = B10000000000000000000002; };
+		B10000000000000000000002 = {isa = XCSwiftPackageProductDependency; package = B10000000000000000000003; productName = FlyingFox; };
+		B10000000000000000000003 = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/swhitty/FlyingFox.git"; requirement = {kind = exactVersion; version = 0.27.1; }; };
+		B10000000000000000000004 = {isa = PBXBuildFile; fileRef = B10000000000000000000005; };
+		B10000000000000000000005 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Bjorn Client/Bjorn Client/AirPlayFileServer.swift"; sourceTree = SOURCE_ROOT; };
+		B10000000000000000000006 = {isa = PBXBuildFile; fileRef = B10000000000000000000007; };
+		B10000000000000000000007 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Bjorn Client/Bjorn Client/AirPlaySpeedAsset.swift"; sourceTree = SOURCE_ROOT; };
 
 /* Begin PBXBuildFile section */
 		A10000000000000000000011 /* BjornDesktopApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000001 /* BjornDesktopApp.swift */; };
@@ -24,7 +31,7 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
-		A10000000000000000000021 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A10000000000000000000021 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (B10000000000000000000001); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -33,11 +40,11 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		A10000000000000000000041 /* Bjorn Desktop */ = {isa = PBXNativeTarget; buildConfigurationList = A10000000000000000000051 /* Build configuration list for PBXNativeTarget "Bjorn Desktop" */; buildPhases = (A10000000000000000000022 /* Sources */, A10000000000000000000021 /* Frameworks */, A10000000000000000000023 /* Resources */); buildRules = (); dependencies = (); name = "Bjorn Desktop"; productName = "Bjorn Desktop"; productReference = A10000000000000000000006 /* Bjorn Desktop.app */; productType = "com.apple.product-type.application"; };
+		A10000000000000000000041 /* Bjorn Desktop */ = {isa = PBXNativeTarget; buildConfigurationList = A10000000000000000000051 /* Build configuration list for PBXNativeTarget "Bjorn Desktop" */; buildPhases = (A10000000000000000000022 /* Sources */, A10000000000000000000021 /* Frameworks */, A10000000000000000000023 /* Resources */); buildRules = (); dependencies = (); name = "Bjorn Desktop"; packageProductDependencies = (B10000000000000000000002); productName = "Bjorn Desktop"; productReference = A10000000000000000000006 /* Bjorn Desktop.app */; productType = "com.apple.product-type.application"; };
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
-		A10000000000000000000061 /* Project object */ = {isa = PBXProject; attributes = { BuildIndependentTargetsInParallel = 1; LastSwiftUpdateCheck = 2700; LastUpgradeCheck = 2700; TargetAttributes = { A10000000000000000000041 = { CreatedOnToolsVersion = 27.0; }; }; }; buildConfigurationList = A10000000000000000000052 /* Build configuration list for PBXProject "Bjorn Desktop" */; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = A10000000000000000000031; minimizedProjectReferenceProxies = 1; preferredProjectObjectVersion = 77; productRefGroup = A10000000000000000000032 /* Products */; projectDirPath = ""; projectRoot = ""; targets = (A10000000000000000000041 /* Bjorn Desktop */); };
+		A10000000000000000000061 /* Project object */ = {isa = PBXProject; attributes = { BuildIndependentTargetsInParallel = 1; LastSwiftUpdateCheck = 2700; LastUpgradeCheck = 2700; TargetAttributes = { A10000000000000000000041 = { CreatedOnToolsVersion = 27.0; }; }; }; buildConfigurationList = A10000000000000000000052 /* Build configuration list for PBXProject "Bjorn Desktop" */; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = A10000000000000000000031; packageReferences = (B10000000000000000000003); minimizedProjectReferenceProxies = 1; preferredProjectObjectVersion = 77; productRefGroup = A10000000000000000000032 /* Products */; projectDirPath = ""; projectRoot = ""; targets = (A10000000000000000000041 /* Bjorn Desktop */); };
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
@@ -45,7 +52,7 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		A10000000000000000000022 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000011 /* BjornDesktopApp.swift in Sources */, A10000000000000000000012 /* ContentView.swift in Sources */, A10000000000000000000013 /* DesignSystem.swift in Sources */, A10000000000000000000014 /* MediaCache.swift in Sources */); runOnlyForDeploymentPostprocessing = 0; };
+		A10000000000000000000022 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (B10000000000000000000004, B10000000000000000000006, A10000000000000000000011 /* BjornDesktopApp.swift in Sources */, A10000000000000000000012 /* ContentView.swift in Sources */, A10000000000000000000013 /* DesignSystem.swift in Sources */, A10000000000000000000014 /* MediaCache.swift in Sources */); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */
