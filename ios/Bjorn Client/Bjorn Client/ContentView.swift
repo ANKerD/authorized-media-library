@@ -480,14 +480,25 @@ struct ContentView: View {
                         LabeledContent("Cota local", value: quotaGB.wrappedValue == 0 ? "Sem limite" : "\(quotaGB.wrappedValue) GB")
                     }
                     #if os(macOS)
+                    .buttonStyle(.plain)
+                    #endif
+                    #if os(macOS)
                     TextField("Servidor manual (opcional)", text: $apiBase)
+                        .textFieldStyle(.roundedBorder)
                     #else
                     TextField("Servidor manual (opcional)", text: $apiBase).textInputAutocapitalization(.never).keyboardType(.URL)
                     #endif
                 }
                 Section("Acesso remoto") {
                     #if os(macOS)
-                    TextEditor(text: $privateURLs).frame(minHeight: 72)
+                    TextEditor(text: $privateURLs)
+                        .font(.body)
+                        .scrollContentBackground(.hidden)
+                        .padding(8)
+                        .frame(height: 96)
+                        .background(.background, in: RoundedRectangle(cornerRadius: 8))
+                        .overlay { RoundedRectangle(cornerRadius: 8).stroke(.quaternary) }
+                        .accessibilityLabel("Servidores no Tailscale")
                     #else
                     TextEditor(text: $privateURLs)
                         .frame(minHeight: 72)
@@ -501,6 +512,11 @@ struct ContentView: View {
                 }
                 if !cache.status.isEmpty { Section { Text(cache.status).foregroundStyle(.secondary) } }
             }
+            #if os(macOS)
+            .formStyle(.grouped)
+            .frame(maxWidth: 800)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            #endif
             .navigationTitle("Configurações")
         }
     }
