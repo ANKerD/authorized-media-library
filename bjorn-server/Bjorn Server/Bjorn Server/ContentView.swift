@@ -275,14 +275,14 @@ struct ContentView: View {
             Button("Cancelar", role: .cancel) { newFolderName = "" }
             Button("Criar") { Task { await model.createFolder(named: newFolderName); newFolderName = "" } }.disabled(newFolderName.isEmpty)
         } message: { Text("Será criada em \(model.selectedFolder == "." ? "Biblioteca" : model.selectedFolder).") }
-        .alert("Renomear arquivo", isPresented: Binding(get: { itemToRename != nil }, set: { if !$0 { itemToRename = nil } })) {
+        .alert("Renomear item", isPresented: Binding(get: { itemToRename != nil }, set: { if !$0 { itemToRename = nil } })) {
             TextField("Nome", text: $renamedFileName)
             Button("Cancelar", role: .cancel) { itemToRename = nil }
             Button("Renomear") {
                 if let item = itemToRename { Task { await model.rename(item, to: renamedFileName) } }
                 itemToRename = nil
             }.disabled(renamedFileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        } message: { Text("Mantenha a extensão do arquivo, como .mp4 ou .m4a.") }
+        } message: { Text(itemToRename?.isFolder == true ? "Os arquivos dentro da pasta serão preservados." : "Mantenha a extensão do arquivo, como .mp4 ou .m4a.") }
         .confirmationDialog("Mover \(itemsToDelete.count) itens para a Lixeira?", isPresented: Binding(get: { !itemsToDelete.isEmpty }, set: { if !$0 { itemsToDelete = [] } })) {
             Button("Mover para a Lixeira", role: .destructive) {
                 let items = itemsToDelete
@@ -570,7 +570,7 @@ struct ContentView: View {
                     .draggable(item.path)
                     .contextMenu {
                         Button("Mostrar no Finder", systemImage: "folder") { model.showInFinder(item.path) }
-                        if !item.isFolder { Button("Renomear", systemImage: "pencil") { renamedFileName = item.name; itemToRename = item } }
+                        Button("Renomear", systemImage: "pencil") { renamedFileName = item.name; itemToRename = item }
                         Button("Mover para a Lixeira", systemImage: "trash", role: .destructive) {
                             itemsToDelete = selectedItemPaths.contains(item.path) ? model.libraryItems.filter { selectedItemPaths.contains($0.path) } : [item]
                         }
