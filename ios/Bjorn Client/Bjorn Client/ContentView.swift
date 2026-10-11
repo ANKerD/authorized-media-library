@@ -118,6 +118,7 @@ private struct VideoPreview: View {
 #if os(macOS)
 private struct VideoSurface: NSViewRepresentable {
     let player: AVPlayer
+    var nativeControls = false
 
     func makeNSView(context: Context) -> PlayerLayerView { PlayerLayerView(player: player) }
     func updateNSView(_ view: PlayerLayerView, context: Context) { view.player = player }
@@ -140,10 +141,12 @@ private struct VideoSurface: NSViewRepresentable {
 #else
 private struct VideoSurface: UIViewControllerRepresentable {
     let player: AVPlayer
+    var nativeControls = false
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
-        controller.showsPlaybackControls = false
+        controller.showsPlaybackControls = nativeControls
+        controller.speeds = AVPlaybackSpeed.systemDefaultSpeeds.filter { $0.rate <= 2 }
         controller.videoGravity = .resizeAspect
         controller.player = player
         return controller
@@ -151,6 +154,7 @@ private struct VideoSurface: UIViewControllerRepresentable {
 
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
         if controller.player !== player { controller.player = player }
+        controller.showsPlaybackControls = nativeControls
     }
 }
 #endif
@@ -276,6 +280,7 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: AVPlayer.rateDidChangeNotification)) { notification in
             guard let changed = notification.object as? AVPlayer, changed === player else { return }
             tracePlayback("rate changed", player: changed)
+            if airPlayRouteActive { speed = Double(changed.defaultRate) }
             if isAirPlaySpeedLimited, changed.rate > 2 { setSpeed(2, changed) }
         }
         .onChange(of: cache.downloads) { _ in
@@ -538,7 +543,13 @@ struct ContentView: View {
     @ViewBuilder
     private func playerSection(_ player: AVPlayer, _ item: MediaItem) -> some View {
         Section {
-            if item.content_type.hasPrefix("audio/") {
+            if airPlayRouteActive {
+                VideoSurface(player: player, nativeControls: true)
+                    .aspectRatio(16 / 9, contentMode: .fit)
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                playlistButton()
+            } else if item.content_type.hasPrefix("audio/") {
                 ZStack {
                     Color.black
                     Color.clear.contentShape(Rectangle()).onTapGesture { showAudioControls() }
@@ -584,21 +595,21 @@ struct ContentView: View {
                     mediaTracksButton(player)
                 }
             }
-            speedControls(player)
+            if !airPlayRouteActive { speedControls(player) }
         }
     }
 
     private func landscapePlayer(_ player: AVPlayer) -> some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            if playingItem?.content_type.hasPrefix("audio/") != true {
-                VideoSurface(player: player).ignoresSafeArea()
+            if airPlayRouteActive || playingItem?.content_type.hasPrefix("audio/") != true {
+                VideoSurface(player: player, nativeControls: airPlayRouteActive).ignoresSafeArea()
             }
-            Color.clear
+            if !airPlayRouteActive { Color.clear
                 .contentShape(Rectangle())
-                .onTapGesture { toggleLandscapeControls() }
+                .onTapGesture { toggleLandscapeControls() } }
             if isBuffering { ProgressView().controlSize(.large).tint(.white) }
-            if showsLandscapeControls {
+            if showsLandscapeControls && !airPlayRouteActive {
                 VStack(spacing: 16) {
                     HStack(spacing: 12) { Spacer(); mediaTracksButton(player); airPlayButton(player).environment(\.colorScheme, .dark); playlistButton(); speedButton() }
                     Spacer()
@@ -896,7 +907,7 @@ struct ContentView: View {
     private func setSpeed(_ rate: Double, _ player: AVPlayer) {
         speed = min(maximumPlaybackSpeed, max(0.5, (rate * 20).rounded() / 20))
         player.defaultRate = Float(speed)
-        if player.timeControlStatus != .paused || player.rate > 0 { player.rate = Float(speed) }
+        if (player.timeControlStatus != .paused || player.rate > 0), abs(Double(player.rate) - speed) > 0.01 { player.rate = Float(speed) }
         tracePlayback("speed requested: \(speed)", player: player)
     }
 
