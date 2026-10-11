@@ -1317,13 +1317,12 @@ struct ContentView: View {
                 Button { cache.cancelDownloads([item]) } label: { LibraryActionIcon(name: "xmark.circle") }
                     .accessibilityLabel("Cancelar download de \(item.title)")
             case .notDownloaded:
-                if item.isAvailable != false { downloadButton(item) }
+                downloadButton(item)
             case .failed:
-                if item.isAvailable != false { Button { Task { await cache.download(item, allowsCellular: true, overrideManualRemoval: true) } } label: {
+                Button { Task { await cache.download(item, allowsCellular: true, overrideManualRemoval: true) } } label: {
                     LibraryActionIcon(name: "arrow.down.to.line").overlay { Image(systemName: "slash.forward").font(.caption.bold()).foregroundStyle(platformBackground) }
                 }
                     .accessibilityLabel("Tentar baixar \(item.title) novamente")
-                }
             }
             }
         }

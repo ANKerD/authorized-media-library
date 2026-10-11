@@ -233,6 +233,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
                 await savePlaybackPosition(for: item, seconds: seconds)
             }
             if syncOnWiFi || syncOnCellular { syncDesiredDownloads(allowsCellular: syncOnCellular) }
+            startNextDownloads()
             return true
         } catch { connection = .offline; status = "Não foi possível carregar: \(error.localizedDescription)"; return false }
     }
@@ -243,7 +244,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     func download(_ item: MediaItem, allowsCellular: Bool, overrideManualRemoval: Bool = false, priority: Bool = false) async {
-        guard item.isAvailable != false, item.isReady else { return }
+        guard item.isReady else { return }
         guard !manuallyRemoved.contains(item.id) || overrideManualRemoval else { return }
         if overrideManualRemoval { manuallyRemoved.remove(item.id); saveManualRemovals() }
         desiredDownloads.insert(item.id); saveDesiredDownloads()
@@ -267,7 +268,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     func download(_ items: [MediaItem], allowsCellular: Bool) async {
-        let available = items.filter { $0.isAvailable != false && $0.isReady }
+        let available = items.filter { $0.isReady }
         guard !available.isEmpty else { return }
         manuallyRemoved.subtract(available.map(\.id)); saveManualRemovals()
         desiredDownloads.formUnion(available.map(\.id)); saveDesiredDownloads()
@@ -454,8 +455,20 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         Task { @MainActor in
             guard activeRequests[id]?.task === task else { return }
             if let error {
-                downloads[id] = DownloadStatus(state: desiredDownloads.contains(id) ? .failed : .notDownloaded)
-                if desiredDownloads.contains(id) { status = "Download falhou: \(error.localizedDescription)" }
+                let networkError = error as? URLError
+                if desiredDownloads.contains(id), let networkError,
+                   [.notConnectedToInternet, .cannotConnectToHost, .cannotFindHost, .networkConnectionLost, .timedOut, .dnsLookupFailed].contains(networkError.code),
+                   var request = activeRequests[id] {
+                    connection = .offline
+                    request.task = nil
+                    downloadQueue.append(request)
+                    refreshQueuedDownloads()
+                    downloads[id] = DownloadStatus(state: .queued)
+                    status = "Download na fila — aguardando conexão"
+                } else {
+                    downloads[id] = DownloadStatus(state: desiredDownloads.contains(id) ? .failed : .notDownloaded)
+                    if desiredDownloads.contains(id) { status = "Download falhou: \(error.localizedDescription)" }
+                }
             }
             activeDownloadIDs.remove(id)
             activeRequests.removeValue(forKey: id)
@@ -481,7 +494,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     private func startPriorityDownload() {
-        guard !downloadQueue.isEmpty else { return }
+        guard connection != .offline, connection != .unknown, !downloadQueue.isEmpty else { return }
         if activeDownloadIDs.count >= maxConcurrentDownloads,
            let request = activeRequests.values.min(by: {
                (downloads[$0.item.id]?.downloaded ?? 0) < (downloads[$1.item.id]?.downloaded ?? 0)
@@ -498,8 +511,12 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     private func refreshQueuedDownloads() { queuedDownloads = downloadQueue.reversed().map(\.item) }
 
     private func startNextDownloads() {
-        while activeDownloadIDs.count < maxConcurrentDownloads, !downloadQueue.isEmpty {
-            var request = downloadQueue.removeLast()
+        guard connection != .offline, connection != .unknown else { return }
+        while activeDownloadIDs.count < maxConcurrentDownloads,
+              let index = downloadQueue.lastIndex(where: { request in
+                  items.contains { $0.id == request.item.id && $0.isAvailable != false && $0.isReady }
+              }) {
+            var request = downloadQueue.remove(at: index)
             refreshQueuedDownloads()
             if localURL(for: request.item) != nil { request.task?.cancel(); continue }
             do {
