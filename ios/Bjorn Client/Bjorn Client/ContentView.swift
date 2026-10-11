@@ -332,7 +332,11 @@ struct ContentView: View {
                         landscapePlayer(player)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .clipped()
-                        if showsPlaylist {
+                        if showsSpeedPicker {
+                            speedPicker(player)
+                                .frame(width: min(360, geometry.size.width * 0.4))
+                                .transition(.move(edge: .trailing).combined(with: .opacity))
+                        } else if showsPlaylist {
                             playlistPicker
                                 .frame(width: min(360, geometry.size.width * 0.4))
                                 .transition(.move(edge: .trailing).combined(with: .opacity))
@@ -340,6 +344,7 @@ struct ContentView: View {
                     }
                     .background(.black)
                     .animation(.easeInOut(duration: 0.25), value: showsPlaylist)
+                    .animation(.easeInOut(duration: 0.25), value: showsSpeedPicker)
                 } else {
                     TabView {
                         library.tabItem { Label("Biblioteca", systemImage: "folder") }
@@ -347,6 +352,7 @@ struct ContentView: View {
                     }
                     .safeAreaInset(edge: .bottom, spacing: 0) { downloadQueueBar }
                     .sheet(isPresented: $showsPlaylist) { playlistPicker }
+                    .sheet(isPresented: $showsSpeedPicker) { if let player { speedPicker(player) } }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -389,7 +395,6 @@ struct ContentView: View {
             Button("Ativar") { syncOnCellular = true }
             Button("Cancelar", role: .cancel) { }
         } message: { Text("Isso pode consumir uma quantidade significativa do seu plano de dados.") }
-        .sheet(isPresented: $showsSpeedPicker) { if let player { speedPicker(player) } }
         .sheet(isPresented: $showsQuotaPicker) { quotaPicker }
         .sheet(isPresented: $showsDownloadQueue) { downloadQueue }
         .alert("Não foi possível reproduzir", isPresented: Binding(get: { playbackError != nil }, set: { if !$0 { playbackError = nil } })) {
@@ -779,13 +784,13 @@ struct ContentView: View {
     }
 
     private func speedButton() -> some View {
-        Button { showsSpeedPicker = true } label: {
+        Button { showsPlaylist = false; showsSpeedPicker = true } label: {
             BjornActionLabel(title: "\(String(format: "%.1f", speed))x", icon: "gauge.with.dots.needle.50percent")
         }
     }
 
     private func playlistButton() -> some View {
-        Button { showsPlaylist = true } label: {
+        Button { showsSpeedPicker = false; showsPlaylist = true } label: {
             BjornActionLabel(title: "Fila", icon: "list.bullet")
         }
         .accessibilityLabel("Abrir fila de reprodução")
