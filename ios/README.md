@@ -38,7 +38,7 @@ Sem argumento, gera um WAV temporário de três segundos. O workflow **Local aud
 
 ### AirPlay para TV
 
-No iOS, a superfície de vídeo usa `AVPlayerViewController`, com controles nativos ocultos e os controles do Bjorn sobrepostos. O controlador permanece associado ao mesmo `AVPlayer` durante as atualizações da interface. A validação na Samsung está pendente; o mesmo vídeo já foi confirmado pelo usuário via Safari.
+No iOS, a superfície de vídeo em tela cheia usa `AVPlayerViewController`, com controles nativos ocultos e os controles do Bjorn sobrepostos. O controlador permanece associado ao mesmo `AVPlayer` durante as atualizações da interface. Em 10/10/2026, o usuário confirmou vídeo e som do teste H264 AAC na Samsung pelo Bjorn, após a correção `2fa07a3`. Pausa, avanço, tela bloqueada e outros vídeos da biblioteca ainda precisam de confirmação no receptor.
 
 No iPhone/iPad, vídeos configuram a sessão `.playback` com política `.longFormVideo`; músicas e podcasts usam `.longFormAudio`. O `Info.plist` declara `AVInitialRouteSharingPolicy = LongFormVideo`. Priorizar TVs no seletor não substitui essa configuração da sessão. Falhas ao configurar a saída são exibidas, não ignoradas.
 
