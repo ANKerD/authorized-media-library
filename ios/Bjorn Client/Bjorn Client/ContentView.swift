@@ -964,6 +964,7 @@ struct ContentView: View {
                 let paused = player.timeControlStatus == .paused
                 preparingSpeed = false
                 await play(item, url: output ?? source, resumeAt: position, paused: paused, preparedRate: rate)
+                if let output, speedAssetURL != output { try? FileManager.default.removeItem(at: output) }
             } catch {
                 if let output { try? FileManager.default.removeItem(at: output) }
                 guard !Task.isCancelled else { return }
@@ -1471,6 +1472,7 @@ struct ContentView: View {
         playbackError = nil
         let position = if let resumeAt { resumeAt } else { await cache.resumePosition(for: item) }
         guard playbackRequest == request else { return }
+        savePosition()
         let needsNewPlayer = resetPlayer || resetPlaybackAfterAirPlay || self.player?.status == .failed
         if needsNewPlayer {
             // Release the old external-playback participant before reactivating the audio session.
@@ -1494,7 +1496,6 @@ struct ContentView: View {
         }
         #endif
         player?.pause()
-        savePosition()
         let oldSpeedAsset = speedAssetURL
         let timeScale = preparedRate ?? 1
         playbackTimeScale = timeScale
