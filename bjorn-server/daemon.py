@@ -522,11 +522,11 @@ class BjornDaemon:
     def playlist_folder(self, root: Path, command: list[str], url: str):
         probe = subprocess.run(command + ["--flat-playlist", "--skip-download", "--dump-single-json", url], text=True, capture_output=True)
         try: info = json.loads(probe.stdout)
-        except json.JSONDecodeError: return None
+        except json.JSONDecodeError: raise ValueError("Não foi possível identificar o vídeo ou playlist. Confira os logs e o perfil do Chrome.")
         if info.get("_type") != "playlist" and not info.get("entries"): return None
         title = re.sub(r'[\\/:\x00]', "-", str(info.get("title") or "Playlist")).strip()[:120] or "Playlist"
         folder = root / title
-        if not folder.resolve().is_relative_to(root.resolve()): raise ValueError("Pasta da playlist fora da biblioteca.")
+        if folder.resolve() == root.resolve() or not folder.resolve().is_relative_to(root.resolve()): raise ValueError("Nome da pasta da playlist inválido.")
         if folder.exists() and not folder.is_dir(): raise ValueError("Já existe um arquivo com o nome da playlist.")
         self.clear_playlist_folder(folder)
         entries = info.get("entries") or []
