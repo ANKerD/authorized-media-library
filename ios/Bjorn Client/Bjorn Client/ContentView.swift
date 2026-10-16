@@ -229,6 +229,7 @@ struct ContentView: View {
     @State private var resetPlaybackAfterAirPlay = false
     @State private var playbackError: String?
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
 #if TRUST_ANCHOR
@@ -416,7 +417,10 @@ struct ContentView: View {
     private var library: some View {
         NavigationStack {
             List {
-                if let player, let item = playingItem { playerSection(player, item) }
+                if let player, let item = playingItem {
+                    playerSection(player, item)
+                        .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                }
                 if !folderPath.isEmpty { breadcrumb }
                 let folderID = folderPath.last?.id
                 let folders = cache.folders.filter { $0.parent_id == folderID }
@@ -431,6 +435,7 @@ struct ContentView: View {
                 }
             }
             .listStyle(.plain)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: player != nil && playingItem != nil)
             .toolbar {
                 #if os(macOS)
                 ToolbarItem { connectionStatusIcon }
