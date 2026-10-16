@@ -128,6 +128,28 @@ def create_app(settings: Settings) -> FastAPI:
     def owner(owner_id):
         if owner_id != node_id: raise HTTPException(403, "owner does not match this server")
 
+    class YouTubeImport(BaseModel):
+        url: str = Field(max_length=2048)
+
+    @app.post("/api/import/youtube", status_code=202)
+    async def import_youtube(payload: YouTubeImport):
+        from urllib.parse import urlparse
+        from urllib.request import Request, urlopen
+        from urllib.error import HTTPError, URLError
+        parsed = urlparse(payload.url)
+        if parsed.scheme != "https" or parsed.hostname not in {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}:
+            raise HTTPException(422, "Informe um link HTTPS do YouTube.")
+        def submit():
+            request = Request("http://127.0.0.1:8082/api/admin/download", data=json.dumps({"url": payload.url, "media_kind": "video", "shared": True}).encode(), headers={"Content-Type": "application/json"})
+            try:
+                with urlopen(request, timeout=10) as response: return json.load(response)
+            except HTTPError as error:
+                raise HTTPException(error.code, json.loads(error.read()).get("detail", "Falha ao importar."))
+            except URLError:
+                raise HTTPException(503, "Daemon indisponível.")
+        await asyncio.to_thread(submit)
+        return {"accepted": True, "folder": "Shared"}
+
     @app.get("/api/media/{media_id}/progress")
     def get_progress(media_id: str, owner_id: str = Query(min_length=1, max_length=128)):
         owner(owner_id)

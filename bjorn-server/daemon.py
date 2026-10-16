@@ -39,6 +39,7 @@ class DownloadInput(BaseModel):
     url: str
     media_kind: str = "video"
     include_video: bool = False
+    shared: bool = False
 
 
 class FolderInput(BaseModel):
@@ -411,7 +412,7 @@ class BjornDaemon:
             raise ValueError("O daemon não tem acesso a esta pasta. Em Privacidade e Segurança, conceda Acesso Total ao Disco ao Bjorn Server.")
         return {"items": entries, "tree": tree}
 
-    def download(self, url: str, media_kind="video", include_video=False):
+    def download(self, url: str, media_kind="video", include_video=False, shared=False):
         settings = self.settings()
         root = Path(settings.get("root_path", "")).expanduser()
         parsed = urlparse(url)
@@ -421,6 +422,11 @@ class BjornDaemon:
         if media_kind != "document" and parsed.hostname not in YOUTUBE_HOSTS:
             raise ValueError("Escolha uma pasta de mídia e informe uma URL HTTPS do YouTube.")
         if self.download_state["state"] in {"prefetching", "downloading"}: raise ValueError("Já há um download em andamento.")
+        if shared:
+            destination = (root / "Shared").resolve()
+            if not destination.is_relative_to(root.resolve()): raise ValueError("Pasta Shared fora da biblioteca.")
+            destination.mkdir(exist_ok=True)
+            root = destination
         self.download_status = "Preparando documento…" if media_kind == "document" else "Identificando conteúdo do YouTube…"
         self.download_state = {"state": "prefetching", "url": url, "media_kind": media_kind, "include_video": include_video, "audio_only": media_kind in {"music", "podcast"} and not (media_kind == "podcast" and include_video), "message": self.download_status, "progress": 0, "logs": []}
         target = self._download_document if media_kind == "document" else self._download
@@ -520,6 +526,7 @@ class BjornDaemon:
         if info.get("_type") != "playlist" and not info.get("entries"): return None
         title = re.sub(r'[\\/:\x00]', "-", str(info.get("title") or "Playlist")).strip()[:120] or "Playlist"
         folder = root / title
+        if not folder.resolve().is_relative_to(root.resolve()): raise ValueError("Pasta da playlist fora da biblioteca.")
         if folder.exists() and not folder.is_dir(): raise ValueError("Já existe um arquivo com o nome da playlist.")
         self.clear_playlist_folder(folder)
         entries = info.get("entries") or []
@@ -689,7 +696,8 @@ def stop():
 @app.post("/api/admin/download")
 def download(payload: DownloadInput):
     try:
-        daemon.download(payload.url, payload.media_kind, payload.include_video)
+        with daemon.lock:
+            daemon.download(payload.url, payload.media_kind, payload.include_video, payload.shared)
         return daemon.status()
     except ValueError as error:
         raise HTTPException(422, str(error))
