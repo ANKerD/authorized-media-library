@@ -204,8 +204,6 @@ struct ContentView: View {
     @State private var shuffleMusic = false
     @State private var showsLandscapeControls = true
     @State private var landscapeControlsID = UUID()
-    @State private var showsAudioControls = true
-    @State private var audioControlsID = UUID()
     @State private var playbackPosition = 0.0
     @State private var pendingSeek: Double?
     @State private var playbackDuration = 0.0
@@ -581,33 +579,6 @@ struct ContentView: View {
                     .listRowInsets(EdgeInsets())
                     .listRowSeparator(.hidden)
                 playlistButton()
-            } else if item.content_type.hasPrefix("audio/") {
-                ZStack {
-                    Color.black
-                    Color.clear.contentShape(Rectangle()).onTapGesture { showAudioControls() }
-                    if isBuffering { ProgressView().controlSize(.large).tint(.white) }
-                    if showsAudioControls, !isBuffering {
-                        Button { togglePlayback(); showAudioControls() } label: {
-                            Image(systemName: player.timeControlStatus == .playing ? "pause.fill" : "play.fill")
-                                .font(.system(size: 30, weight: .medium))
-                                .frame(width: 64, height: 64)
-                                .background(.black.opacity(0.45), in: Circle())
-                        }
-                        .foregroundStyle(.white)
-                        .accessibilityLabel(player.timeControlStatus == .playing ? "Pausar" : "Reproduzir")
-                        .transition(.opacity)
-                    }
-                }
-                .frame(maxWidth: .infinity, minHeight: 180)
-                .clipShape(RoundedRectangle(cornerRadius: BjornDesign.cardCornerRadius))
-                .onAppear { showAudioControls() }
-                .animation(.easeInOut(duration: 0.2), value: showsAudioControls)
-                if showsAudioControls {
-                    playlistButton()
-                }
-                #if targetEnvironment(simulator)
-                if playbackDuration > 0 { playbackTimeline(player) }
-                #endif
             } else {
                 ZStack(alignment: .bottom) {
                     VideoPlayer(player: player)
@@ -619,6 +590,7 @@ struct ContentView: View {
                 .aspectRatio(16 / 9, contentMode: .fit)
                 .listRowInsets(EdgeInsets())
                 .listRowSeparator(.hidden)
+                if item.content_type.hasPrefix("audio/") { playlistButton() }
             }
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .top) {
@@ -704,17 +676,6 @@ struct ContentView: View {
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             guard landscapeControlsID == id, !isScrubbing else { return }
             withAnimation { showsLandscapeControls = false }
-        }
-    }
-
-    private func showAudioControls() {
-        let id = UUID()
-        audioControlsID = id
-        withAnimation { showsAudioControls = true }
-        Task {
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            guard audioControlsID == id else { return }
-            withAnimation { showsAudioControls = false }
         }
     }
 
