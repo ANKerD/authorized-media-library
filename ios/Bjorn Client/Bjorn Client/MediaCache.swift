@@ -218,6 +218,27 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             removeExpiredDownloads()
             connection = usingPrivateServer ? .web : .local
             status = "\(library.media.count) itens disponíveis"
+            #if os(iOS)
+            do {
+                for var shared in try SharedImports.pending() {
+                    if shared.serverID == nil {
+                        shared.serverID = nextRoutes.keys.sorted().first
+                        try SharedImports.save(shared)
+                    }
+                    guard let serverID = shared.serverID, let route = nextRoutes[serverID], let url = URL(string: route.base + "/api/import/youtube") else { continue }
+                    var request = URLRequest(url: url, timeoutInterval: 15)
+                    request.httpMethod = "POST"
+                    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                    request.httpBody = try JSONSerialization.data(withJSONObject: ["id": shared.id, "url": shared.url])
+                    do {
+                        let (data, response) = try await URLSession.shared.data(for: request)
+                        let acknowledgement = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                        if (response as? HTTPURLResponse)?.statusCode == 202, let acceptedID = acknowledgement?["id"] as? String, acceptedID.caseInsensitiveCompare(shared.id) == .orderedSame { try SharedImports.remove(shared) }
+                        else { status = "Link compartilhado pendente de envio ao servidor." }
+                    } catch { status = "Link compartilhado salvo; aguardando conexão com o servidor." }
+                }
+            } catch { status = "Não foi possível acessar os links compartilhados: \(error.localizedDescription)" }
+            #endif
             for serverID in nextRoutes.keys {
                 if dirtyDownloads.contains(serverID) { continue }
                 if let serverDownloads = await fetchDesiredDownloads(for: serverID) {

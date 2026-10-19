@@ -8,7 +8,7 @@
 
 O servidor baixa vídeo e áudio usando `POST /api/import/youtube`, como o compartilhamento do Mobile. Vídeos entram em `Shared`; playlists em `Shared/<nome da playlist>`. Acompanhe progresso e erros do download no Bjorn Server; os clientes recebem os arquivos pela sincronização normal da biblioteca.
 
-O envio continua no service worker se o popup fechar; ao reabrir, ele mostra o último resultado. Aceitação não significa download concluído. Servidor offline ou outra importação ativa geram erro, sem fila offline/reenvio automático. Em caso de timeout, confira a fila no servidor antes de enviar novamente. Reimportar uma playlist substitui os arquivos anteriores, conforme a regra existente do importador.
+O envio continua no service worker se o popup fechar; ao reabrir, ele mostra o último resultado. Aceitação significa que o servidor persistiu o link, não que o download terminou. Outras importações ativas não bloqueiam o recebimento: o link aguarda na fila do servidor. Há três tentativas de download antes de entrar na DLQ, com erro e ação de tentar novamente no Bjorn Server. Servidor offline gera erro no navegador, sem fila offline/reenvio automático na extensão Chrome. Em caso de timeout, confira a fila no servidor antes de enviar novamente. Reimportar uma playlist substitui os arquivos anteriores, conforme a regra existente do importador.
 
 Sem scripts injetados nas páginas, acesso ao histórico ou dependências npm. `activeTab` lê a URL da aba apenas ao abrir a extensão; acesso HTTP é solicitado somente para o servidor informado. Não exponha a API do Bjorn publicamente: use rede local ou Tailscale. A extensão não transfere cookies do Chrome; o download usa o perfil configurado no servidor.
 

@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import os
 import re
 import shutil
@@ -16,7 +17,8 @@ from fastapi import Body, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 from send2trash import send2trash
 from watchfiles import watch
-from core import track_priority, media_processing, PROCESSING_EXTENSIONS
+from core import track_priority, media_processing, PROCESSING_EXTENSIONS, sync_database
+from uuid import UUID, uuid4
 
 
 SERVER_DIR = Path(__file__).parent
@@ -40,6 +42,11 @@ class DownloadInput(BaseModel):
     media_kind: str = "video"
     include_video: bool = False
     shared: bool = False
+
+
+class SharedImportInput(BaseModel):
+    id: UUID = Field(default_factory=uuid4)
+    url: str = Field(max_length=2048)
 
 
 class FolderInput(BaseModel):
@@ -288,6 +295,54 @@ class BjornDaemon:
         self.supervisor_stop = threading.Event()
         self.supervisor_thread = threading.Thread(target=self.supervise, daemon=True)
         self.supervisor_thread.start()
+        threading.Thread(target=self.process_imports, args=(self.supervisor_stop,), daemon=True).start()
+
+    def enqueue_import(self, payload):
+        parsed = urlparse(payload.url)
+        if parsed.scheme != "https" or parsed.hostname not in YOUTUBE_HOSTS:
+            raise ValueError("Informe um link HTTPS do YouTube.")
+        with sync_database(self.root_path()) as db:
+            existing = db.execute("SELECT url FROM shared_imports WHERE id=?", (str(payload.id),)).fetchone()
+            if existing and existing[0] != payload.url: raise ValueError("ID já usado por outro link.")
+            db.execute("INSERT OR IGNORE INTO shared_imports(id,url) VALUES (?,?)", (str(payload.id), payload.url))
+        return {"accepted": True, "id": str(payload.id), "folder": "Shared"}
+
+    def shared_imports(self):
+        try: root = self.root_path()
+        except ValueError: return []
+        with sync_database(root) as db:
+            db.row_factory = sqlite3.Row
+            return [dict(row) for row in db.execute("SELECT * FROM shared_imports ORDER BY rowid DESC LIMIT 200")]
+
+    def process_imports(self, stop):
+        recovered = set()
+        while not stop.wait(2):
+            try:
+                root = self.root_path()
+                with self.lock, sync_database(root) as db:
+                    if root not in recovered:
+                        db.execute("UPDATE shared_imports SET state='queued',attempts=MAX(0,attempts-1) WHERE state='processing'")
+                        recovered.add(root)
+                    if self.download_state['state'] in {'prefetching', 'downloading'}: continue
+                    job = db.execute("SELECT id,url,attempts FROM shared_imports WHERE state='queued' AND next_try<=? ORDER BY rowid LIMIT 1", (time.time(),)).fetchone()
+                    if not job: continue
+                    db.execute("UPDATE shared_imports SET state='processing',attempts=attempts+1 WHERE id=?", (job[0],))
+                try:
+                    with self.lock:
+                        if self.download_state['state'] in {'prefetching', 'downloading'}:
+                            with sync_database(root) as db: db.execute("UPDATE shared_imports SET state='queued',attempts=attempts-1 WHERE id=?", (job[0],))
+                            continue
+                        self.download(job[1], shared=True)
+                        download = self.download_state
+                    while download['state'] in {'prefetching', 'downloading'}:
+                        if stop.wait(1): return
+                    error = download.get('error', 'Falha no download.') if download['state'] != 'completed' else ''
+                except Exception as failure: error = str(failure)
+                state = 'completed' if not error else 'dlq' if job[2] + 1 >= 3 else 'queued'
+                with sync_database(root) as db:
+                    db.execute("UPDATE shared_imports SET state=?,error=?,next_try=? WHERE id=?", (state, error, time.time() + 30 * (4 ** job[2]), job[0]))
+            except Exception as error:
+                print(f"Shared imports: {error}", flush=True)
 
     def start(self):
         with self.lock:
@@ -320,7 +375,7 @@ class BjornDaemon:
 
     def status(self):
         settings = self.settings()
-        return {"running": bool(self.process and self.process.poll() is None), "pid": self.process.pid if self.process and self.process.poll() is None else None, "download_status": self.download_status, "conversion_status": self.conversion_status, "download": self.download_state, "library_revision": self.library_revision, "config": {key: settings.get(key, "") for key in ("root_path", "library_name", "server_id", "control_plane_url", "chrome_profile")}}
+        return {"running": bool(self.process and self.process.poll() is None), "pid": self.process.pid if self.process and self.process.poll() is None else None, "download_status": self.download_status, "conversion_status": self.conversion_status, "download": self.download_state, "imports": self.shared_imports(), "library_revision": self.library_revision, "config": {key: settings.get(key, "") for key in ("root_path", "library_name", "server_id", "control_plane_url", "chrome_profile")}}
 
     def chrome_profiles(self):
         chrome = Path.home() / "Library" / "Application Support" / "Google" / "Chrome"
@@ -338,6 +393,7 @@ class BjornDaemon:
             CONFIG_PATH.write_text(json.dumps(settings)); os.chmod(CONFIG_PATH, 0o600)
 
     def root_path(self) -> Path:
+        if not self.settings().get("root_path"): raise ValueError("Escolha uma pasta de mídia na UI do Bjorn Server.")
         root = Path(self.settings().get("root_path", "")).expanduser().resolve()
         if not root.is_dir(): raise ValueError("Escolha uma pasta de mídia válida na UI do Bjorn Server.")
         return root
@@ -429,9 +485,14 @@ class BjornDaemon:
             root = destination
         self.download_status = "Preparando documento…" if media_kind == "document" else "Identificando conteúdo do YouTube…"
         self.download_state = {"state": "prefetching", "url": url, "media_kind": media_kind, "include_video": include_video, "audio_only": media_kind in {"music", "podcast"} and not (media_kind == "podcast" and include_video), "message": self.download_status, "progress": 0, "logs": []}
-        target = self._download_document if media_kind == "document" else self._download
+        target = self._download_document if media_kind == "document" else self._download_shared if shared else self._download
         arguments = (root, url, media_kind) if media_kind == "document" else (root, url, media_kind, include_video)
         threading.Thread(target=target, args=arguments, daemon=True).start()
+
+    def _download_shared(self, *arguments):
+        try: self._download(*arguments)
+        except Exception as error:
+            self.download_state |= {"state": "failed", "error": str(error), "message": str(error)}
 
     def _download_document(self, root: Path, url: str, media_kind: str):
         temporary = None
@@ -701,6 +762,25 @@ def download(payload: DownloadInput):
         return daemon.status()
     except ValueError as error:
         raise HTTPException(422, str(error))
+
+
+@app.post("/api/admin/imports", status_code=202)
+def enqueue_import(payload: SharedImportInput):
+    try: return daemon.enqueue_import(payload)
+    except ValueError as error: raise HTTPException(422, str(error))
+
+
+@app.get("/api/admin/imports")
+def shared_imports():
+    return daemon.shared_imports()
+
+
+@app.post("/api/admin/imports/{job_id}/retry")
+def retry_import(job_id: UUID):
+    with sync_database(daemon.root_path()) as db:
+        changed = db.execute("UPDATE shared_imports SET state='queued',attempts=0,next_try=0,error='' WHERE id=? AND state='dlq'", (str(job_id),)).rowcount
+    if not changed: raise HTTPException(404, "Link não encontrado na DLQ.")
+    return {"ok": True}
 
 
 @app.post("/api/admin/imports/classical-top-100")

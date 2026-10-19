@@ -11,12 +11,21 @@ private struct Configuration: Codable {
 }
 
 private struct Status: Decodable {
+    let imports: [SharedImportJob]?
     let running: Bool
     let pid: Int?
     let download_status: String
     let conversion_status: String?
     let download: DownloadState?
     let config: SavedConfiguration
+}
+
+private struct SharedImportJob: Decodable, Identifiable {
+    let id: String
+    let url: String
+    let state: String
+    let attempts: Int
+    let error: String
 }
 
 private struct SavedConfiguration: Decodable {
@@ -96,6 +105,7 @@ private final class ServerModel: ObservableObject {
     @Published var includeVideo = false
     @Published var status = "Procurando o daemon local…"
     @Published var download: DownloadState?
+    @Published var sharedImports: [SharedImportJob] = []
     @Published var conversionStatus = ""
     @Published var chromeProfiles: [ChromeProfile] = []
     @Published var libraryItems: [LibraryItem] = []
@@ -122,6 +132,7 @@ private final class ServerModel: ObservableObject {
                 configuration.chrome_profile = state.config.chrome_profile ?? ""
             }
             download = state.download
+            sharedImports = state.imports ?? []
             conversionStatus = state.conversion_status ?? ""
             status = state.download_status.isEmpty ? (state.running ? "Biblioteca online" : "Biblioteca parada") : state.download_status
             let profiles: ChromeProfiles = try await request("chrome-profiles")
@@ -170,6 +181,10 @@ private final class ServerModel: ObservableObject {
     }
     func restart() async { await work("Reiniciando daemon…") { let _: Restart = try await request("restart", method: "POST"); try await Task.sleep(for: .seconds(1)) } }
     func download() async { await work("Enviando para a fila…") { let _: Status = try await request("download", method: "POST", body: try JSONEncoder().encode(DownloadRequest(url: youtubeURL, media_kind: mediaKind, include_video: mediaKind == "podcast" && includeVideo))) } }
+
+    func retryShared(_ id: String) async {
+        await work("Reenfileirando link…") { let _: [String: Bool] = try await request("imports/\(id)/retry", method: "POST") }
+    }
     func showInFinder(_ path: String) {
         let url = URL(fileURLWithPath: configuration.root_path).appendingPathComponent(path)
         NSWorkspace.shared.activateFileViewerSelecting([url])
@@ -401,6 +416,22 @@ struct ContentView: View {
 
             libraryBrowser
 
+            if !model.sharedImports.isEmpty {
+                DisclosureGroup("Links compartilhados · \(model.sharedImports.filter { $0.state == "dlq" }.count) na DLQ") {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach(model.sharedImports) { job in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(job.url).textSelection(.enabled).lineLimit(2)
+                                    Text("\(["queued": "Na fila", "processing": "Baixando", "completed": "Concluído", "dlq": "DLQ — falhou após 3 tentativas"][job.state] ?? job.state) · \(job.attempts) tentativa(s)").font(.caption).foregroundStyle(.secondary)
+                                    if !job.error.isEmpty { Text(job.error).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
+                                    if job.state == "dlq" { Button("Tentar novamente") { Task { await model.retryShared(job.id) } } }
+                                }
+                            }
+                        }
+                    }.frame(maxHeight: 200)
+                }
+            }
             if model.download?.state != "completed" || !hidesCompletedDownload {
                 HStack(alignment: .top) {
                     DisclosureGroup {

@@ -8,6 +8,7 @@ import shutil
 import socket
 import sqlite3
 import unicodedata
+from uuid import UUID, uuid4
 from dataclasses import dataclass
 from contextlib import contextmanager
 from hashlib import sha256
@@ -93,6 +94,7 @@ def sync_database(root: Path):
     connection.execute("CREATE TABLE IF NOT EXISTS device_downloads (id TEXT PRIMARY KEY, media_ids TEXT NOT NULL)")
     connection.execute("CREATE TABLE IF NOT EXISTS media_identity (server TEXT NOT NULL, path TEXT NOT NULL, identity TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(server, path))")
     connection.execute("CREATE INDEX IF NOT EXISTS media_identity_lookup ON media_identity(server, identity)")
+    connection.execute("CREATE TABLE IF NOT EXISTS shared_imports (id TEXT PRIMARY KEY, url TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'queued', attempts INTEGER NOT NULL DEFAULT 0, next_try REAL NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '')")
     try:
         with connection: yield connection
     finally: connection.close()
@@ -129,6 +131,7 @@ def create_app(settings: Settings) -> FastAPI:
         if owner_id != node_id: raise HTTPException(403, "owner does not match this server")
 
     class YouTubeImport(BaseModel):
+        id: UUID = Field(default_factory=uuid4)
         url: str = Field(max_length=2048)
 
     @app.post("/api/import/youtube", status_code=202)
@@ -140,15 +143,14 @@ def create_app(settings: Settings) -> FastAPI:
         if parsed.scheme != "https" or parsed.hostname not in {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}:
             raise HTTPException(422, "Informe um link HTTPS do YouTube.")
         def submit():
-            request = Request("http://127.0.0.1:8082/api/admin/download", data=json.dumps({"url": payload.url, "media_kind": "video", "shared": True}).encode(), headers={"Content-Type": "application/json"})
+            request = Request("http://127.0.0.1:8082/api/admin/imports", data=json.dumps({"id": str(payload.id), "url": payload.url}).encode(), headers={"Content-Type": "application/json"})
             try:
                 with urlopen(request, timeout=10) as response: return json.load(response)
             except HTTPError as error:
                 raise HTTPException(error.code, json.loads(error.read()).get("detail", "Falha ao importar."))
             except URLError:
                 raise HTTPException(503, "Daemon indisponível.")
-        await asyncio.to_thread(submit)
-        return {"accepted": True, "folder": "Shared"}
+        return await asyncio.to_thread(submit)
 
     @app.get("/api/media/{media_id}/progress")
     def get_progress(media_id: str, owner_id: str = Query(min_length=1, max_length=128)):
