@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-# Retry hourly when pairing is unavailable; install at most once every 24 hours.
+# Publish changed sources; otherwise refresh daily. launchd serializes executions.
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 STATE="$PROJECT_ROOT/dist/mobile-renewal"
 APP="$PROJECT_ROOT/dist/derived-data-iphone-install/Build/Products/Debug-iphoneos/Bjorn Mobile.app"
@@ -10,7 +10,14 @@ mkdir -p "$STATE"
 now=$(date +%s)
 last=0
 if [ -f "$STATE/last-install" ]; then read -r last < "$STATE/last-install"; fi
-if (( now - last < 86400 )) && [ "${1:-}" != "--force" ]; then exit 0; fi
+source_hash=$(find -s "$PROJECT_ROOT/ios/Bjorn Client/Bjorn Client" \
+  "$PROJECT_ROOT/ios/Bjorn Share" \
+  "$PROJECT_ROOT/ios/Bjorn Client/Bjorn Client.xcodeproj/project.pbxproj" \
+  "$PROJECT_ROOT/ios/Bjorn Client/Bjorn Client.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved" \
+  -type f ! -name '.DS_Store' -print0 | xargs -0 shasum -a 256 | shasum -a 256 | awk '{print $1}')
+published_hash=""
+if [ -f "$STATE/last-source" ]; then read -r published_hash < "$STATE/last-source"; fi
+if [ "$source_hash" = "$published_hash" ] && (( now - last < 86400 )) && [ "${1:-}" != "--force" ]; then exit 0; fi
 exec >> "$STATE/refresh.log" 2>&1
 echo "$(date -u): checking paired iPhone"
 xcrun devicectl --timeout 30 device info details --device "$DEVICE" > "$STATE/device.log"
@@ -31,4 +38,5 @@ for bundle in "$APP" "$APP/PlugIns/Bjorn Share.appex"; do
 done
 xcrun devicectl --timeout 90 device install app --device "$DEVICE" "$APP" > "$STATE/install.log" 2>&1
 date +%s > "$STATE/last-install"
+printf '%s\n' "$source_hash" > "$STATE/last-source"
 echo "$(date -u): installed in place; app data preserved"
