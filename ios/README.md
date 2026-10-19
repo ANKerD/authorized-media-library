@@ -68,6 +68,14 @@ O botão do app usa a transmissão nativa de vídeo do AVPlayer. Não há uma se
 
 O daemon prepara MP4/M4A com `faststart` e converte codecs incompatíveis, preservando o original em `.bjorn-originals` (oculto do catálogo). O cliente usa HTTP Range diretamente no servidor, por Bonjour ou Tailscale; não há relay Google no caminho.
 
+## Renovação automática no Mac
+
+O LaunchAgent `ios/com.andisodantas.bjorn-mobile-renewal.plist` executa `ios/refresh-mobile.sh` no login e a cada hora. Após uma instalação confirmada, aguarda 24 horas; se o iPhone estiver inacessível, tenta novamente na próxima hora. Usa o pareamento Apple por Wi-Fi/USB, Xcode e a conta já configurada, sem desinstalar o app. Verifica a validade dos perfis do Mobile e da extensão antes de instalar; um build com menos de 24 horas de validade não conta como sucesso. Xcode pode reutilizar perfis válidos: uma atualização diária não significa automaticamente mais sete dias em todos os perfis.
+
+Logs e última instalação confirmada: `dist/mobile-renewal/`. Instalação do serviço: copie o plist para `~/Library/LaunchAgents/` e execute `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.andisodantas.bjorn-mobile-renewal.plist`. Para solicitar nova tentativa, use `launchctl kickstart gui/$(id -u)/com.andisodantas.bjorn-mobile-renewal` (sem `-k`, para não interromper uma instalação ativa).
+
+Tailscale mantém o acesso ao Bjorn Server, mas não substitui pareamento Apple nem garante instalação remota. Mac precisa estar ligado e com sessão iniciada, acesso à Apple e ao iPhone pareado; bloqueio do aparelho ou sessão Apple vencida pode exigir intervenção. Viagens sem contato com o Mac por mais de sete dias continuam sujeitas à expiração da conta gratuita. Confira as datas dos perfis no log antes de viajar.
+
 ## Compartilhar links do YouTube
 
 No YouTube ou Safari, use Compartilhar → Bjorn (ative em Mais se necessário). Na primeira vez, informe o endereço do Bjorn Server em “Servidor Bjorn”, por exemplo `http://macbook-air-de-andiso:8081`; a extensão lembra esse endereço separadamente das configurações do app. Use Tailscale conectado para acessar fora da rede local.
