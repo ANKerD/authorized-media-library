@@ -46,11 +46,14 @@ class DownloadInput(BaseModel):
     media_kind: str = "video"
     include_video: bool = False
     shared: bool = False
+    max_height: Optional[int] = Field(default=None, ge=144, le=4320)
 
 
 class SharedImportInput(BaseModel):
     id: UUID = Field(default_factory=uuid4)
     url: str = Field(max_length=2048)
+    media_kind: str = 'video'
+    max_height: Optional[int] = Field(default=None, ge=144, le=4320)
 
 
 class FolderInput(BaseModel):
@@ -370,13 +373,48 @@ class BjornDaemon:
 
     def enqueue_import(self, payload):
         canonical = self.import_url(payload.url)
+        if payload.media_kind not in {'video', 'music', 'podcast'}: raise ValueError('Escolha áudio, podcast ou vídeo.')
         with sync_database(self.root_path()) as db:
             db.execute("BEGIN IMMEDIATE")
             self.deduplicate_imports(db)
             existing = db.execute("SELECT url FROM shared_imports WHERE id=?", (str(payload.id),)).fetchone()
             if existing and existing[0] != canonical: raise ValueError("ID já usado por outro link.")
-            db.execute("INSERT OR IGNORE INTO shared_imports(id,url) VALUES (?,?)", (str(payload.id), canonical))
+            db.execute("INSERT OR IGNORE INTO shared_imports(id,url,media_kind,max_height) VALUES (?,?,?,?)", (str(payload.id), canonical, payload.media_kind, payload.max_height if payload.media_kind == 'video' else None))
         return {"accepted": True, "id": str(payload.id), "folder": "Shared"}
+
+    def preview_import(self, payload):
+        url = self.import_url(payload.url)
+        if urlparse(url).hostname not in YOUTUBE_HOSTS: raise ValueError('A consulta de resoluções está disponível para YouTube.')
+        command = self.yt_dlp_command(self.settings().get('chrome_profile', ''))
+        result = subprocess.run(command + ['--skip-download', '--dump-single-json', '--no-progress', url], capture_output=True, text=True, timeout=170)
+        if result.returncode: raise ValueError(result.stderr.strip()[-800:] or 'Não foi possível consultar as resoluções.')
+        metadata = json.loads(result.stdout)
+        entries = metadata.get('entries') or [metadata]
+        entries = [entry for entry in entries if entry]
+        if not entries: raise ValueError('Nenhum item disponível para download.')
+        def size(fmt, duration):
+            return fmt.get('filesize') or fmt.get('filesize_approx') or (fmt.get('tbr') or 0) * 1000 / 8 * duration
+        heights = sorted({int(fmt['height']) for entry in entries for fmt in entry.get('formats', []) if fmt.get('height') and fmt.get('ext') == 'mp4' and fmt.get('vcodec') != 'none'})
+        choices = []
+        for height in heights:
+            total, known = 0, True
+            for entry in entries:
+                duration = entry.get('duration') or 0
+                formats = entry.get('formats', [])
+                videos = [fmt for fmt in formats if fmt.get('height') and fmt['height'] <= height and fmt.get('ext') == 'mp4' and fmt.get('vcodec') != 'none']
+                if not videos: known = False; continue
+                video = max(videos, key=lambda fmt: (fmt.get('height') or 0, fmt.get('tbr') or 0))
+                amount = size(video, duration)
+                if video.get('acodec') == 'none':
+                    audio = max((fmt for fmt in formats if fmt.get('ext') == 'm4a' and fmt.get('vcodec') == 'none' and fmt.get('acodec') != 'none'), key=lambda fmt: fmt.get('abr') or fmt.get('tbr') or 0, default={})
+                    audio_size = size(audio, duration)
+                    known &= bool(audio_size)
+                    amount += audio_size
+                known &= bool(amount)
+                total += amount
+            choices.append({'height': height, 'estimated_bytes': int(total * 1.05) if known else None})
+        if not choices: raise ValueError('Nenhuma resolução MP4 disponível para este link.')
+        return {'title': metadata.get('title') or entries[0].get('title', ''), 'count': len(entries), 'resolutions': choices, 'estimated': True}
 
     @staticmethod
     def import_url(url):
@@ -434,7 +472,7 @@ class BjornDaemon:
                         db.execute("UPDATE shared_imports SET state='queued',attempts=MAX(0,attempts-1) WHERE state='processing'")
                         recovered.add(root)
                     if self.download_state['state'] in {'prefetching', 'downloading'}: continue
-                    job = db.execute("SELECT id,url,attempts FROM shared_imports WHERE state='queued' AND next_try<=? ORDER BY rowid LIMIT 1", (time.time(),)).fetchone()
+                    job = db.execute("SELECT id,url,attempts,media_kind,max_height FROM shared_imports WHERE state='queued' AND next_try<=? ORDER BY rowid LIMIT 1", (time.time(),)).fetchone()
                     if not job: continue
                     db.execute("UPDATE shared_imports SET state='processing',attempts=attempts+1 WHERE id=?", (job[0],))
                 try:
@@ -442,7 +480,7 @@ class BjornDaemon:
                         if self.download_state['state'] in {'prefetching', 'downloading'}:
                             with sync_database(root) as db: db.execute("UPDATE shared_imports SET state='queued',attempts=attempts-1 WHERE id=?", (job[0],))
                             continue
-                        self.download(job[1], shared=True)
+                        self.download(job[1], media_kind=job[3], shared=True, max_height=job[4])
                         download = self.download_state
                     while download['state'] in {'prefetching', 'downloading'}:
                         if stop.wait(1): return
@@ -578,7 +616,7 @@ class BjornDaemon:
             raise ValueError("O daemon não tem acesso a esta pasta. Em Privacidade e Segurança, conceda Acesso Total ao Disco ao Bjorn Server.")
         return {"items": entries, "tree": tree}
 
-    def download(self, url: str, media_kind="video", include_video=False, shared=False):
+    def download(self, url: str, media_kind="video", include_video=False, shared=False, max_height=None):
         settings = self.settings()
         root = Path(settings.get("root_path", "")).expanduser()
         parsed = urlparse(url)
@@ -602,7 +640,7 @@ class BjornDaemon:
         self.download_status = "Preparando documento…" if media_kind == "document" else "Identificando conteúdo do YouTube…"
         self.download_state = {"state": "prefetching", "url": url, "media_kind": media_kind, "include_video": include_video, "audio_only": media_kind in {"music", "podcast"} and not (media_kind == "podcast" and include_video), "message": self.download_status, "progress": 0, "logs": []}
         target = self._download_document if media_kind == "document" else self._download_shared if shared else self._download
-        arguments = (root, url, media_kind) if media_kind == "document" else (root, url, media_kind, include_video)
+        arguments = (root, url, media_kind) if media_kind == "document" else (root, url, media_kind, include_video, max_height)
         threading.Thread(target=target, args=arguments, daemon=True).start()
 
     def _download_shared(self, *arguments):
@@ -815,7 +853,7 @@ class BjornDaemon:
         self.download_status = "100 músicas clássicas organizadas por compositor."
         self.download_state |= {"state": "completed", "message": self.download_status, "progress": 100, "completed_count": 100}
 
-    def _download(self, root: Path, url: str, media_kind="video", include_video=False):
+    def _download(self, root: Path, url: str, media_kind="video", include_video=False, max_height=None):
         audio_only = media_kind != "video" and not (media_kind == "podcast" and include_video)
         profile = self.settings().get("chrome_profile", "")
         try: command = self.yt_dlp_command(profile, audio_only)
@@ -823,6 +861,8 @@ class BjornDaemon:
             self.download_status = str(error)
             self.download_state |= {"state": "failed", "message": self.download_status, "error": self.download_status}
             return
+        if max_height and not audio_only:
+            command += ['--format', f'bestvideo[ext=mp4][height<={int(max_height)}]+bestaudio[ext=m4a]/best[ext=mp4][height<={int(max_height)}]']
         try: playlist = self.playlist_folder(root, command, url)
         except ValueError as error:
             self.download_status = str(error)
@@ -931,7 +971,7 @@ def download(payload: DownloadInput):
             parsed = urlparse(payload.url)
             if parsed.scheme == 'magnet' or parsed.path.lower().endswith('.torrent'):
                 daemon.enqueue_import(SharedImportInput(url=payload.url))
-            else: daemon.download(payload.url, payload.media_kind, payload.include_video, payload.shared)
+            else: daemon.download(payload.url, payload.media_kind, payload.include_video, payload.shared, payload.max_height)
         return daemon.status()
     except ValueError as error:
         raise HTTPException(422, str(error))
@@ -941,6 +981,12 @@ def download(payload: DownloadInput):
 def enqueue_import(payload: SharedImportInput):
     try: return daemon.enqueue_import(payload)
     except ValueError as error: raise HTTPException(422, str(error))
+
+
+@app.post('/api/admin/imports/preview')
+def preview_import(payload: SharedImportInput):
+    try: return daemon.preview_import(payload)
+    except (ValueError, subprocess.TimeoutExpired) as error: raise HTTPException(422, str(error))
 
 
 @app.get("/api/admin/imports")

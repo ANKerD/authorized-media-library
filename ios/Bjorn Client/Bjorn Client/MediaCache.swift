@@ -220,6 +220,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             status = "\(library.media.count) itens disponíveis"
             #if os(iOS)
             do {
+                if let serverID = nextRoutes.keys.sorted().first, let route = nextRoutes[serverID] { _ = try SharedImports.server(route.base) }
                 for var shared in try SharedImports.pending() {
                     if shared.serverID == nil {
                         shared.serverID = nextRoutes.keys.sorted().first
@@ -229,7 +230,9 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
                     var request = URLRequest(url: url, timeoutInterval: 15)
                     request.httpMethod = "POST"
                     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                    request.httpBody = try JSONSerialization.data(withJSONObject: ["id": shared.id, "url": shared.url])
+                    var payload: [String: Any] = ["id": shared.id, "url": shared.url, "media_kind": shared.media_kind ?? "video"]
+                    if let height = shared.max_height { payload["max_height"] = height }
+                    request.httpBody = try JSONSerialization.data(withJSONObject: payload)
                     do {
                         let (data, response) = try await URLSession.shared.data(for: request)
                         let acknowledgement = try? JSONSerialization.jsonObject(with: data) as? [String: Any]

@@ -95,6 +95,9 @@ def sync_database(root: Path):
     connection.execute("CREATE TABLE IF NOT EXISTS media_identity (server TEXT NOT NULL, path TEXT NOT NULL, identity TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(server, path))")
     connection.execute("CREATE INDEX IF NOT EXISTS media_identity_lookup ON media_identity(server, identity)")
     connection.execute("CREATE TABLE IF NOT EXISTS shared_imports (id TEXT PRIMARY KEY, url TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'queued', attempts INTEGER NOT NULL DEFAULT 0, next_try REAL NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '')")
+    columns = {row[1] for row in connection.execute('PRAGMA table_info(shared_imports)')}
+    if 'media_kind' not in columns: connection.execute("ALTER TABLE shared_imports ADD COLUMN media_kind TEXT NOT NULL DEFAULT 'video'")
+    if 'max_height' not in columns: connection.execute('ALTER TABLE shared_imports ADD COLUMN max_height INTEGER')
     try:
         with connection: yield connection
     finally: connection.close()
@@ -133,6 +136,20 @@ def create_app(settings: Settings) -> FastAPI:
     class YouTubeImport(BaseModel):
         id: UUID = Field(default_factory=uuid4)
         url: str = Field(max_length=2048)
+        media_kind: str = 'video'
+        max_height: int | None = Field(default=None, ge=144, le=4320)
+
+    @app.post('/api/import/preview')
+    async def preview_import(payload: YouTubeImport):
+        from urllib.request import Request, urlopen
+        from urllib.error import HTTPError, URLError
+        def preview():
+            request = Request('http://127.0.0.1:8082/api/admin/imports/preview', data=payload.model_dump_json().encode(), headers={'Content-Type': 'application/json'})
+            try:
+                with urlopen(request, timeout=180) as response: return json.load(response)
+            except HTTPError as error: raise HTTPException(error.code, json.loads(error.read()).get('detail', 'Falha na consulta.'))
+            except URLError: raise HTTPException(503, 'Daemon indisponível.')
+        return await asyncio.to_thread(preview)
 
     @app.post("/api/import", status_code=202)
     @app.post("/api/import/youtube", status_code=202)
@@ -140,7 +157,7 @@ def create_app(settings: Settings) -> FastAPI:
         from urllib.request import Request, urlopen
         from urllib.error import HTTPError, URLError
         def submit():
-            request = Request("http://127.0.0.1:8082/api/admin/imports", data=json.dumps({"id": str(payload.id), "url": payload.url}).encode(), headers={"Content-Type": "application/json"})
+            request = Request("http://127.0.0.1:8082/api/admin/imports", data=payload.model_dump_json().encode(), headers={"Content-Type": "application/json"})
             try:
                 with urlopen(request, timeout=10) as response: return json.load(response)
             except HTTPError as error:

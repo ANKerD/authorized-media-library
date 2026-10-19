@@ -7,9 +7,33 @@ struct SharedImport: Codable, Identifiable {
     let url: String
     var createdAt = Date()
     var serverID: String?
+    var media_kind: String?
+    var max_height: Int?
 }
 
 enum SharedImports {
+    static func server(_ value: String? = nil) throws -> String? {
+        var key = query
+        key[kSecAttrService as String] = "Bjorn.ShareServer"
+        key[kSecAttrAccount as String] = "server"
+        if let value {
+            let data = Data(value.utf8)
+            var status = SecItemUpdate(key as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+            if status == errSecItemNotFound {
+                key[kSecValueData as String] = data
+                key[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+                status = SecItemAdd(key as CFDictionary, nil)
+            }
+            try check(status)
+            return value
+        }
+        key[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(key as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        try check(status)
+        return (result as? Data).flatMap { String(data: $0, encoding: .utf8) }
+    }
     static func supports(_ url: URL) -> Bool {
         if url.scheme == "magnet" { return URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains { $0.name == "xt" && $0.value?.hasPrefix("urn:btih:") == true } == true }
         guard ["http", "https"].contains(url.scheme ?? "") else { return false }

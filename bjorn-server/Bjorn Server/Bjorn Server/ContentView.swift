@@ -70,6 +70,19 @@ private struct DownloadRequest: Encodable {
     let url: String
     let media_kind: String
     let include_video: Bool
+    var max_height: Int? = nil
+}
+
+private struct ImportPreview: Decodable {
+    let title: String
+    let count: Int
+    let resolutions: [Resolution]
+    struct Resolution: Decodable, Identifiable {
+        var id: Int { height }
+        let height: Int
+        let estimated_bytes: Int64?
+        var label: String { "\(height)p · " + (estimated_bytes.map { "≈ " + ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "tamanho indisponível") }
+    }
 }
 
 private struct DownloadQueueItem: Decodable, Identifiable {
@@ -113,6 +126,8 @@ private struct DiskAccess: Decodable { let granted: Bool }
 private final class ServerModel: ObservableObject {
     @Published var configuration = Configuration()
     @Published var youtubeURL = ""
+    @Published var importPreview: ImportPreview?
+    @Published var selectedHeight: Int?
     @Published var mediaKind = "video"
     @Published var includeVideo = false
     @Published var status = "Procurando o daemon local…"
@@ -210,7 +225,16 @@ private final class ServerModel: ObservableObject {
     }
     func restart() async { await work("Reiniciando daemon…") { let _: Restart = try await request("restart", method: "POST"); try await Task.sleep(for: .seconds(1)) } }
     func retrySubtitles() async { await work("Reenfileirando legendas…") { let _: [String: Bool] = try await request("subtitles/retry", method: "POST") } }
-    func download() async { await work("Enviando para a fila…") { let _: Status = try await request("download", method: "POST", body: try JSONEncoder().encode(DownloadRequest(url: youtubeURL, media_kind: mediaKind, include_video: mediaKind == "podcast" && includeVideo))) } }
+    var needsResolution: Bool { mediaKind == "video" && URL(string: youtubeURL)?.scheme != "magnet" && URL(string: youtubeURL)?.pathExtension.lowercased() != "torrent" }
+    func download() async {
+        if needsResolution && selectedHeight == nil {
+            await work("Consultando resoluções e armazenamento…") {
+                importPreview = try await request("imports/preview", method: "POST", body: try JSONEncoder().encode(["url": youtubeURL]))
+            }
+            return
+        }
+        await work("Enviando para a fila…") { let _: Status = try await request("download", method: "POST", body: try JSONEncoder().encode(DownloadRequest(url: youtubeURL, media_kind: mediaKind, include_video: false, max_height: selectedHeight))) }
+    }
 
     func retryShared(_ id: String) async {
         await work("Reenfileirando link…") { let _: [String: Bool] = try await request("imports/\(id)/retry", method: "POST") }
@@ -268,6 +292,7 @@ private final class ServerModel: ObservableObject {
 
     private func request<T: Decodable>(_ path: String, method: String = "GET", body: Data? = nil) async throws -> T {
         var request = URLRequest(url: baseURL.appendingPathComponent(path))
+        if path == "imports/preview" { request.timeoutInterval = 180 }
         request.httpMethod = method
         if let body { request.httpBody = body; request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         let (data, response) = try await URLSession.shared.data(for: request)
@@ -445,10 +470,6 @@ struct ContentView: View {
                 }
                 .pickerStyle(.segmented)
                 .help("Vídeo salva imagem e áudio. Música e podcast salvam apenas áudio. Documentos abrem no leitor externo.")
-                if model.mediaKind == "podcast" {
-                    Toggle("Incluir vídeo", isOn: $model.includeVideo)
-                        .toggleStyle(.checkbox)
-                }
                 Text(model.mediaKind == "document" ? "Link do arquivo" : "Link do YouTube ou torrent")
                     .font(.subheadline.weight(.semibold))
                 HStack(spacing: 12) {
@@ -458,12 +479,22 @@ struct ContentView: View {
                         .padding(12)
                         .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
                         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.25)))
-                    Button("Baixar") { Task { await model.download() } }
+                    Button(model.needsResolution && model.selectedHeight == nil ? "Consultar vídeo" : "Baixar") { Task { await model.download() } }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.large)
                         .disabled(model.youtubeURL.isEmpty)
                 }
+                if let preview = model.importPreview, model.needsResolution {
+                    Text("\(preview.title) · \(preview.count) item(ns)").font(.caption)
+                    Picker("Resolução", selection: $model.selectedHeight) {
+                        Text("Escolher resolução").tag(nil as Int?)
+                        ForEach(preview.resolutions) { option in Text(option.label).tag(Optional(option.height)) }
+                    }
+                    Text("Tamanho estimado; pode variar após o processamento.").font(.caption).foregroundStyle(.secondary)
+                }
             }
+            .onChange(of: model.youtubeURL) { _, _ in model.importPreview = nil; model.selectedHeight = nil }
+            .onChange(of: model.mediaKind) { _, _ in model.importPreview = nil; model.selectedHeight = nil }
             .textFieldStyle(.roundedBorder)
 
             libraryBrowser

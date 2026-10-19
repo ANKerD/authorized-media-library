@@ -15,8 +15,12 @@
     <label for="server">Servidor Bjorn</label>
     <input id="server" type="url" placeholder="http://nome-do-mac:8081" required>
     <p class="hint">O endereço fica salvo neste navegador. Fora da rede local, conecte o Tailscale.</p>
+    <label for="kind">Tipo de mídia</label>
+    <select id="kind"><option value="music">Áudio / música</option><option value="podcast">Podcast</option><option value="video" selected>Vídeo</option></select>
+    <label for="resolution" id="resolution-label" hidden>Resolução e armazenamento estimado</label>
+    <select id="resolution" hidden></select>
     <div class="destination"><strong>Destino: sua biblioteca</strong><span>YouTube fica em Shared; torrents, em Torrents.</span></div>
-    <button id="send" type="submit">Enviar para baixar</button>
+    <button id="send" type="submit">Consultar vídeo</button>
   </form>
   <p id="status" role="status" aria-live="polite"></p>
 </body>

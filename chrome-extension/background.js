@@ -9,7 +9,7 @@ chrome.runtime.onInstalled.addListener(() => {
   });
 });
 
-async function sendYouTube(link) {
+async function sendYouTube(link, mediaKind = 'video', maxHeight = null) {
   let result;
   try {
     const url = new URL(link);
@@ -24,7 +24,7 @@ async function sendYouTube(link) {
     const response = await fetch(`${server}/api/import`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: crypto.randomUUID(), url: url.href }),
+      body: JSON.stringify({ id: crypto.randomUUID(), url: url.href, media_kind: mediaKind, max_height: maxHeight }),
       signal: AbortSignal.timeout(15000),
       redirect: "error",
       credentials: "omit"
@@ -43,11 +43,11 @@ async function sendYouTube(link) {
 }
 
 chrome.contextMenus.onClicked.addListener(info => {
-  if (info.menuItemId === "send-bjorn") sendYouTube(info.linkUrl).catch(console.error);
+  if (info.menuItemId === "send-bjorn") chrome.windows.create({ url: chrome.runtime.getURL(`popup.html?url=${encodeURIComponent(info.linkUrl)}`), type: "popup", width: 430, height: 700 }).catch(console.error);
 });
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (message.type !== "send-youtube" || sender.id !== chrome.runtime.id) return;
-  sendYouTube(message.url).then(respond).catch(error => respond({ ok: false, message: error.message }));
+  sendYouTube(message.url, message.media_kind, message.max_height).then(respond).catch(error => respond({ ok: false, message: error.message }));
   return true;
 });

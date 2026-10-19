@@ -6,7 +6,8 @@ h1 { margin: 0 0 4px; font-size: 20px; letter-spacing: -.4px; }
 p { margin: 0; }
 header p, .hint, .destination span { color: light-dark(#646570, #a8a9b4); }
 label { display: block; font-weight: 600; margin-bottom: 8px; }
-input { width: 100%; min-height: 44px; border: 1px solid light-dark(#0002, #fff2); border-radius: 8px; padding: 8px 12px; background: light-dark(#fff, #23242a); color: inherit; font: inherit; }
+input, select { width: 100%; min-height: 44px; border: 1px solid light-dark(#0002, #fff2); border-radius: 8px; padding: 8px 12px; background: light-dark(#fff, #23242a); color: inherit; font: inherit; }
+select { margin-bottom: 12px; }
 input:focus-visible, button:focus-visible { outline: 2px solid #e84960; outline-offset: 2px; }
 #url { margin-bottom: 20px; }
 .hint { margin-top: 8px; font-size: 12px; }
