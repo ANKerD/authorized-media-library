@@ -114,6 +114,8 @@ def process(video, model, ffmpeg, stopped, update):
             if isinstance(season, int) and isinstance(episode, int) and 0 <= season < 1000 and 0 < episode < 10000:
                 guess |= {'type': 'episode', 'season': season, 'episode': episode}
             search_video = Video.fromguess(str(video), guess)
+            if guess['type'] == 'episode' and 'year' in guess:
+                search_video.alternative_series = [f"{title} ({guess['year']})"]
             wanted = {Language('por'), Language('por', 'BR'), Language('eng')}
             update(f'Buscando português/inglês: {title}…')
             provider_config = {'max_result_pages': 1}
@@ -121,6 +123,8 @@ def process(video, model, ffmpeg, stopped, update):
                 provider_config |= {'username': os.environ['OPENSUBTITLES_USERNAME'], 'password': os.environ['OPENSUBTITLES_PASSWORD']}
             with ProviderPool(providers=['podnapisi', 'opensubtitlescom', 'gestdown'], provider_configs={'opensubtitlescom': provider_config}) as pool:
                 candidates = pool.list_subtitles(search_video, wanted)
+                required = {'series', 'season', 'episode'} if guess['type'] == 'episode' else {'title'}
+                candidates = [candidate for candidate in candidates if required.issubset(candidate.get_matches(search_video))]
                 downloaded = pool.download_best_subtitles(candidates, search_video, wanted, min_score=60)
                 failed_providers = pool.failed_providers.copy()
             saved = save_subtitles(search_video, downloaded, directory=staging, encoding='utf-8', subtitle_format='srt')
