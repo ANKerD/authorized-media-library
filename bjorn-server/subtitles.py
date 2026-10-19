@@ -188,8 +188,6 @@ def process(video, model, ffmpeg, stopped, update):
         staging = Path(raw)
         paths = {}
         references = {}
-        translated = set()
-        already_aligned = set()
         failed_providers = set()
         for language, priority in (('pt', 0), ('en', 1)):
             sidecars = sorted(video.parent.glob(escape(video.stem) + '.' + language + '*.srt'))
@@ -239,27 +237,12 @@ def process(video, model, ffmpeg, stopped, update):
         if not paths and not references:
             if failed_providers: raise ValueError('Falha nos provedores: ' + ', '.join(sorted(failed_providers)) + '. OpenSubtitles exige login; verifique acesso ou adicione .pt.srt/.en.srt ao lado do vídeo.')
             raise ValueError('Nenhuma legenda encontrada. Tente novamente depois ou adicione uma .pt.srt/.en.srt ao lado do vídeo.')
-        for priority, language in ((0, 'Brazilian Portuguese'), (1, 'English')):
-            if priority not in paths and priority not in present:
-                update('Ollama: traduzindo para ' + language + '…')
-                output = staging / ('translated-' + str(priority) + '.srt')
-                if 1 - priority in references and 1 - priority not in paths: already_aligned.add(priority)
-                translate((references | paths)[1 - priority], output, language, model, stopped, update)
-                paths[priority] = output
-                translated.add(priority)
         additions = []
         for priority, subtitle in sorted(paths.items()):
             if priority in references and [event.text for event in pysubs2.load(str(subtitle))] == [event.text for event in pysubs2.load(str(references[priority]))]: continue
-            update('Sincronizando legenda com o áudio: ' + ('português' if priority == 0 else 'inglês') + '…')
+            update('Estimando deslocamento em um trecho do áudio: ' + ('português' if priority == 0 else 'inglês') + '…')
             aligned = staging / ('aligned-' + str(priority) + '.srt')
-            duration = float(info['format']['duration'])
-            options = ['--max-offset-seconds', str(min(60, max(1, duration / 3)))]
-            if duration < 120: options += ['--no-fix-framerate']
-            if priority in already_aligned:
-                # A translation inherits the embedded reference's timings, not a guessed offset.
-                aligned.write_bytes(subtitle.read_bytes())
-            else:
-                run_process([str(Path(sys.executable).parent / 'ffs'), str(video), '-i', str(subtitle), '-o', str(aligned), '--ffmpeg-path', str(Path(ffmpeg).parent), '--reference-stream', '0:a:0', '--vad', 'webrtc', '--output-encoding', 'utf-8'] + options, stopped)
+            align_sample(video, subtitle, aligned, staging, ffmpeg, stopped)
             parsed = pysubs2.load(str(aligned), encoding='utf-8')
             before = pysubs2.load(str(subtitle), encoding='utf-8')
             if [event.text for event in parsed] != [event.text for event in before]: raise ValueError('Autosync removeu ou alterou falas; vídeo original preservado.')
@@ -268,11 +251,34 @@ def process(video, model, ffmpeg, stopped, update):
             additions.append((priority, aligned))
         if not additions:
             if failed_providers: raise ValueError('Originais preservadas. Falha nos provedores: ' + ', '.join(sorted(failed_providers)))
-            return 'Busca concluída; nenhuma legenda adicional encontrada. Originais preservadas.'
+            raise ValueError('Nenhuma legenda externa adicional encontrada. Originais preservadas; geração Beta disponível.')
 
-        labels = {priority: 'tradução local' if priority in translated else 'Bjorn' for priority, _ in additions}
+        labels = {priority: 'Bjorn' for priority, _ in additions}
         embed(video, additions, labels, staging, original, info, ffmpeg, stopped, update)
-    return 'Português e inglês incluídos, com autosync local.'
+    return 'Legendas externas incluídas com deslocamento global; sem tradução por IA.'
+
+
+def align_sample(video, subtitle, aligned, staging, ffmpeg, stopped):
+    import copy
+    import pysubs2
+    full = pysubs2.load(str(subtitle), encoding='utf-8')
+    if not full: raise ValueError('Legenda vazia.')
+    start = max(0, min(event.start for event in full) / 1000 - 60)
+    sample = copy.deepcopy(full)
+    sample.events = [event for event in sample if start * 1000 <= event.start and event.end <= (start + 300) * 1000]
+    if not sample: raise ValueError('Não há falas válidas no trecho para sincronizar.')
+    sample.shift(ms=-round(start * 1000))
+    audio, before, after = staging / 'sample.wav', staging / 'sample.srt', staging / 'sample-aligned.srt'
+    sample.save(str(before), encoding='utf-8', format_='srt')
+    run_process([ffmpeg, '-nostdin', '-y', '-v', 'error', '-ss', str(start), '-i', str(video), '-t', '300', '-map', '0:a:0', '-ac', '1', '-ar', '16000', str(audio)], stopped)
+    run_process([str(Path(sys.executable).parent / 'ffs'), str(audio), '-i', str(before), '-o', str(after), '--ffmpeg-path', str(Path(ffmpeg).parent), '--vad', 'webrtc', '--output-encoding', 'utf-8', '--no-fix-framerate', '--max-offset-seconds', '60'], stopped)
+    result = pysubs2.load(str(after), encoding='utf-8')
+    if [event.text for event in result] != [event.text for event in sample]: raise ValueError('Sincronização alterou falas do trecho.')
+    offset = result[0].start - sample[0].start
+    if abs(offset) > 60000 or any(abs((new.start - old.start) - offset) > 10 for old, new in zip(sample, result)):
+        raise ValueError('Sincronização não produziu um deslocamento global válido.')
+    full.shift(ms=offset)
+    full.save(str(aligned), encoding='utf-8', format_='srt')
 
 
 def embed(video, additions, labels, staging, original, info, ffmpeg, stopped, update):

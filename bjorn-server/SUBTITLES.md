@@ -15,22 +15,25 @@ automático de modelos nem chamadas a modelos pagos.
 
 O servidor identifica o título com Ollama e busca português e inglês nos
 provedores de legendas. O título e os metadados da obra são enviados a esses
-provedores; tradução e alinhamento com o áudio acontecem no Mac. Os provedores
+provedores; o alinhamento com o áudio acontece no Mac. Os provedores
 podem ficar indisponíveis, exigir autenticação ou não ter a obra. Se necessário,
 adicione `Nome do vídeo.pt.srt` ou `Nome do vídeo.en.srt` junto ao vídeo.
 O OpenSubtitles exige uma conta para download: o processo do daemon pode receber
 `OPENSUBTITLES_USERNAME` e `OPENSUBTITLES_PASSWORD` no ambiente. Essas credenciais
 não são incluídas na biblioteca nem retornadas pela API de status.
 
-Uma língua ausente pode ser traduzida da outra com Ollama. O ffsubsync alinha
-as falas com o áudio. O resultado é rejeitado se perder falas ou produzir tempos
-inválidos. Tradução automática não garante precisão, e autosync não corrige
-necessariamente legendas feitas para uma edição diferente do filme.
+O ffsubsync estima um único deslocamento usando um trecho de até cinco minutos,
+a partir de um minuto antes da primeira fala da legenda. Esse deslocamento é
+aplicado à legenda inteira, mantendo os intervalos originais entre as falas.
+Não há IA nem tokens no alinhamento. A busca não traduz mais idiomas ausentes
+automaticamente; o Ollama é usado apenas para identificar o título.
+O resultado é rejeitado se perder falas, produzir deslocamentos inconsistentes
+ou tempos inválidos. Um deslocamento global não corrige diferenças de cortes
+nem deriva causada por edições/framerates diferentes.
 Uma solicitação manual busca opções adicionais mesmo se português e inglês já
 estiverem embutidos. As faixas existentes são copiadas, não substituídas. Novas
-faixas recebem identificação de origem; traduções aparecem como **tradução local**.
-Uma tradução da legenda embutida herda seus tempos; legendas externas passam pelo
-alinhamento com áudio. Resultados idênticos à referência existente não são duplicados.
+faixas recebem identificação de origem. Resultados idênticos à referência
+existente não são duplicados.
 
 O arquivo final mantém as trilhas originais, sem reencodar áudio ou vídeo, e
 inclui as novas legendas, com português antes de inglês. O original é retido
@@ -41,6 +44,13 @@ do vídeo. Pedidos manuais interrompidos retomam após reiniciar o daemon; regis
 da antiga varredura automática não geram novas buscas.
 
 ## Gerar legenda · Beta
+
+Esta opção só aparece após a tentativa externa daquele arquivo falhar (inclusive
+quando nenhuma legenda adicional é encontrada). A API aplica a mesma restrição;
+chamadas diretas não a ignoram. O registro de falha é vinculado à revisão do
+arquivo, persistido entre reinícios e invalidado se o arquivo mudar ou uma nova
+busca for solicitada. Uma geração interrompida pode ser tentada novamente.
+Não há fallback automático para IA: o usuário ainda precisa solicitá-la.
 
 No menu de um vídeo pronto, escolha **Gerar legenda · Beta…**, selecione o
 idioma do áudio (automático, inglês, português, francês, japonês, chinês ou

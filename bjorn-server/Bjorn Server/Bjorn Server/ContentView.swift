@@ -106,6 +106,7 @@ private struct LibraryItem: Decodable, Identifiable {
     let kind: String
     let size: Int64?
     let processing_state: String?
+    let subtitle_generation_allowed: Bool?
     var id: String { path }
     var isFolder: Bool { kind == "folder" }
 }
@@ -496,7 +497,7 @@ struct ContentView: View {
                     }
                     Label("Geração de legendas · Beta", systemImage: "waveform")
                         .font(.subheadline.weight(.semibold))
-                    Text(model.subtitles.generation_available == true ? "Clique com o botão direito no vídeo → Gerar legenda · Beta. Saída em português ou inglês." : "Geração indisponível: instale requirements-subtitles.txt no runtime.")
+                    Text(model.subtitles.generation_available == true ? "Geração Beta é o último recurso: aparece no menu do vídeo somente após falhar a busca ou sincronização externa." : "Geração indisponível: instale requirements-subtitles.txt no runtime.")
                         .font(.caption).foregroundStyle(.secondary)
                     Text("Para buscar, clique com o botão direito em um vídeo e escolha Buscar legendas. Português e inglês são sincronizados e embutidos no arquivo; o original é preservado.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -776,10 +777,12 @@ struct ContentView: View {
                         if !item.isFolder, ["mp4", "mov", "m4v"].contains(URL(fileURLWithPath: item.path).pathExtension.lowercased()) {
                             Button("Buscar legendas · português e inglês", systemImage: "captions.bubble") { Task { await model.searchSubtitles(item) } }
                                 .disabled(!model.subtitles.available || item.processing_state != "ready" || model.isWorking)
-                            Button("Gerar legenda · Beta…", systemImage: "waveform") {
-                                subtitleSource = "auto"; subtitleTarget = "pt"; subtitleVideo = item
+                            if item.subtitle_generation_allowed == true {
+                                Button("Gerar legenda · Beta…", systemImage: "waveform") {
+                                    subtitleSource = "auto"; subtitleTarget = "pt"; subtitleVideo = item
+                                }
+                                .disabled(model.subtitles.generation_available != true || item.processing_state != "ready" || model.isWorking)
                             }
-                            .disabled(model.subtitles.generation_available != true || item.processing_state != "ready" || model.isWorking)
                         }
                         Button("Renomear", systemImage: "pencil") { renamedFileName = item.name; itemToRename = item }
                         Button("Mover para a Lixeira", systemImage: "trash", role: .destructive) {
