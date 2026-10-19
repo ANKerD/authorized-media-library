@@ -70,6 +70,13 @@ private enum ServerInterface {
                 }
             }
             try JSONEncoder().encode(Owner(pid: getpid(), builtAt: builtAt)).write(to: lock)
+            // Legacy builds do not hold our lock; close their windows, never the daemon.
+            let windows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+            let windowOwners = Set(windows.compactMap { $0[kCGWindowOwnerPID as String] as? pid_t })
+            for application in NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier!)
+                where application.processIdentifier != getpid() && application.activationPolicy == .regular && windowOwners.contains(application.processIdentifier) {
+                application.terminate()
+            }
         } catch {
             let alert = NSAlert()
             alert.messageText = "Não foi possível abrir uma única interface do Bjorn Server."
