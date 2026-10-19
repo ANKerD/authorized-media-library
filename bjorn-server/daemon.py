@@ -10,7 +10,7 @@ import tempfile
 import time
 from pathlib import Path
 from typing import Optional
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote, urlparse, parse_qs
 from urllib.request import urlopen
 
 from fastapi import Body, FastAPI, HTTPException
@@ -298,14 +298,43 @@ class BjornDaemon:
         threading.Thread(target=self.process_imports, args=(self.supervisor_stop,), daemon=True).start()
 
     def enqueue_import(self, payload):
-        parsed = urlparse(payload.url)
+        canonical = self.import_url(payload.url)
+        with sync_database(self.root_path()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            self.deduplicate_imports(db)
+            existing = db.execute("SELECT url FROM shared_imports WHERE id=?", (str(payload.id),)).fetchone()
+            if existing and existing[0] != canonical: raise ValueError("ID já usado por outro link.")
+            db.execute("INSERT OR IGNORE INTO shared_imports(id,url) VALUES (?,?)", (str(payload.id), canonical))
+        return {"accepted": True, "id": str(payload.id), "folder": "Shared"}
+
+    @staticmethod
+    def import_url(url):
+        parsed = urlparse(url)
         if parsed.scheme != "https" or parsed.hostname not in YOUTUBE_HOSTS:
             raise ValueError("Informe um link HTTPS do YouTube.")
-        with sync_database(self.root_path()) as db:
-            existing = db.execute("SELECT url FROM shared_imports WHERE id=?", (str(payload.id),)).fetchone()
-            if existing and existing[0] != payload.url: raise ValueError("ID já usado por outro link.")
-            db.execute("INSERT OR IGNORE INTO shared_imports(id,url) VALUES (?,?)", (str(payload.id), payload.url))
-        return {"accepted": True, "id": str(payload.id), "folder": "Shared"}
+        query = parse_qs(parsed.query)
+        if playlist := query.get('list', [''])[0]:
+            kind, identity = 'playlist?list=', playlist
+        else:
+            if parsed.hostname == 'youtu.be': identity = parsed.path.strip('/')
+            elif parsed.path == '/watch': identity = query.get('v', [''])[0]
+            elif re.fullmatch(r'/(shorts|live)/[^/]+/?', parsed.path): identity = parsed.path.split('/')[2]
+            else: identity = ''
+            kind = 'watch?v='
+        if not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', identity): raise ValueError("Informe um vídeo ou playlist do YouTube.")
+        return 'https://www.youtube.com/' + kind + identity
+
+    def deduplicate_imports(self, db):
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name='shared_imports_url'").fetchone(): return
+        seen = set()
+        for job_id, url in db.execute("SELECT id,url FROM shared_imports ORDER BY CASE state WHEN 'completed' THEN 0 WHEN 'processing' THEN 1 WHEN 'queued' THEN 2 ELSE 3 END, rowid").fetchall():
+            try: canonical = self.import_url(url)
+            except ValueError: canonical = url
+            if canonical in seen: db.execute("DELETE FROM shared_imports WHERE id=?", (job_id,))
+            else:
+                seen.add(canonical)
+                db.execute("UPDATE shared_imports SET url=? WHERE id=?", (canonical, job_id))
+        db.execute("CREATE UNIQUE INDEX shared_imports_url ON shared_imports(url)")
 
     def shared_imports(self):
         try: root = self.root_path()
@@ -321,6 +350,8 @@ class BjornDaemon:
                 root = self.root_path()
                 with self.lock, sync_database(root) as db:
                     if root not in recovered:
+                        db.execute("BEGIN IMMEDIATE")
+                        self.deduplicate_imports(db)
                         db.execute("UPDATE shared_imports SET state='queued',attempts=MAX(0,attempts-1) WHERE state='processing'")
                         recovered.add(root)
                     if self.download_state['state'] in {'prefetching', 'downloading'}: continue
@@ -539,7 +570,7 @@ class BjornDaemon:
             if not ffmpeg: raise ValueError("O download apenas de áudio requer o ffmpeg instalado.")
             command += ["--no-warnings", "--ffmpeg-location", ffmpeg, "--format", "bestaudio[ext=m4a]/bestaudio", "--extract-audio", "--audio-format", "m4a"]
         elif ffmpeg:
-            command += ["--no-warnings", "--format", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]", "--merge-output-format", "mp4"]
+            command += ["--no-warnings", "--ffmpeg-location", ffmpeg, "--format", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]", "--merge-output-format", "mp4"]
         else:
             command += ["--no-warnings", "--format", "best[ext=mp4][vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]"]
         command.append("--force-overwrites")
