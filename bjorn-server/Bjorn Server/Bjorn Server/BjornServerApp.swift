@@ -58,7 +58,8 @@ private enum ServerInterface {
                 }
                 let owner = try JSONDecoder().decode(Owner.self, from: Data(contentsOf: lock))
                 if let application = NSRunningApplication(processIdentifier: owner.pid), application.bundleIdentifier == Bundle.main.bundleIdentifier {
-                    if builtAt <= owner.builtAt {
+                    // Copies of the same bundle can differ in sub-second timestamp precision.
+                    if builtAt <= owner.builtAt + 1 {
                         application.activate(options: [.activateAllWindows])
                         exit(0)
                     }
