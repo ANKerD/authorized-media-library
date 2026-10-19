@@ -10,7 +10,7 @@ import threading
 import tempfile
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Literal
 from urllib.parse import unquote, urlparse, parse_qs
 from urllib.request import urlopen
 
@@ -67,6 +67,11 @@ class MoveInput(BaseModel):
 
 class LibraryPathInput(BaseModel):
     path: str = "."
+
+
+class SubtitleGenerationInput(LibraryPathInput):
+    target: Literal['pt', 'en'] = 'pt'
+    source: Literal['auto', 'en', 'pt', 'fr', 'ja', 'zh', 'ko'] = 'auto'
 
 
 class LibraryDeleteInput(BaseModel):
@@ -148,7 +153,8 @@ class BjornDaemon:
         if time.monotonic() - self.subtitle_checked_at > 10:
             models = subtitles.ollama_models()
             dependencies = subtitles.dependencies_available()
-            self.subtitle_runtime = {'available': bool(models) and dependencies, 'models': models, 'dependencies': dependencies}
+            self.subtitle_runtime = {'available': bool(models) and dependencies, 'models': models, 'dependencies': dependencies,
+                                     'generation_available': subtitles.generation_available()}
             self.subtitle_checked_at = time.monotonic()
         return self.subtitle_runtime | {'status': self.subtitle_status}
 
@@ -158,15 +164,18 @@ class BjornDaemon:
         while not stopped.wait(10):
             settings = self.settings()
             with sync_database(root) as db:
-                requests = [row[0] for row in db.execute("SELECT path FROM subtitle_jobs WHERE requested=1 AND state='queued'")]
+                requests = list(db.execute("SELECT path,task,target,source FROM subtitle_jobs WHERE requested=1 AND state='queued'"))
             if not requests: continue
             model = settings.get('ollama_model', 'qwen2.5:7b')
             capabilities = self.subtitle_capabilities()
-            if not capabilities['available'] or model not in capabilities['models']:
-                self.subtitle_status = 'Indisponível: verifique Ollama, modelo e dependências locais.'
-                continue
-            for relative in requests:
+            for relative, task, target, source in requests:
                 if stopped.is_set(): return
+                if task == 'generate':
+                    available = capabilities.get('generation_available', False) and (target == 'en' or model in capabilities['models'])
+                else: available = capabilities['available'] and model in capabilities['models']
+                if not available:
+                    self.subtitle_status = 'Indisponível: verifique modelo e dependências locais para ' + ('geração Beta.' if task == 'generate' else 'busca de legendas.')
+                    continue
                 try:
                     video = (root / self.relative_path(relative)).resolve()
                     if not video.is_relative_to(root.resolve()): raise ValueError('Vídeo fora da biblioteca.')
@@ -179,7 +188,8 @@ class BjornDaemon:
                         db.execute("UPDATE subtitle_jobs SET signature=?,state='processing',error='' WHERE path=?", (signature, relative))
                     try:
                         media_processing(root, video, 'processing')
-                        result = subtitles.process(video, model, self.ffmpeg_path(), stopped, lambda message: setattr(self, 'subtitle_status', message))
+                        update = lambda message: setattr(self, 'subtitle_status', message)
+                        result = subtitles.generate(video, target, source, model, self.ffmpeg_path(), stopped, update) if task == 'generate' else subtitles.process(video, model, self.ffmpeg_path(), stopped, update)
                         state, error = 'completed', ''
                         self.subtitle_status = video.name + ': ' + result
                     except InterruptedError:
@@ -200,19 +210,23 @@ class BjornDaemon:
                     with sync_database(root) as db:
                         db.execute("UPDATE subtitle_jobs SET state='failed',error=?,requested=0 WHERE path=?", (str(failure), relative))
 
-    def request_subtitles(self, raw):
+    def request_subtitles(self, raw, task='search', target='pt', source='auto'):
         root = self.root_path()
         relative = self.relative_path(raw)
         video = (root / relative).resolve()
         if not video.is_relative_to(root.resolve()): raise ValueError('Vídeo fora da biblioteca.')
         if video.suffix.lower() not in {'.mp4', '.mov', '.m4v'} or not video.is_file(): raise ValueError('Selecione um vídeo MP4 pronto para reprodução.')
-        if media_processing(root, video) != 'ready': raise ValueError('Aguarde o processamento do vídeo antes de buscar legendas.')
+        if media_processing(root, video) != 'ready': raise ValueError('Aguarde o processamento do vídeo antes de solicitar legendas.')
         capabilities = self.subtitle_capabilities()
-        if not capabilities['available'] or self.settings().get('ollama_model', 'qwen2.5:7b') not in capabilities['models']:
+        if task == 'generate' and not capabilities.get('generation_available', False):
+            raise ValueError('Instale requirements-subtitles.txt no runtime para habilitar geração Beta.')
+        needs_ollama = task == 'search' or target == 'pt'
+        if (task == 'search' and not capabilities['available']) or (needs_ollama and self.settings().get('ollama_model', 'qwen2.5:7b') not in capabilities['models']):
             raise ValueError('Inicie o Ollama com o modelo selecionado e instale as dependências de legendas.')
         with sync_database(root) as db:
-            db.execute("INSERT INTO subtitle_jobs(path,signature,state,requested) VALUES (?,'','queued',1) ON CONFLICT(path) DO UPDATE SET state=CASE WHEN state='processing' THEN state ELSE 'queued' END,error='',requested=1", (str(video.relative_to(root)),))
-        self.subtitle_status = 'Busca solicitada: ' + video.name
+            changed = db.execute("INSERT INTO subtitle_jobs(path,signature,state,requested,task,target,source) VALUES (?,'','queued',1,?,?,?) ON CONFLICT(path) DO UPDATE SET state='queued',error='',requested=1,task=excluded.task,target=excluded.target,source=excluded.source WHERE subtitle_jobs.state NOT IN ('queued','processing')", (str(video.relative_to(root)), task, target, source)).rowcount
+            if not changed: raise ValueError('Já há um pedido de legendas na fila ou em andamento para este vídeo.')
+        self.subtitle_status = ('Geração Beta solicitada: ' if task == 'generate' else 'Busca solicitada: ') + video.name
         return {'ok': True}
 
     def normalize_library(self, root: Path, stopped: threading.Event):
@@ -1024,6 +1038,12 @@ def remove_failed_import(job_id: UUID):
 @app.post('/api/admin/subtitles/search')
 def search_subtitles(payload: LibraryPathInput):
     try: return daemon.request_subtitles(payload.path)
+    except ValueError as error: raise HTTPException(422, str(error))
+
+
+@app.post('/api/admin/subtitles/generate', status_code=202)
+def generate_subtitles(payload: SubtitleGenerationInput):
+    try: return daemon.request_subtitles(payload.path, task='generate', target=payload.target, source=payload.source)
     except ValueError as error: raise HTTPException(422, str(error))
 
 

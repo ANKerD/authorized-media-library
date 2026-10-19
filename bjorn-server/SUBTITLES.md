@@ -40,6 +40,36 @@ registradas no SQLite da biblioteca; para tentar novamente, use o mesmo menu
 do vídeo. Pedidos manuais interrompidos retomam após reiniciar o daemon; registros
 da antiga varredura automática não geram novas buscas.
 
+## Gerar legenda · Beta
+
+No menu de um vídeo pronto, escolha **Gerar legenda · Beta…**, selecione o
+idioma do áudio (automático, inglês, português, francês, japonês, chinês ou
+coreano) e a saída em português ou inglês. O pedido é persistido na mesma fila
+local de legendas; não existe geração automática nem chamadas a provedores de
+legendas nesta ação. Pedidos duplicados para o mesmo vídeo em andamento são
+recusados. Inglês funciona sem Ollama; português exige o modelo Ollama selecionado.
+
+Whisper small multilíngue, via `faster-whisper`, analisa a **primeira trilha de
+áudio**, não os quadros do vídeo. O processamento roda no Mac em CPU/int8, um
+pedido por vez. O primeiro uso baixa cerca de 500 MB do Hugging Face, e o modelo
+fica no cache do usuário para uso local posterior. O conteúdo não é enviado a
+uma API de IA. A detecção de voz reduz transcrição de silêncio, mas não elimina
+erros ou alucinações. Arquivos longos podem demorar horas. A transcrição ocorre
+num processo separado, encerrado se o daemon parar; pedidos interrompidos voltam
+à fila. A tradução preserva os tempos de cada fala.
+
+O resultado fica em `Nome.generated.pt.srt` ou `Nome.generated.en.srt` e também
+como uma nova faixa interna **gerada por IA · Beta**. Refazer a geração atualiza
+esse SRT e adiciona uma nova faixa, preservando todas as anteriores. Português
+fica antes de inglês e os demais idiomas mantêm sua ordem. Áudio e vídeo são
+copiados sem recodificação; o original é preservado. O cliente recebe as novas
+legendas pelo mesmo patch incremental descrito abaixo. Revise o resultado:
+os seis idiomas de entrada são aceitos, mas não há garantia de precisão.
+
+API local: `POST /api/admin/subtitles/generate` com
+`{"path":"Filme.mp4","target":"pt","source":"auto"}` retorna `202` após
+persistir o pedido. Idiomas fora das opções são rejeitados com `422`.
+
 ## Atualizar clientes já baixados
 
 O catálogo anuncia uma revisão do arquivo. Clientes com um vídeo completo de

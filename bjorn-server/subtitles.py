@@ -9,6 +9,7 @@ import time
 import base64
 import gzip
 import hashlib
+from datetime import timedelta
 from glob import escape
 from collections import Counter
 from pathlib import Path
@@ -110,6 +111,10 @@ def ollama_models():
 
 def dependencies_available():
     return all(importlib.util.find_spec(name) for name in ('subliminal', 'ffsubsync', 'pysubs2', 'srt'))
+
+
+def generation_available():
+    return all(importlib.util.find_spec(name) for name in ('faster_whisper', 'pysubs2', 'srt'))
 
 
 def ask(model, prompt, schema=None):
@@ -265,36 +270,103 @@ def process(video, model, ffmpeg, stopped, update):
             if failed_providers: raise ValueError('Originais preservadas. Falha nos provedores: ' + ', '.join(sorted(failed_providers)))
             return 'Busca concluída; nenhuma legenda adicional encontrada. Originais preservadas.'
 
-        update('Incluindo legendas sem reencodar vídeo/áudio…')
-        output = staging / video.name
-        command = [ffmpeg, '-nostdin', '-v', 'error', '-i', str(video)]
-        for _, subtitle in additions: command += ['-i', str(subtitle)]
-        for stream in streams:
-            if stream['codec_type'] != 'subtitle': command += ['-map', f"0:{stream['index']}"]
-        tracks = [(track_priority(s), f"0:{s['index']}", None) for s in embedded]
-        tracks += [(priority, f'{index}:0', 'por' if priority == 0 else 'eng') for index, (priority, _) in enumerate(additions, 1)]
-        tracks.sort(key=lambda track: track[0])
-        for _, source, _ in tracks: command += ['-map', source]
-        command += ['-c', 'copy', '-map_metadata', '0', '-map_chapters', '0', '-movflags', '+faststart']
-        for index, (priority, _, language) in enumerate(tracks):
-            command += [f'-disposition:s:{index}', '+default' if index == 0 else '-default']
-            if language:
-                label = ('Português' if priority == 0 else 'English') + (' · tradução local' if priority in translated else ' · Bjorn')
-                command += [f'-c:s:{index}', 'mov_text', f'-metadata:s:s:{index}', 'language=' + language, f'-metadata:s:s:{index}', 'handler_name=' + label]
-        run_process(command + [str(output)], stopped)
-        result = probe(output, ffmpeg)
-        for kind in ('video', 'audio'):
-            if [s['codec_name'] for s in result['streams'] if s['codec_type'] == kind] != [s['codec_name'] for s in streams if s['codec_type'] == kind]: raise ValueError('Faixas originais alteradas; resultado rejeitado.')
-        if len([s for s in result['streams'] if s['codec_type'] == 'subtitle']) != len(tracks): raise ValueError('Faixas de legenda incompletas.')
-        if abs(float(result['format']['duration']) - float(info['format']['duration'])) > 1: raise ValueError('Duração alterada; resultado rejeitado.')
-        current = video.stat()
-        if stopped.is_set() or (original.st_ino, original.st_size, original.st_mtime_ns) != (current.st_ino, current.st_size, current.st_mtime_ns): raise InterruptedError('Arquivo alterado durante processamento; resultado não publicado.')
-        originals = video.parent / '.bjorn-originals'
-        if originals.is_symlink(): raise ValueError('Pasta de originais inválida.')
-        originals.mkdir(exist_ok=True)
-        backup = originals / f'{video.stem}.before-subtitles-{original.st_ino}{video.suffix}'
-        if backup.is_symlink(): raise ValueError('Backup de legendas não pode ser link simbólico.')
-        if not backup.exists(): os.link(video, backup)
-        elif not backup.samefile(video): raise ValueError('Backup anterior conflitante; original preservado.')
-        output.replace(video)
+        labels = {priority: 'tradução local' if priority in translated else 'Bjorn' for priority, _ in additions}
+        embed(video, additions, labels, staging, original, info, ffmpeg, stopped, update)
     return 'Português e inglês incluídos, com autosync local.'
+
+
+def embed(video, additions, labels, staging, original, info, ffmpeg, stopped, update):
+    """Shared publication path for searched and generated subtitles; never reencode AV."""
+    update('Incluindo legendas sem reencodar vídeo/áudio…')
+    streams = info['streams']
+    embedded = [stream for stream in streams if stream['codec_type'] == 'subtitle']
+    output = staging / video.name
+    command = [ffmpeg, '-nostdin', '-v', 'error', '-i', str(video)]
+    for _, subtitle in additions: command += ['-i', str(subtitle)]
+    for stream in streams:
+        if stream['codec_type'] != 'subtitle': command += ['-map', f"0:{stream['index']}"]
+    tracks = [(track_priority(s), f"0:{s['index']}", None) for s in embedded]
+    tracks += [(priority, f'{index}:0', 'por' if priority == 0 else 'eng') for index, (priority, _) in enumerate(additions, 1)]
+    tracks.sort(key=lambda track: track[0])
+    for _, source, _ in tracks: command += ['-map', source]
+    command += ['-c', 'copy', '-map_metadata', '0', '-map_chapters', '0', '-movflags', '+faststart']
+    for index, (priority, _, language) in enumerate(tracks):
+        command += [f'-disposition:s:{index}', '+default' if index == 0 else '-default']
+        if language:
+            label = ('Português' if priority == 0 else 'English') + ' · ' + labels[priority]
+            command += [f'-c:s:{index}', 'mov_text', f'-metadata:s:s:{index}', 'language=' + language, f'-metadata:s:s:{index}', 'handler_name=' + label]
+    run_process(command + [str(output)], stopped)
+    result = probe(output, ffmpeg)
+    for kind in ('video', 'audio'):
+        if [s['codec_name'] for s in result['streams'] if s['codec_type'] == kind] != [s['codec_name'] for s in streams if s['codec_type'] == kind]: raise ValueError('Faixas originais alteradas; resultado rejeitado.')
+    if len([s for s in result['streams'] if s['codec_type'] == 'subtitle']) != len(tracks): raise ValueError('Faixas de legenda incompletas.')
+    if abs(float(result['format']['duration']) - float(info['format']['duration'])) > 1: raise ValueError('Duração alterada; resultado rejeitado.')
+    current = video.stat()
+    if stopped.is_set() or (original.st_ino, original.st_size, original.st_mtime_ns) != (current.st_ino, current.st_size, current.st_mtime_ns): raise InterruptedError('Arquivo alterado durante processamento; resultado não publicado.')
+    originals = video.parent / '.bjorn-originals'
+    if originals.is_symlink(): raise ValueError('Pasta de originais inválida.')
+    originals.mkdir(exist_ok=True)
+    backup = originals / f'{video.stem}.before-subtitles-{original.st_ino}{video.suffix}'
+    if backup.is_symlink(): raise ValueError('Backup de legendas não pode ser link simbólico.')
+    if not backup.exists(): os.link(video, backup)
+    elif not backup.samefile(video): raise ValueError('Backup anterior conflitante; original preservado.')
+    output.replace(video)
+
+
+def transcribe(audio, output, target, source):
+    """Separate process keeps model memory and cancellation isolated from the daemon."""
+    import srt
+    from faster_whisper import WhisperModel
+    recognizer = WhisperModel('small', device='cpu', compute_type='int8', cpu_threads=4)
+    segments, info = recognizer.transcribe(str(audio), language=None if source == 'auto' else source,
+        task='translate' if target == 'en' else 'transcribe', vad_filter=True, condition_on_previous_text=False)
+    if info.language not in {'en', 'pt', 'fr', 'ja', 'zh', 'ko'}:
+        raise ValueError('Idioma detectado fora do Beta. Selecione o idioma do áudio e tente novamente.')
+    entries = []
+    for segment in segments:
+        text = segment.text.strip()
+        if text and segment.end > segment.start:
+            entries.append(srt.Subtitle(len(entries) + 1, timedelta(seconds=segment.start), timedelta(seconds=segment.end), text))
+    if not entries: raise ValueError('Nenhuma fala detectada. Verifique a trilha de áudio.')
+    output.write_text(srt.compose(entries), encoding='utf-8')
+    output.with_suffix('.json').write_text(json.dumps({'language': info.language}), encoding='utf-8')
+
+
+def generate(video, target, source, model, ffmpeg, stopped, update):
+    import pysubs2
+    if target not in {'pt', 'en'} or source not in {'auto', 'en', 'pt', 'fr', 'ja', 'zh', 'ko'}: raise ValueError('Idioma inválido.')
+    original, info = video.stat(), probe(video, ffmpeg)
+    if not any(stream['codec_type'] == 'video' for stream in info['streams']): raise ValueError('Selecione um vídeo.')
+    audio_stream = next((stream for stream in info['streams'] if stream['codec_type'] == 'audio'), None)
+    if audio_stream is None: raise ValueError('Vídeo sem áudio.')
+    with tempfile.TemporaryDirectory(prefix='.bjorn-subtitles-', dir=video.parent) as raw:
+        staging = Path(raw)
+        audio, transcript = staging / 'audio.wav', staging / 'transcript.srt'
+        update('Beta · extraindo a primeira trilha de áudio…')
+        run_process([ffmpeg, '-nostdin', '-v', 'error', '-i', str(video), '-map', '0:a:0', '-vn', '-ac', '1', '-ar', '16000', str(audio)], stopped)
+        update('Beta · Whisper: gerando falas e tempos (o primeiro uso baixa o modelo small)…')
+        run_process([sys.executable, str(Path(__file__).resolve()), '--transcribe', str(audio), str(transcript), target, source], stopped, timeout=24 * 3600)
+        detected = json.loads(transcript.with_suffix('.json').read_text())['language']
+        if target == 'pt' and detected != 'pt':
+            translated = staging / 'portuguese.srt'
+            translate(transcript, translated, 'Brazilian Portuguese', model, stopped, update)
+            transcript = translated
+        parsed = pysubs2.load(str(transcript), encoding='utf-8')
+        offset = round((float(audio_stream.get('start_time') or 0) - float(info['format'].get('start_time') or 0)) * 1000)
+        parsed.shift(ms=offset)
+        for event in parsed:
+            event.start = max(0, event.start)
+        duration_ms = float(info['format']['duration']) * 1000
+        if not parsed or any(event.start < 0 or event.end <= event.start or event.end > duration_ms + 2000 for event in parsed):
+            raise ValueError('Geração produziu tempos inválidos; original preservado.')
+        parsed.save(str(transcript), encoding='utf-8', format_='srt')
+        priority = 0 if target == 'pt' else 1
+        sidecar = video.with_name(video.stem + '.generated.' + target + '.srt')
+        if sidecar.is_symlink() or (sidecar.exists() and not sidecar.is_file()): raise ValueError('Destino da legenda inválido.')
+        embed(video, [(priority, transcript)], {priority: 'gerada por IA · Beta'}, staging, original, info, ffmpeg, stopped, update)
+        transcript.replace(sidecar)
+    return 'Legenda ' + ('em português' if target == 'pt' else 'em inglês') + ' gerada e embutida · Beta. Revise antes de usar.'
+
+
+if __name__ == '__main__' and len(sys.argv) == 6 and sys.argv[1] == '--transcribe':
+    transcribe(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4], sys.argv[5])

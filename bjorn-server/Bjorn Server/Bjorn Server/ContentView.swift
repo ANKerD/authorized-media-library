@@ -24,6 +24,7 @@ private struct Status: Decodable {
 
 private struct SubtitleRuntime: Decodable {
     var available = false
+    var generation_available: Bool? = false
     var dependencies = false
     var models: [String] = []
     var status = "Desativado"
@@ -222,6 +223,11 @@ private final class ServerModel: ObservableObject {
     }
     func restart() async { await work("Reiniciando daemon…") { let _: Restart = try await request("restart", method: "POST"); try await Task.sleep(for: .seconds(1)) } }
     func searchSubtitles(_ item: LibraryItem) async { await work("Solicitando legendas…") { let _: [String: Bool] = try await request("subtitles/search", method: "POST", body: try JSONEncoder().encode(["path": item.path])) } }
+    func generateSubtitles(_ item: LibraryItem, target: String, source: String) async {
+        await work("Solicitando geração de legenda · Beta…") {
+            let _: [String: Bool] = try await request("subtitles/generate", method: "POST", body: try JSONEncoder().encode(["path": item.path, "target": target, "source": source]))
+        }
+    }
     var needsResolution: Bool { mediaKind == "video" && URL(string: youtubeURL)?.scheme != "magnet" && URL(string: youtubeURL)?.pathExtension.lowercased() != "torrent" }
     func download() async {
         if needsResolution && selectedHeight == nil {
@@ -324,6 +330,9 @@ struct ContentView: View {
     @State private var renamedFileName = ""
     @State private var folderSearch = ""
     @State private var dlqRemoval: String?
+    @State private var subtitleVideo: LibraryItem?
+    @State private var subtitleTarget = "pt"
+    @State private var subtitleSource = "auto"
     @FocusState private var editingConfiguration: Bool
 
     private var filteredLibraryItems: [LibraryItem] {
@@ -348,6 +357,48 @@ struct ContentView: View {
             .background(.quaternary.opacity(0.3))
         }
         .frame(minWidth: 1060, minHeight: 720)
+        .sheet(item: $subtitleVideo) { item in
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Text("Gerar legenda").font(.title2.weight(.semibold))
+                    Text("Beta").font(.caption.weight(.semibold)).padding(.horizontal, 8).padding(.vertical, 4).background(.orange.opacity(0.15), in: Capsule())
+                }
+                Text(item.name).lineLimit(2).foregroundStyle(.secondary)
+                Form {
+                    Picker("Idioma do áudio", selection: $subtitleSource) {
+                        Text("Detectar automaticamente").tag("auto")
+                        Text("Português").tag("pt")
+                        Text("Inglês").tag("en")
+                        Text("Francês").tag("fr")
+                        Text("Japonês").tag("ja")
+                        Text("Chinês").tag("zh")
+                        Text("Coreano").tag("ko")
+                    }
+                    Picker("Gerar legenda em", selection: $subtitleTarget) {
+                        Text("Português").tag("pt")
+                        Text("Inglês").tag("en")
+                    }
+                }
+                Text("Analisa a primeira trilha de áudio, não as imagens. Gera um arquivo SRT e embute uma nova faixa sem remover legendas existentes. Pode errar falas, tradução e tempos.")
+                    .font(.callout).foregroundStyle(.secondary)
+                Text("Processamento local. No primeiro uso, baixa o modelo Whisper small (cerca de 500 MB). Vídeos longos podem demorar. Português usa o modelo Ollama selecionado para tradução.")
+                    .font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Spacer()
+                    Button("Cancelar", role: .cancel) { subtitleVideo = nil }.keyboardShortcut(.cancelAction)
+                    Button("Gerar legenda") {
+                        let target = subtitleTarget, source = subtitleSource
+                        subtitleVideo = nil
+                        Task { await model.generateSubtitles(item, target: target, source: source) }
+                    }
+                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    .disabled(subtitleTarget == "pt" && !model.subtitles.models.contains(model.configuration.ollama_model))
+                }
+                if subtitleTarget == "pt" && !model.subtitles.models.contains(model.configuration.ollama_model) {
+                    Text("Inicie o Ollama com o modelo selecionado para gerar em português.").font(.caption).foregroundStyle(.orange)
+                }
+            }.padding(24).frame(width: 500)
+        }
         .alert("Bjorn Server", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) { Button("OK", role: .cancel) {} } message: { Text(model.error ?? "") }
         .alert("Nova pasta", isPresented: $isCreatingFolder) {
             TextField("Nome", text: $newFolderName)
@@ -437,7 +488,15 @@ struct ContentView: View {
                         if !model.subtitles.models.contains(model.configuration.ollama_model) { Text(model.configuration.ollama_model).tag(model.configuration.ollama_model) }
                         ForEach(model.subtitles.models, id: \.self) { Text($0).tag($0) }
                     }.disabled(model.subtitles.models.isEmpty || model.isWorking)
-                    Text(model.subtitles.available ? model.subtitles.status : "Indisponível: inicie o Ollama com um modelo instalado e instale requirements-subtitles.txt no runtime.")
+                    Text(model.subtitles.status)
+                        .font(.caption).foregroundStyle(.secondary)
+                    if !model.subtitles.available {
+                        Text("Busca indisponível: verifique Ollama e requirements-subtitles.txt.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Label("Geração de legendas · Beta", systemImage: "waveform")
+                        .font(.subheadline.weight(.semibold))
+                    Text(model.subtitles.generation_available == true ? "Clique com o botão direito no vídeo → Gerar legenda · Beta. Saída em português ou inglês." : "Geração indisponível: instale requirements-subtitles.txt no runtime.")
                         .font(.caption).foregroundStyle(.secondary)
                     Text("Para buscar, clique com o botão direito em um vídeo e escolha Buscar legendas. Português e inglês são sincronizados e embutidos no arquivo; o original é preservado.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -717,6 +776,10 @@ struct ContentView: View {
                         if !item.isFolder, ["mp4", "mov", "m4v"].contains(URL(fileURLWithPath: item.path).pathExtension.lowercased()) {
                             Button("Buscar legendas · português e inglês", systemImage: "captions.bubble") { Task { await model.searchSubtitles(item) } }
                                 .disabled(!model.subtitles.available || item.processing_state != "ready" || model.isWorking)
+                            Button("Gerar legenda · Beta…", systemImage: "waveform") {
+                                subtitleSource = "auto"; subtitleTarget = "pt"; subtitleVideo = item
+                            }
+                            .disabled(model.subtitles.generation_available != true || item.processing_state != "ready" || model.isWorking)
                         }
                         Button("Renomear", systemImage: "pencil") { renamedFileName = item.name; itemToRename = item }
                         Button("Mover para a Lixeira", systemImage: "trash", role: .destructive) {

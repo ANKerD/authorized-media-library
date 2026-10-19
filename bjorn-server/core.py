@@ -101,6 +101,10 @@ def sync_database(root: Path):
     connection.execute("CREATE TABLE IF NOT EXISTS subtitle_jobs(path TEXT PRIMARY KEY,signature TEXT NOT NULL,state TEXT NOT NULL,error TEXT NOT NULL DEFAULT '',requested INTEGER NOT NULL DEFAULT 0)")
     if 'requested' not in {row[1] for row in connection.execute('PRAGMA table_info(subtitle_jobs)')}:
         connection.execute('ALTER TABLE subtitle_jobs ADD COLUMN requested INTEGER NOT NULL DEFAULT 0')
+    subtitle_columns = {row[1] for row in connection.execute('PRAGMA table_info(subtitle_jobs)')}
+    for column, default in (('task', 'search'), ('target', 'pt'), ('source', 'auto')):
+        if column not in subtitle_columns:
+            connection.execute(f"ALTER TABLE subtitle_jobs ADD COLUMN {column} TEXT NOT NULL DEFAULT '{default}'")
     try:
         with connection: yield connection
     finally: connection.close()
