@@ -417,7 +417,6 @@ struct ContentView: View {
             List {
                 if let player, let item = playingItem {
                     playerSection(player, item)
-                        .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                 }
                 if !folderPath.isEmpty { breadcrumb }
                 let folderID = folderPath.last?.id
@@ -433,6 +432,12 @@ struct ContentView: View {
                 }
             }
             .listStyle(.plain)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let player, playingItem != nil {
+                    pinnedPlayer(player)
+                        .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                }
+            }
             .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: player != nil && playingItem != nil)
             #if os(iOS)
             .overlay(alignment: .leading) {
@@ -587,15 +592,10 @@ struct ContentView: View {
         .presentationDetents([.medium])
     }
 
-    @ViewBuilder
-    private func playerSection(_ player: AVPlayer, _ item: MediaItem) -> some View {
-        Section {
+    private func pinnedPlayer(_ player: AVPlayer) -> some View {
+        Group {
             if airPlayRouteActive {
                 VideoSurface(player: player, nativeControls: true)
-                    .aspectRatio(16 / 9, contentMode: .fit)
-                    .listRowInsets(EdgeInsets())
-                    .listRowSeparator(.hidden)
-                playlistButton()
             } else {
                 ZStack(alignment: .bottom) {
                     VideoPlayer(player: player)
@@ -604,11 +604,16 @@ struct ContentView: View {
                     if playbackDuration > 0 { playbackTimeline(player).padding(.horizontal).padding(.bottom, 4) }
                     #endif
                 }
-                .aspectRatio(16 / 9, contentMode: .fit)
-                .listRowInsets(EdgeInsets())
-                .listRowSeparator(.hidden)
-                if item.content_type.hasPrefix("audio/") { playlistButton() }
             }
+        }
+        .aspectRatio(16 / 9, contentMode: .fit)
+        .background(.black)
+        .clipped()
+    }
+
+    private func playerSection(_ player: AVPlayer, _ item: MediaItem) -> some View {
+        Section {
+            if airPlayRouteActive || item.content_type.hasPrefix("audio/") { playlistButton() }
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .top) {
                     Text(item.title).font(.title3.weight(.semibold)).lineLimit(2)
