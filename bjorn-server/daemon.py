@@ -1,5 +1,6 @@
 import json
 import sqlite3
+import hashlib
 import os
 import re
 import shutil
@@ -76,6 +77,7 @@ class BjornDaemon:
     def __init__(self):
         self.lock = threading.RLock()
         self.process: subprocess.Popen | None = None
+        self.torrent_process: subprocess.Popen | None = None
         self.download_status = ""
         self.download_state = {"state": "idle", "url": "", "message": ""}
         self.library_revision = 0
@@ -107,6 +109,10 @@ class BjornDaemon:
 
     def stop(self):
         with self.lock:
+            if self.torrent_process and self.torrent_process.poll() is None:
+                self.torrent_process.terminate()
+                try: self.torrent_process.wait(timeout=10)
+                except subprocess.TimeoutExpired: self.torrent_process.kill(); self.torrent_process.wait()
             self.watch_stop.set()
             self.watch_thread = None
             self.supervisor_stop.set()
@@ -310,6 +316,14 @@ class BjornDaemon:
     @staticmethod
     def import_url(url):
         parsed = urlparse(url)
+        if parsed.scheme == 'magnet':
+            hashes = parse_qs(parsed.query).get('xt', [])
+            if not any(re.fullmatch(r'urn:btih:([a-fA-F0-9]{40}|[A-Z2-7a-z]{32})', value) for value in hashes):
+                raise ValueError("Informe um magnet com infohash BitTorrent v1 válido.")
+            return url
+        if parsed.scheme in {'http', 'https'} and parsed.hostname and parsed.path.lower().endswith('.torrent'):
+            if parsed.username or parsed.password: raise ValueError("Não inclua credenciais na URL do torrent.")
+            return parsed._replace(fragment='').geturl()
         if parsed.scheme != "https" or parsed.hostname not in YOUTUBE_HOSTS:
             raise ValueError("Informe um link HTTPS do YouTube.")
         query = parse_qs(parsed.query)
@@ -503,12 +517,18 @@ class BjornDaemon:
         settings = self.settings()
         root = Path(settings.get("root_path", "")).expanduser()
         parsed = urlparse(url)
+        torrent = parsed.scheme == 'magnet' or parsed.path.lower().endswith('.torrent')
+        if torrent: url = self.import_url(url)
         if media_kind not in {"video", "podcast", "music", "document"}: raise ValueError("Escolha vídeo, música, podcast ou documento.")
-        if not root.is_dir() or parsed.scheme != "https" or not parsed.hostname:
+        if not root.is_dir() or (not torrent and (parsed.scheme != "https" or not parsed.hostname)):
             raise ValueError("Escolha uma pasta de mídia e informe uma URL HTTPS.")
-        if media_kind != "document" and parsed.hostname not in YOUTUBE_HOSTS:
+        if not torrent and media_kind != "document" and parsed.hostname not in YOUTUBE_HOSTS:
             raise ValueError("Escolha uma pasta de mídia e informe uma URL HTTPS do YouTube.")
         if self.download_state["state"] in {"prefetching", "downloading"}: raise ValueError("Já há um download em andamento.")
+        if torrent:
+            self.download_state = {"state": "downloading", "url": url, "media_kind": media_kind, "message": "Obtendo torrent e procurando peers…", "progress": 0, "logs": []}
+            threading.Thread(target=self._download_torrent, args=(root, url, media_kind), daemon=True).start()
+            return
         if shared:
             destination = (root / "Shared").resolve()
             if not destination.is_relative_to(root.resolve()): raise ValueError("Pasta Shared fora da biblioteca.")
@@ -524,6 +544,60 @@ class BjornDaemon:
         try: self._download(*arguments)
         except Exception as error:
             self.download_state |= {"state": "failed", "error": str(error), "message": str(error)}
+
+    def _download_torrent(self, root: Path, url: str, media_kind: str):
+        root = root.resolve()
+        state = self.download_state
+        try:
+            binary = shutil.which('aria2c') or next((str(path) for path in (Path('/opt/homebrew/bin/aria2c'), Path('/usr/local/bin/aria2c')) if path.is_file()), None)
+            if not binary: raise ValueError("Instale aria2 para baixar torrents: brew install aria2")
+            key = hashlib.sha256(url.encode()).hexdigest()
+            staging = (root / '.bjorn-torrents' / key).resolve()
+            if not staging.is_relative_to(root.resolve()): raise ValueError("Pasta de torrent fora da biblioteca.")
+            staging.mkdir(parents=True, exist_ok=True)
+            source = url
+            if urlparse(url).scheme != 'magnet':
+                descriptor = staging / '.source.torrent'
+                if descriptor.is_symlink(): raise ValueError("Metadados do torrent não podem ser um link simbólico.")
+                if not descriptor.exists():
+                    with urlopen(url, timeout=30) as response: metadata = response.read(8_388_609)
+                    if len(metadata) > 8_388_608: raise ValueError("Arquivo .torrent maior que 8 MB.")
+                    descriptor.write_bytes(metadata)
+                source = str(descriptor)
+            command = [binary, '--dir=' + str(staging), '--seed-time=0', '--summary-interval=1', '--enable-color=false', '--console-log-level=warn', '--download-result=hide', '--auto-file-renaming=false', '--allow-overwrite=false', '--continue=true', '--max-tries=3', '--retry-wait=10', '--bt-stop-timeout=180', '--', source]
+            with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1) as process:
+                self.torrent_process = process
+                for raw in process.stdout or []:
+                    line = raw.strip()
+                    logs = state.setdefault('logs', [])
+                    logs.append(line); del logs[:-120]
+                    if match := re.search(r'\((\d+)%\)', line):
+                        state |= {'progress': min(99, int(match[1])), 'message': line}
+                    if self.supervisor_stop.is_set():
+                        process.terminate()
+                        raise ValueError("Torrent interrompido; os arquivos parciais foram preservados para retomar.")
+                if process.wait(): raise ValueError("O torrent falhou. Confira peers e os logs; o download pode ser retomado.")
+            files = [path for path in staging.rglob('*') if path.is_file() and not path.name.endswith(('.aria2', '.torrent'))]
+            if not files: raise ValueError("O torrent não produziu arquivos.")
+            if any(path.is_symlink() or not path.resolve().is_relative_to(staging) for path in staging.rglob('*')): raise ValueError("Torrent contém caminho ou link simbólico inválido.")
+            target = (root / 'Torrents' / key[:12]).resolve()
+            if not target.is_relative_to(root.resolve()): raise ValueError("Destino de torrent fora da biblioteca.")
+            for path in files:
+                destination = target / path.relative_to(staging)
+                if destination.exists(): raise ValueError("O arquivo já existe no destino; não será sobrescrito.")
+            target.parent.mkdir(exist_ok=True)
+            target.mkdir(exist_ok=True)
+            for path in files:
+                destination = target / path.relative_to(staging)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(path), destination)
+            if media_kind in {'music', 'podcast'}: self.set_folder_media_kind(root, target, media_kind)
+            self.library_revision += 1
+            self.download_status = "Torrent concluído."
+            state |= {'state': 'completed', 'progress': 100, 'message': self.download_status, 'folder': str(target.relative_to(root))}
+        except Exception as error:
+            self.download_status = str(error)
+            state |= {'state': 'failed', 'error': str(error), 'message': str(error)}
 
     def _download_document(self, root: Path, url: str, media_kind: str):
         temporary = None
@@ -789,7 +863,10 @@ def stop():
 def download(payload: DownloadInput):
     try:
         with daemon.lock:
-            daemon.download(payload.url, payload.media_kind, payload.include_video, payload.shared)
+            parsed = urlparse(payload.url)
+            if parsed.scheme == 'magnet' or parsed.path.lower().endswith('.torrent'):
+                daemon.enqueue_import(SharedImportInput(url=payload.url))
+            else: daemon.download(payload.url, payload.media_kind, payload.include_video, payload.shared)
         return daemon.status()
     except ValueError as error:
         raise HTTPException(422, str(error))

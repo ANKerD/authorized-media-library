@@ -134,14 +134,11 @@ def create_app(settings: Settings) -> FastAPI:
         id: UUID = Field(default_factory=uuid4)
         url: str = Field(max_length=2048)
 
+    @app.post("/api/import", status_code=202)
     @app.post("/api/import/youtube", status_code=202)
     async def import_youtube(payload: YouTubeImport):
-        from urllib.parse import urlparse
         from urllib.request import Request, urlopen
         from urllib.error import HTTPError, URLError
-        parsed = urlparse(payload.url)
-        if parsed.scheme != "https" or parsed.hostname not in {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}:
-            raise HTTPException(422, "Informe um link HTTPS do YouTube.")
         def submit():
             request = Request("http://127.0.0.1:8082/api/admin/imports", data=json.dumps({"id": str(payload.id), "url": payload.url}).encode(), headers={"Content-Type": "application/json"})
             try:

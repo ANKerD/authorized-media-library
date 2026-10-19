@@ -4,7 +4,7 @@ chrome.runtime.onInstalled.addListener(() => {
       id: "send-bjorn",
       title: "Enviar ao Bjorn Server",
       contexts: ["link"],
-      targetUrlPatterns: ["https://*.youtube.com/watch*", "https://*.youtube.com/playlist*", "https://*.youtube.com/shorts/*", "https://*.youtube.com/live/*", "https://youtu.be/*"]
+      targetUrlPatterns: ["https://*.youtube.com/watch*", "https://*.youtube.com/playlist*", "https://*.youtube.com/shorts/*", "https://*.youtube.com/live/*", "https://youtu.be/*", "*://*/*.torrent*"]
     });
   });
 });
@@ -13,14 +13,15 @@ async function sendYouTube(link) {
   let result;
   try {
     const url = new URL(link);
+    const torrent = url.protocol === "magnet:" ? url.searchParams.getAll("xt").some(value => /^urn:btih:([a-f\d]{40}|[a-z2-7]{32})$/i.test(value)) : ["http:", "https:"].includes(url.protocol) && url.pathname.toLowerCase().endsWith(".torrent");
     const isVideo = url.hostname === "youtu.be" ? url.pathname.length > 1 : (url.pathname === "/watch" && url.searchParams.get("v")) || (url.pathname === "/playlist" && url.searchParams.get("list")) || /^\/(shorts|live)\/[^/]+/.test(url.pathname);
-    if (url.protocol !== "https:" || !["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"].includes(url.hostname) || url.username || url.password || !isVideo) throw new Error("Escolha um link de vídeo ou playlist do YouTube.");
+    if (url.username || url.password || (!torrent && (url.protocol !== "https:" || !["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"].includes(url.hostname) || !isVideo))) throw new Error("Escolha YouTube, magnet ou URL de arquivo .torrent.");
     const { server } = await chrome.storage.local.get("server");
     if (!server) throw new Error("Abra a extensão e configure o servidor antes de enviar pelo clique direito.");
     const endpoint = new URL(server);
     const allowed = await chrome.permissions.contains({ origins: [`${endpoint.protocol}//${endpoint.hostname}/*`] });
     if (!allowed) throw new Error("Abra a extensão e autorize o acesso ao servidor antes de enviar pelo clique direito.");
-    const response = await fetch(`${server}/api/import/youtube`, {
+    const response = await fetch(`${server}/api/import`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: crypto.randomUUID(), url: url.href }),

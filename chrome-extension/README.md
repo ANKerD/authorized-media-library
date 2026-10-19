@@ -1,5 +1,7 @@
 # Bjorn para Chrome
 
+Também aceita magnet colado no campo e URLs HTTP(S) de arquivo `.torrent`. Links `.torrent` têm envio por clique direito; para magnet, use o campo da extensão. O servidor precisa de aria2 (`brew install aria2`). Torrents ficam em `Torrents`, entram na fila persistente/DLQ e preservam parciais para retomada. Recarregue a extensão após atualizar.
+
 1. Abra `chrome://extensions` e ative **Modo do desenvolvedor**.
 2. Clique em **Carregar sem compactação** e selecione esta pasta `chrome-extension`.
 3. Fixe o Bjorn na barra do Chrome. Abra um vídeo ou playlist do YouTube e clique na extensão; ou cole um link no campo.

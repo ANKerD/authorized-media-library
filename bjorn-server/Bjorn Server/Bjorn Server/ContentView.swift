@@ -409,10 +409,10 @@ struct ContentView: View {
                     Toggle("Incluir vídeo", isOn: $model.includeVideo)
                         .toggleStyle(.checkbox)
                 }
-                Text(model.mediaKind == "document" ? "Link do arquivo" : "Link do vídeo ou playlist")
+                Text(model.mediaKind == "document" ? "Link do arquivo" : "Link do YouTube ou torrent")
                     .font(.subheadline.weight(.semibold))
                 HStack(spacing: 12) {
-                    TextField(model.mediaKind == "document" ? "URL direta do arquivo PDF, EPUB, CBZ, CBR ou TXT" : "URL de vídeo ou playlist do YouTube", text: $model.youtubeURL)
+                    TextField(model.mediaKind == "document" ? "URL direta do arquivo PDF, EPUB, CBZ, CBR ou TXT" : "YouTube, magnet ou URL de arquivo .torrent", text: $model.youtubeURL)
                         .textFieldStyle(.plain)
                         .font(.body)
                         .padding(12)

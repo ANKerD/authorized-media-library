@@ -225,7 +225,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
                         shared.serverID = nextRoutes.keys.sorted().first
                         try SharedImports.save(shared)
                     }
-                    guard let serverID = shared.serverID, let route = nextRoutes[serverID], let url = URL(string: route.base + "/api/import/youtube") else { continue }
+                    guard let serverID = shared.serverID, let route = nextRoutes[serverID], let url = URL(string: route.base + "/api/import") else { continue }
                     var request = URLRequest(url: url, timeoutInterval: 15)
                     request.httpMethod = "POST"
                     request.setValue("application/json", forHTTPHeaderField: "Content-Type")

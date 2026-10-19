@@ -78,7 +78,9 @@ Logs e última instalação confirmada: `dist/mobile-renewal/`. Instalação do 
 
 Tailscale mantém o acesso ao Bjorn Server, mas não substitui pareamento Apple nem garante instalação remota. Mac precisa estar ligado e com sessão iniciada, acesso à Apple e ao iPhone pareado; bloqueio do aparelho ou sessão Apple vencida pode exigir intervenção. Viagens sem contato com o Mac por mais de sete dias continuam sujeitas à expiração da conta gratuita. Confira as datas dos perfis no log antes de viajar.
 
-## Compartilhar links do YouTube
+## Compartilhar links do YouTube e torrents
+
+Também aceita magnet BitTorrent v1 (`urn:btih`) e URLs HTTP(S) terminando em `.torrent`. Envie pelo menu Compartilhar do celular ou pelo campo de link do Bjorn Server. Torrents entram na mesma fila persistente, com tentativas e DLQ; não são executados como links do YouTube. Requer `aria2c` no Mac (`brew install aria2`). O destino é `Torrents/<identificador>/<arquivos do torrent>`. A transferência ocorre numa pasta oculta e só publica arquivos concluídos. Interrupções preservam os dados parciais para retomada. Não sobrescreve arquivos existentes nem executa conteúdo baixado. Upload aos peers pode ocorrer durante a transferência; seeding após conclusão fica desabilitado. Use apenas conteúdo que você tem autorização para distribuir/baixar. O suporte de aria2 a magnets é v1, não v2 puro.
 
 No YouTube, Brave ou Safari, use Compartilhar → Bjorn (ative em Mais se necessário). A extensão mostra o link recebido, sem campo de texto ou configuração de servidor. Toque em “Adicionar à fila” para confirmar; depois ela grava o link na caixa de saída compartilhada com o Mobile e mostra sucesso ou erro, sem fechar automaticamente. Não depende de rede para receber o link. Usa Keychain Sharing no grupo padrão do Mobile; cada pedido tem UUID próprio, sem sobrescrever os demais. App e extensão devem ser assinados com o mesmo grupo de acesso.
 

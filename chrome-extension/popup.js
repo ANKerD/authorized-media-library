@@ -25,9 +25,6 @@ form.addEventListener("submit", async event => {
   button.disabled = true;
   try {
     const url = new URL(link.value.trim());
-    const hosts = ["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"];
-    const isVideo = url.hostname === "youtu.be" ? url.pathname.length > 1 : (url.pathname === "/watch" && url.searchParams.has("v")) || (url.pathname === "/playlist" && url.searchParams.has("list")) || /^\/(shorts|live)\/[^/]+/.test(url.pathname);
-    if (url.protocol !== "https:" || !hosts.includes(url.hostname) || url.username || url.password || !isVideo) throw new Error("Informe um link de vídeo ou playlist do YouTube.");
     const server = new URL(serverField.value.trim());
     if (!["http:", "https:"].includes(server.protocol) || server.username || server.password || server.pathname !== "/" || server.search || server.hash) throw new Error("Informe apenas o endereço do servidor e a porta, sem caminhos ou credenciais.");
     const granted = await chrome.permissions.request({ origins: [`${server.protocol}//${server.hostname}/*`] });

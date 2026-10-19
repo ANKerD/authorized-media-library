@@ -43,23 +43,23 @@ final class ShareViewController: UIViewController {
         Task { await receiveLink() }
     }
     private func receiveLink() async {
-        let hosts = ["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"]
         for item in extensionContext?.inputItems as? [NSExtensionItem] ?? [] {
             for provider in item.attachments ?? [] {
                 for type in [UTType.url.identifier, UTType.plainText.identifier] where provider.hasItemConformingToTypeIdentifier(type) {
                     guard let value = try? await provider.loadItem(forTypeIdentifier: type, options: nil) else { continue }
                     let text = (value as? URL)?.absoluteString ?? (value as? String) ?? (value as? Data).flatMap { String(data: $0, encoding: .utf8) } ?? ""
                     let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
-                    guard let url = detector?.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap(\.url).first(where: { $0.scheme == "https" && hosts.contains($0.host?.lowercased() ?? "") }) else { continue }
+                    let candidates = [URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines))].compactMap { $0 } + (detector?.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap(\.url) ?? [])
+                    guard let url = candidates.first(where: SharedImports.supports) else { continue }
                     receivedURL = url.absoluteString
                     preview.text = receivedURL
-                    message.text = "Adicionar este link à fila? Vídeos ficam em Shared; playlists, em uma subpasta."
+                    message.text = "Adicionar este link à fila? YouTube fica em Shared; torrents, em Torrents."
                     done.isEnabled = true
                     return
                 }
             }
         }
-        message.text = "Nenhum link do YouTube encontrado. Compartilhe um vídeo ou playlist."
+        message.text = "Nenhum link compatível encontrado. Compartilhe YouTube, magnet ou URL de arquivo .torrent."
     }
 
     private func confirm() {

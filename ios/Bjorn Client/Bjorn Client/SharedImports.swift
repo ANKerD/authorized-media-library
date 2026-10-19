@@ -10,6 +10,12 @@ struct SharedImport: Codable, Identifiable {
 }
 
 enum SharedImports {
+    static func supports(_ url: URL) -> Bool {
+        if url.scheme == "magnet" { return URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains { $0.name == "xt" && $0.value?.hasPrefix("urn:btih:") == true } == true }
+        guard ["http", "https"].contains(url.scheme ?? "") else { return false }
+        if url.pathExtension.lowercased() == "torrent" { return true }
+        return url.scheme == "https" && ["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"].contains(url.host?.lowercased() ?? "")
+    }
     private static var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: "Bjorn.SharedImports",
