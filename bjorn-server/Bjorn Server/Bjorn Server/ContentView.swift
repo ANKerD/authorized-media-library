@@ -8,7 +8,6 @@ private struct Configuration: Codable {
     var control_plane_url = ""
     var tunnel_secret = ""
     var chrome_profile = ""
-    var subtitles_enabled = false
     var ollama_model = "qwen2.5:7b"
 }
 
@@ -39,7 +38,6 @@ private struct SharedImportJob: Decodable, Identifiable {
 }
 
 private struct SavedConfiguration: Decodable {
-    let subtitles_enabled: Bool?
     let ollama_model: String?
     let root_path: String
     let library_name: String
@@ -177,7 +175,6 @@ private final class ServerModel: ObservableObject {
             sharedImports = state.imports ?? []
             conversionStatus = state.conversion_status ?? ""
             subtitles = state.subtitles ?? SubtitleRuntime()
-            configuration.subtitles_enabled = state.config.subtitles_enabled ?? false
             configuration.ollama_model = state.config.ollama_model ?? "qwen2.5:7b"
             status = state.download_status.isEmpty ? (state.running ? "Biblioteca online" : "Biblioteca parada") : state.download_status
             let profiles: ChromeProfiles = try await request("chrome-profiles")
@@ -224,7 +221,7 @@ private final class ServerModel: ObservableObject {
         if error != nil { await refresh() }
     }
     func restart() async { await work("Reiniciando daemon…") { let _: Restart = try await request("restart", method: "POST"); try await Task.sleep(for: .seconds(1)) } }
-    func retrySubtitles() async { await work("Reenfileirando legendas…") { let _: [String: Bool] = try await request("subtitles/retry", method: "POST") } }
+    func searchSubtitles(_ item: LibraryItem) async { await work("Solicitando legendas…") { let _: [String: Bool] = try await request("subtitles/search", method: "POST", body: try JSONEncoder().encode(["path": item.path])) } }
     var needsResolution: Bool { mediaKind == "video" && URL(string: youtubeURL)?.scheme != "magnet" && URL(string: youtubeURL)?.pathExtension.lowercased() != "torrent" }
     func download() async {
         if needsResolution && selectedHeight == nil {
@@ -418,11 +415,6 @@ struct ContentView: View {
 
             GroupBox("Legendas locais · opcional") {
                 VStack(alignment: .leading, spacing: 10) {
-                    Toggle("Buscar português e inglês com autosync", isOn: Binding(get: { model.configuration.subtitles_enabled }, set: { enabled in
-                        model.configuration.subtitles_enabled = enabled
-                        Task { await model.saveConfiguration() }
-                    }))
-                    .disabled((!model.subtitles.available && !model.configuration.subtitles_enabled) || model.isWorking)
                     Picker("Modelo Ollama", selection: Binding(get: { model.configuration.ollama_model }, set: { name in
                         model.configuration.ollama_model = name
                         Task { await model.saveConfiguration() }
@@ -432,10 +424,8 @@ struct ContentView: View {
                     }.disabled(model.subtitles.models.isEmpty || model.isWorking)
                     Text(model.subtitles.available ? model.subtitles.status : "Indisponível: inicie o Ollama com um modelo instalado e instale requirements-subtitles.txt no runtime.")
                         .font(.caption).foregroundStyle(.secondary)
-                    Text("Busca em provedores públicos. Ollama identifica o título e traduz o idioma ausente. Sincronização e tradução rodam no Mac; preservam o original.")
+                    Text("Para buscar, clique com o botão direito em um vídeo e escolha Buscar legendas. Português e inglês são sincronizados e embutidos no arquivo; o original é preservado.")
                         .font(.caption).foregroundStyle(.secondary)
-                    Button("Tentar novamente legendas que falharam") { Task { await model.retrySubtitles() } }
-                        .disabled(!model.subtitles.available || model.isWorking)
                 }.padding(4)
             }
 
@@ -696,6 +686,10 @@ struct ContentView: View {
                     .draggable(item.path)
                     .contextMenu {
                         Button("Mostrar no Finder", systemImage: "folder") { model.showInFinder(item.path) }
+                        if !item.isFolder, ["mp4", "mov", "m4v"].contains(URL(fileURLWithPath: item.path).pathExtension.lowercased()) {
+                            Button("Buscar legendas · português e inglês", systemImage: "captions.bubble") { Task { await model.searchSubtitles(item) } }
+                                .disabled(!model.subtitles.available || item.processing_state != "ready" || model.isWorking)
+                        }
                         Button("Renomear", systemImage: "pencil") { renamedFileName = item.name; itemToRename = item }
                         Button("Mover para a Lixeira", systemImage: "trash", role: .destructive) {
                             itemsToDelete = selectedItemPaths.contains(item.path) ? model.libraryItems.filter { selectedItemPaths.contains($0.path) } : [item]

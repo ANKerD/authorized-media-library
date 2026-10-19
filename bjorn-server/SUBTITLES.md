@@ -1,6 +1,7 @@
 # Legendas locais opcionais
 
-A opção **Legendas locais** do Bjorn Server fica desativada por padrão.
+A busca ocorre somente pelo menu de clique direito de um vídeo pronto:
+**Buscar legendas · português e inglês**. Não há varredura automática da biblioteca.
 Ela exige Ollama ativo em `127.0.0.1:11434`, um modelo já instalado e as
 dependências opcionais no Python usado pelo daemon:
 
@@ -8,7 +9,7 @@ dependências opcionais no Python usado pelo daemon:
 dist/bjorn-server/runtime/.venv/bin/python -m pip install -r bjorn-server/requirements-subtitles.txt
 ```
 
-Selecione um modelo instalado, como `qwen2.5:7b`, e ative a opção no servidor.
+Selecione um modelo instalado, como `qwen2.5:7b`, nas configurações do servidor.
 Sem Ollama ou sem as dependências, o processamento não começa. Não há download
 automático de modelos nem chamadas a modelos pagos.
 
@@ -28,5 +29,8 @@ necessariamente legendas feitas para uma edição diferente do filme.
 
 O arquivo final mantém as trilhas originais, sem reencodar áudio ou vídeo, e
 inclui as novas legendas, com português antes de inglês. O original é retido
-em `.bjorn-originals`; a publicação é atômica. Falhas ficam registradas no
-SQLite da biblioteca e podem ser reenviadas pelo botão de tentar novamente.
+em `.bjorn-originals`; a publicação é atômica. As legendas são faixas internas
+selecionáveis pelos leitores, não texto gravado sobre a imagem. Falhas ficam
+registradas no SQLite da biblioteca; para tentar novamente, use o mesmo menu
+do vídeo. Pedidos manuais interrompidos retomam após reiniciar o daemon; registros
+da antiga varredura automática não geram novas buscas.

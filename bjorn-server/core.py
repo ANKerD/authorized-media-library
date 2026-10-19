@@ -98,6 +98,9 @@ def sync_database(root: Path):
     columns = {row[1] for row in connection.execute('PRAGMA table_info(shared_imports)')}
     if 'media_kind' not in columns: connection.execute("ALTER TABLE shared_imports ADD COLUMN media_kind TEXT NOT NULL DEFAULT 'video'")
     if 'max_height' not in columns: connection.execute('ALTER TABLE shared_imports ADD COLUMN max_height INTEGER')
+    connection.execute("CREATE TABLE IF NOT EXISTS subtitle_jobs(path TEXT PRIMARY KEY,signature TEXT NOT NULL,state TEXT NOT NULL,error TEXT NOT NULL DEFAULT '',requested INTEGER NOT NULL DEFAULT 0)")
+    if 'requested' not in {row[1] for row in connection.execute('PRAGMA table_info(subtitle_jobs)')}:
+        connection.execute('ALTER TABLE subtitle_jobs ADD COLUMN requested INTEGER NOT NULL DEFAULT 0')
     try:
         with connection: yield connection
     finally: connection.close()
