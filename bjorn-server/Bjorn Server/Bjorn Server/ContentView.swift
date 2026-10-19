@@ -150,6 +150,10 @@ private final class ServerModel: ObservableObject {
 
     init() {
         Task {
+            let settings = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Bjorn Server/settings.json")
+            if let data = try? Data(contentsOf: settings), let saved = try? JSONDecoder().decode(SavedConfiguration.self, from: data), !saved.root_path.isEmpty {
+                configuration.root_path = saved.root_path
+            }
             let runtime = BjornRuntime.directory
             let agent = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents/com.andisodantas.bjorn-server.plist")
             let outdated = runtimeFiles.contains { file in
@@ -211,7 +215,7 @@ private final class ServerModel: ObservableObject {
     func saveConfiguration() async {
         await checkDiskAccess()
         guard diskAccess != false else {
-            error = "Conceda Acesso Total ao Disco ao runtime do Bjorn Server antes de iniciar a biblioteca."
+            error = "Clique em Autorizar pasta e selecione a pasta da biblioteca. Se o macOS continuar bloqueando o daemon, confira Arquivos e Pastas nos Ajustes de Privacidade e Segurança."
             return
         }
         await work("Salvando biblioteca…") { let _: Status = try await request("config", method: "PUT", body: try JSONEncoder().encode(configuration)) }
@@ -631,6 +635,11 @@ struct ContentView: View {
             }
         }
         .task {
+            if !model.configuration.root_path.isEmpty {
+                // Trigger the native permission prompt after the window is visible.
+                do { _ = try FileManager.default.contentsOfDirectory(atPath: model.configuration.root_path) }
+                catch { model.status = "Autorize a pasta da biblioteca em Acesso aos arquivos." }
+            }
             while !Task.isCancelled {
                 await model.refresh()
                 try? await Task.sleep(for: .seconds(2))
@@ -646,13 +655,19 @@ struct ContentView: View {
                     .font(.title2)
                     .foregroundStyle(model.diskAccess == true ? .green : .orange)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(model.diskAccess == true ? "Acesso ao disco confirmado" : "Acesso Total ao Disco é necessário")
+                    Text(model.diskAccess == true ? "Acesso à pasta confirmado" : "Autorize a pasta da biblioteca")
                         .fontWeight(.semibold)
-                    Text(model.diskAccess == true ? "O daemon consegue ler a pasta selecionada." : "Use o botão + na tela do macOS para adicionar Bjorn Server e ative a permissão.")
+                    Text(model.diskAccess == true ? "O daemon consegue ler a pasta selecionada." : "Selecione a pasta e confirme o acesso no macOS. A autorização é mantida pelo sistema; não é necessária a cada download.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 }
-                Button("Abrir permissões") { openDiskAccess() }
+                Button("Autorizar pasta") { chooseFolder() }
+                    .buttonStyle(.borderedProminent)
+                Button("Arquivos e Pastas…") {
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")!)
+                }
+                Button("Acesso Total ao Disco…") { openDiskAccess() }
+                    .help("Alternativa se o macOS ainda impedir o acesso do daemon. Não é exigido para toda biblioteca.")
                 HStack {
                 Button("Mostrar Bjorn Server") { NSWorkspace.shared.selectFile(Bundle.main.bundleURL.path, inFileViewerRootedAtPath: "") }
                 Button { Task { await model.checkDiskAccess() } } label: { Image(systemName: "arrow.clockwise") }
@@ -831,6 +846,10 @@ struct ContentView: View {
 
     private func chooseFolder() {
         let panel = NSOpenPanel()
+        panel.title = "Autorizar pasta da biblioteca"
+        panel.prompt = "Permitir acesso"
+        panel.message = "Escolha a pasta que o Bjorn Server poderá ler e organizar, inclusive em segundo plano. O macOS mantém a autorização."
+        panel.directoryURL = model.configuration.root_path.isEmpty ? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first : URL(fileURLWithPath: model.configuration.root_path)
         panel.canChooseFiles = false; panel.canChooseDirectories = true; panel.allowsMultipleSelection = false
         if panel.runModal() == .OK {
             model.configuration.root_path = panel.url?.path ?? model.configuration.root_path
