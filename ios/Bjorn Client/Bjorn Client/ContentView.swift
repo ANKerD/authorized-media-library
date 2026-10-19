@@ -414,32 +414,35 @@ struct ContentView: View {
 
     private var library: some View {
         NavigationStack {
-            List {
-                if let player, let item = playingItem {
-                    playerSection(player, item)
-                }
-                if !folderPath.isEmpty { breadcrumb }
-                let folderID = folderPath.last?.id
-                let folders = cache.folders.filter { $0.parent_id == folderID }
-                let contents = cache.visibleItems.filter { $0.folder_id == folderID }
-                if cache.isLoading && cache.items.isEmpty {
-                    ContentUnavailableView("Carregando biblioteca", systemImage: "arrow.triangle.2.circlepath", description: Text("Conectando ao Bjorn Server…"))
-                } else if cache.connection == .offline && folders.isEmpty && contents.isEmpty {
-                    ContentUnavailableView("Sem biblioteca", systemImage: "wifi.slash", description: Text("Não foi possível conectar ao Bjorn Server e não há uma biblioteca salva neste dispositivo."))
-                } else {
-                    ForEach(folders.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) { folder in folderRow(folder) }
-                    ForEach(contents) { mediaRow($0) }
-                }
-            }
-            .listStyle(.plain)
-            .safeAreaInset(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
                 if let player, playingItem != nil {
                     pinnedPlayer(player)
                         .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                 }
+                List {
+                    if let player, let item = playingItem {
+                        playerSection(player, item)
+                    }
+                    if !folderPath.isEmpty { breadcrumb }
+                    let folderID = folderPath.last?.id
+                    let folders = cache.folders.filter { $0.parent_id == folderID }
+                    let contents = cache.visibleItems.filter { $0.folder_id == folderID }
+                    if cache.isLoading && cache.items.isEmpty {
+                        ContentUnavailableView("Carregando biblioteca", systemImage: "arrow.triangle.2.circlepath", description: Text("Conectando ao Bjorn Server…"))
+                    } else if cache.connection == .offline && folders.isEmpty && contents.isEmpty {
+                        ContentUnavailableView("Sem biblioteca", systemImage: "wifi.slash", description: Text("Não foi possível conectar ao Bjorn Server e não há uma biblioteca salva neste dispositivo."))
+                    } else {
+                        ForEach(folders.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) { folder in folderRow(folder) }
+                        ForEach(contents) { mediaRow($0) }
+                    }
+                }
+                .listStyle(.plain)
+                .clipped()
             }
             .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: player != nil && playingItem != nil)
             #if os(iOS)
+            .toolbarBackground(Color(uiColor: .systemBackground), for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .overlay(alignment: .leading) {
                 if !folderPath.isEmpty {
                     Color.clear
