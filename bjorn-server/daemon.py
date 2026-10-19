@@ -1006,6 +1006,21 @@ def shared_imports():
     return daemon.shared_imports()
 
 
+@app.delete("/api/admin/imports/dlq")
+def clear_import_dlq():
+    with sync_database(daemon.root_path()) as db:
+        db.execute("DELETE FROM shared_imports WHERE state='dlq'")
+    return {"ok": True}
+
+
+@app.delete("/api/admin/imports/{job_id}")
+def remove_failed_import(job_id: UUID):
+    with sync_database(daemon.root_path()) as db:
+        changed = db.execute("DELETE FROM shared_imports WHERE id=? AND state='dlq'", (str(job_id),)).rowcount
+    if not changed: raise HTTPException(404, "Link não encontrado na DLQ. Atualize a lista e tente novamente.")
+    return {"ok": True}
+
+
 @app.post('/api/admin/subtitles/search')
 def search_subtitles(payload: LibraryPathInput):
     try: return daemon.request_subtitles(payload.path)

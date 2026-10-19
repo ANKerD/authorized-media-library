@@ -236,6 +236,11 @@ private final class ServerModel: ObservableObject {
     func retryShared(_ id: String) async {
         await work("Reenfileirando link…") { let _: [String: Bool] = try await request("imports/\(id)/retry", method: "POST") }
     }
+    func clearSharedDLQ(_ id: String) async {
+        await work("Removendo links da DLQ…") {
+            let _: [String: Bool] = try await request("imports/\(id)", method: "DELETE")
+        }
+    }
     func showInFinder(_ path: String) {
         let url = URL(fileURLWithPath: configuration.root_path).appendingPathComponent(path)
         NSWorkspace.shared.activateFileViewerSelecting([url])
@@ -318,6 +323,7 @@ struct ContentView: View {
     @State private var itemToRename: LibraryItem?
     @State private var renamedFileName = ""
     @State private var folderSearch = ""
+    @State private var dlqRemoval: String?
     @FocusState private var editingConfiguration: Bool
 
     private var filteredLibraryItems: [LibraryItem] {
@@ -363,6 +369,15 @@ struct ContentView: View {
                 selectedItemPaths.removeAll(); itemsToDelete = []
             }
         } message: { Text("Os itens sairão da biblioteca. Você pode recuperá-los na Lixeira do macOS.") }
+        .confirmationDialog(dlqRemoval == "dlq" ? "Limpar todos os links da DLQ?" : "Remover este link da DLQ?", isPresented: Binding(get: { dlqRemoval != nil }, set: { if !$0 { dlqRemoval = nil } }), titleVisibility: .visible) {
+            Button(dlqRemoval == "dlq" ? "Limpar toda a DLQ" : "Remover link", role: .destructive) {
+                if let target = dlqRemoval { Task { await model.clearSharedDLQ(target) } }
+                dlqRemoval = nil
+            }
+            Button("Cancelar", role: .cancel) { dlqRemoval = nil }
+        } message: {
+            Text("Remove apenas os registros com falha, sem apagar arquivos nem cancelar downloads. Esta ação não pode ser desfeita. Os links poderão ser enviados novamente.")
+        }
         .onChange(of: model.selectedFolder) { _, _ in folderSearch = ""; selectedItemPaths.removeAll(); Task { await model.refreshLibrary() } }
         .onChange(of: folderSearch) { _, _ in selectedItemPaths.formIntersection(filteredLibraryItems.map(\.path)) }
         .onChange(of: editingConfiguration) { _, editing in
@@ -491,6 +506,11 @@ struct ContentView: View {
 
             if !model.sharedImports.isEmpty {
                 DisclosureGroup("Links compartilhados · \(model.sharedImports.filter { $0.state == "dlq" }.count) na DLQ") {
+                    HStack {
+                        Spacer()
+                        Button("Limpar toda a DLQ", role: .destructive) { dlqRemoval = "dlq" }
+                            .disabled(model.isWorking || !model.sharedImports.contains { $0.state == "dlq" })
+                    }
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
                             ForEach(model.sharedImports) { job in
@@ -498,7 +518,15 @@ struct ContentView: View {
                                     Text(job.url).textSelection(.enabled).lineLimit(2)
                                     Text("\(["queued": "Na fila", "processing": "Baixando", "completed": "Concluído", "dlq": "DLQ — falhou após 3 tentativas"][job.state] ?? job.state) · \(job.attempts) tentativa(s)").font(.caption).foregroundStyle(.secondary)
                                     if !job.error.isEmpty { Text(job.error).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
-                                    if job.state == "dlq" { Button("Tentar novamente") { Task { await model.retryShared(job.id) } } }
+                                    if job.state == "dlq" {
+                                        HStack {
+                                            Button("Tentar novamente") { Task { await model.retryShared(job.id) } }
+                                            Spacer()
+                                            Button(role: .destructive) { dlqRemoval = job.id } label: {
+                                                Label("Remover da DLQ", systemImage: "trash")
+                                            }
+                                        }.disabled(model.isWorking)
+                                    }
                                 }
                             }
                         }
