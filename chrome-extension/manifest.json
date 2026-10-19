@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Bjorn — Enviar ao servidor",
+  "version": "1.0.0",
+  "description": "Envie vídeos e playlists do YouTube para sua biblioteca Bjorn.",
+  "permissions": ["activeTab", "storage"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "action": { "default_title": "Enviar ao Bjorn", "default_popup": "popup.html" },
+  "background": { "service_worker": "background.js", "type": "module" }
+}
