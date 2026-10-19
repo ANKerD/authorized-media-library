@@ -164,6 +164,7 @@ private final class ServerModel: ObservableObject {
             }
             if outdated || !FileManager.default.fileExists(atPath: agent.path) { await install() }
             else { await refresh() }
+            await checkDiskAccess()
         }
     }
 
@@ -185,7 +186,6 @@ private final class ServerModel: ObservableObject {
             status = state.download_status.isEmpty ? (state.running ? "Biblioteca online" : "Biblioteca parada") : state.download_status
             let profiles: ChromeProfiles = try await request("chrome-profiles")
             chromeProfiles = profiles.profiles
-            await checkDiskAccess()
             await refreshLibrary()
         } catch {
             status = "Daemon não instalado ou iniciando"
@@ -635,11 +635,6 @@ struct ContentView: View {
             }
         }
         .task {
-            if !model.configuration.root_path.isEmpty {
-                // Trigger the native permission prompt after the window is visible.
-                do { _ = try FileManager.default.contentsOfDirectory(atPath: model.configuration.root_path) }
-                catch { model.status = "Autorize a pasta da biblioteca em Acesso aos arquivos." }
-            }
             while !Task.isCancelled {
                 await model.refresh()
                 try? await Task.sleep(for: .seconds(2))

@@ -38,5 +38,5 @@ cat > "$PLIST" <<EOF
 EOF
 launchctl bootout "gui/$(id -u)" "$PLIST" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
-launchctl kickstart -k "gui/$(id -u)/$LABEL"
+# RunAtLoad already starts the launcher; killing it here can orphan its Python child.
 echo "Bjorn Server Daemon instalado e iniciado."
