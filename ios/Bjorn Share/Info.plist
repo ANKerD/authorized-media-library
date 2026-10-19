@@ -14,6 +14,7 @@
 <key>NSExtensionPointIdentifier</key><string>com.apple.share-services</string>
 <key>NSExtensionPrincipalClass</key><string>$(PRODUCT_MODULE_NAME).ShareViewController</string>
 <key>NSExtensionAttributes</key><dict><key>NSExtensionActivationRule</key><dict>
+<key>NSExtensionActivationDictionaryVersion</key><integer>2</integer>
 <key>NSExtensionActivationSupportsWebURLWithMaxCount</key><integer>1</integer>
 <key>NSExtensionActivationSupportsText</key><true/>
 </dict></dict></dict></dict></plist>
