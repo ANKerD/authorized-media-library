@@ -10,6 +10,7 @@ function show(result) {
 }
 
 async function load() {
+  await chrome.action.setBadgeText({ text: "" });
   const [{ server, lastSend }, [tab]] = await Promise.all([
     chrome.storage.local.get(["server", "lastSend"]),
     chrome.tabs.query({ active: true, currentWindow: true })
