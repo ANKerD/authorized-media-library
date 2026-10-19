@@ -2,6 +2,7 @@ import Foundation
 import SwiftUI
 import Combine
 import Network
+import CryptoKit
 
 struct MediaItem: Codable, Identifiable {
     let id: String
@@ -14,6 +15,7 @@ struct MediaItem: Codable, Identifiable {
     let size: Int64?
     var isAvailable: Bool?
     var processing_state: String? = nil
+    var revision: String? = nil
     var isReady: Bool { processing_state == nil || processing_state == "ready" }
 }
 
@@ -35,7 +37,64 @@ private struct PlaybackProgressInput: Encodable { let owner_id: String; let seco
 private struct DeviceDownloads: Codable { let media_ids: [String]; let configured: Bool }
 private struct DeviceDownloadsInput: Encodable { let owner_id: String; let media_ids: [String] }
 private struct DownloadRequest { let item: MediaItem; let allowsCellular: Bool; var task: URLSessionDownloadTask? = nil }
-private struct CachedFile: Codable { let id: String; let server_id: String?; let path: String; var accessedAt: Date; var completedAt: Date?; let size: Int64 }
+private struct CachedFile: Codable { let id: String; let server_id: String?; let path: String; var accessedAt: Date; var completedAt: Date?; var size: Int64; var revision: String? = nil; var pendingRevision: String? = nil }
+
+private enum SubtitleDelta {
+    struct Plan: Decodable {
+        let revision: String
+        let base_sha256: String
+        let sha256: String
+        let size: Int64
+        let operations: [Operation]
+        struct Operation: Decodable { let copy: [Int64]?; let data: String? }
+    }
+    nonisolated static func digest(_ url: URL) throws -> String {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        var hash = SHA256()
+        while let block = try file.read(upToCount: 1_048_576), !block.isEmpty { hash.update(data: block) }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+    nonisolated static func apply(_ plan: Plan, to sourceURL: URL, baseSize: Int64) throws -> URL? {
+        guard plan.size > 0, plan.sha256.count == 64 else { throw URLError(.cannotDecodeContentData) }
+        if plan.operations.isEmpty {
+            guard plan.sha256 == plan.base_sha256, plan.size == baseSize else { throw URLError(.cannotDecodeContentData) }
+            return nil
+        }
+        let available = try FileManager.default.attributesOfFileSystem(forPath: sourceURL.deletingLastPathComponent().path)[.systemFreeSize] as? NSNumber
+        guard let available, available.int64Value >= plan.size else { throw CocoaError(.fileWriteOutOfSpace) }
+        let outputURL = sourceURL.deletingLastPathComponent().appendingPathComponent(".subtitle-\(UUID().uuidString).mp4")
+        FileManager.default.createFile(atPath: outputURL.path, contents: nil)
+        var completed = false
+        defer { if !completed { try? FileManager.default.removeItem(at: outputURL) } }
+        let source = try FileHandle(forReadingFrom: sourceURL), output = try FileHandle(forWritingTo: outputURL)
+        defer { try? source.close(); try? output.close() }
+        var hash = SHA256(), written: Int64 = 0
+        func append(_ data: Data) throws {
+            written += Int64(data.count)
+            guard written <= plan.size else { throw URLError(.cannotDecodeContentData) }
+            hash.update(data: data)
+            try output.write(contentsOf: data)
+        }
+        for operation in plan.operations {
+            try Task.checkCancellation()
+            if let range = operation.copy {
+                guard operation.data == nil, range.count == 2, range[0] >= 0, range[1] > 0, range[0] <= baseSize, range[1] <= baseSize - range[0] else { throw URLError(.cannotDecodeContentData) }
+                try source.seek(toOffset: UInt64(range[0]))
+                var remaining = range[1]
+                while remaining > 0 {
+                    guard let data = try source.read(upToCount: Int(min(remaining, 1_048_576))), !data.isEmpty else { throw URLError(.cannotDecodeContentData) }
+                    try append(data); remaining -= Int64(data.count)
+                }
+            } else if let encoded = operation.data, let data = Data(base64Encoded: encoded) { try append(data) }
+            else { throw URLError(.cannotDecodeContentData) }
+        }
+        guard written == plan.size, hash.finalize().map({ String(format: "%02x", $0) }).joined() == plan.sha256 else { throw URLError(.cannotDecodeContentData) }
+        try output.synchronize()
+        completed = true
+        return outputURL
+    }
+}
 
 private struct DiscoveredServer { let id: String; let endpoint: String }
 
@@ -133,6 +192,8 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     private var downloadQueue: [DownloadRequest] = []
     private var activeDownloadIDs: Set<String> = []
     private var activeRequests: [String: DownloadRequest] = [:]
+    private var subtitleSyncTask: Task<Void, Never>?
+    private var subtitleAttempts: [String: Date] = [:]
     private let maxConcurrentDownloads = 6
 
     var activeDownloads: [MediaItem] { items.filter { activeDownloadIDs.contains($0.id) && downloads[$0.id]?.state == .downloading && localURL(for: $0) == nil } }
@@ -158,7 +219,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         // iOS can change the sandbox's absolute path when updating the app.
         if let directory = try? cacheDirectory() {
             files = files.map { file in
-                CachedFile(id: file.id, server_id: file.server_id, path: directory.appendingPathComponent(URL(fileURLWithPath: file.path).lastPathComponent).path, accessedAt: file.accessedAt, completedAt: file.completedAt, size: file.size)
+                CachedFile(id: file.id, server_id: file.server_id, path: directory.appendingPathComponent(URL(fileURLWithPath: file.path).lastPathComponent).path, accessedAt: file.accessedAt, completedAt: file.completedAt, size: file.size, revision: file.revision, pendingRevision: file.pendingRevision)
             }
             saveMetadata()
         }
@@ -215,6 +276,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             let library = LibraryResponse(server_id: "", media: catalogues.flatMap(\.media), folders: catalogues.flatMap(\.folders))
             mergeServerLibrary(library, connectedServerIDs: Set(nextRoutes.keys))
             saveLibrary()
+            syncSubtitleUpdates(allowsCellular: syncOnCellular)
             removeExpiredDownloads()
             connection = usingPrivateServer ? .web : .local
             status = "\(library.media.count) itens disponíveis"
@@ -306,8 +368,9 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
     func localURL(for item: MediaItem) -> URL? {
         guard let file = files.first(where: { $0.id == item.id }), file.size > 0,
-              item.size == nil || item.size == file.size,
-              (try? fm.attributesOfItem(atPath: file.path)[.size] as? Int64) == file.size else { return nil }
+              item.size == nil || item.size == file.size || (item.revision != nil && file.pendingRevision == item.revision),
+              let actualSize = try? fm.attributesOfItem(atPath: file.path)[.size] as? Int64,
+              actualSize == file.size || (item.revision != nil && file.pendingRevision == item.revision && actualSize == item.size) else { return nil }
         return URL(fileURLWithPath: file.path)
     }
 
@@ -466,7 +529,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
                 resourceValues.isExcludedFromBackup = true
                 try? destination.setResourceValues(resourceValues)
                 files.removeAll { $0.id == id }
-                files.append(CachedFile(id: id, server_id: items.first(where: { $0.id == id })?.server_id, path: destination.path, accessedAt: .now, completedAt: nil, size: size))
+                files.append(CachedFile(id: id, server_id: items.first(where: { $0.id == id })?.server_id, path: destination.path, accessedAt: .now, completedAt: nil, size: size, revision: items.first(where: { $0.id == id })?.revision))
                 downloads[id] = DownloadStatus(state: .downloaded, downloaded: size, expected: size)
                 saveMetadata(); status = "Arquivo salvo offline"
             } catch let error as CocoaError where error.code == .fileWriteOutOfSpace { downloads[id] = DownloadStatus(state: .failed); status = "Cota atingida — remova downloads antes de baixar outro arquivo" }
@@ -675,6 +738,49 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         for file in files where file.completedAt.map({ $0 <= deadline }) ?? false { removeCachedFile(file.id) }
         saveMetadata()
     }
+    private func syncSubtitleUpdates(allowsCellular: Bool) {
+        let pending = items.filter { item in
+            guard item.isReady, item.isAvailable != false, item.content_type.hasPrefix("video/"), ["mp4", "mov", "m4v"].contains(URL(fileURLWithPath: item.sort_key).pathExtension.lowercased()), let revision = item.revision,
+                  let index = files.firstIndex(where: { $0.id == item.id }), files[index].revision != revision,
+                  !activeDownloadIDs.contains(item.id), fm.fileExists(atPath: files[index].path) else { return false }
+            files[index].pendingRevision = revision
+            return Date().timeIntervalSince(subtitleAttempts[item.id] ?? .distantPast) > 60
+        }
+        saveMetadata()
+        guard subtitleSyncTask == nil, !pending.isEmpty else { return }
+        subtitleSyncTask = Task { [weak self] in
+            guard let self else { return }
+            defer { subtitleSyncTask = nil }
+            for item in pending {
+                guard let file = files.first(where: { $0.id == item.id }), let endpoint = endpointURL("/api/media/\(item.id)/subtitle-patch", serverID: item.server_id) else { continue }
+                subtitleAttempts[item.id] = .now
+                let local = URL(fileURLWithPath: file.path)
+                do {
+                    let sourceValues = try local.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+                    guard let sourceSize = sourceValues.fileSize.map(Int64.init), sourceSize == file.size || sourceSize == item.size else { throw URLError(.cannotDecodeContentData) }
+                    let digest = try await Task.detached(priority: .utility) { try SubtitleDelta.digest(local) }.value
+                    var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)!
+                    components.queryItems = [URLQueryItem(name: "base", value: digest), URLQueryItem(name: "size", value: String(sourceSize))]
+                    var request = URLRequest(url: components.url!, timeoutInterval: 300)
+                    request.allowsCellularAccess = allowsCellular
+                    let (data, response) = try await URLSession.shared.data(for: request)
+                    guard (response as? HTTPURLResponse)?.statusCode == 200, data.count < 64 * 1024 * 1024 else { throw URLError(.badServerResponse) }
+                    let plan = try JSONDecoder().decode(SubtitleDelta.Plan.self, from: data)
+                    guard plan.base_sha256 == digest, plan.revision == item.revision, plan.size == item.size else { throw URLError(.cannotDecodeContentData) }
+                    try makeRoom(for: max(0, plan.size - file.size))
+                    let staged = try await Task.detached(priority: .utility) { try SubtitleDelta.apply(plan, to: local, baseSize: sourceSize) }.value
+                    defer { if let staged { try? fm.removeItem(at: staged) } }
+                    guard let index = files.firstIndex(where: { $0.id == item.id && $0.path == file.path && $0.size == file.size }),
+                          let currentValues = try? local.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]), currentValues.fileSize == sourceValues.fileSize, currentValues.contentModificationDate == sourceValues.contentModificationDate else { continue }
+                    if let staged { _ = try fm.replaceItemAt(local, withItemAt: staged) }
+                    files[index].size = plan.size; files[index].revision = plan.revision; files[index].pendingRevision = nil
+                    saveMetadata()
+                    downloads[item.id] = DownloadStatus(state: .downloaded, downloaded: plan.size, expected: plan.size)
+                } catch { status = "Não foi possível atualizar as legendas de \(item.title). O vídeo local foi preservado." }
+            }
+        }
+    }
+
     private func mergeServerLibrary(_ library: LibraryResponse, connectedServerIDs: Set<String>) {
         let availableIDs = Set(library.media.map(\.id))
         let deleted = items.filter { connectedServerIDs.contains($0.server_id) && !availableIDs.contains($0.id) }

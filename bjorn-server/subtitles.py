@@ -6,10 +6,99 @@ import subprocess
 import sys
 import tempfile
 import time
+import base64
+import gzip
+import hashlib
+from glob import escape
+from collections import Counter
 from pathlib import Path
 from urllib.request import Request, urlopen
 
 from core import track_priority
+
+
+def file_revision(path):
+    stat = path.stat()
+    return f'{stat.st_ino}:{stat.st_size}:{stat.st_mtime_ns}'
+
+
+def file_digest(path):
+    digest = hashlib.sha256()
+    with path.open('rb') as source:
+        for block in iter(lambda: source.read(1048576), b''): digest.update(block)
+    return digest.hexdigest()
+
+
+def subtitle_patch(video, root, media_id, base_hash, base_size):
+    """Exact MP4 delta: existing packet bytes stay local; only new text/headers travel."""
+    revision = file_revision(video)
+    cache = root / '.bjorn-subtitle-sync' / media_id / hashlib.sha256(revision.encode()).hexdigest()
+    if not cache.resolve().is_relative_to(root.resolve()): raise ValueError('Cache de legendas fora da biblioteca.')
+    cache.mkdir(parents=True, exist_ok=True)
+    destination = cache / (base_hash + '.json.gz')
+    if destination.is_symlink(): raise ValueError('Cache de legendas inválido.')
+    if destination.exists(): return destination
+    digest = file_digest(video)
+    base = None
+    if base_hash != digest:
+        originals = video.parent / '.bjorn-originals'
+        if originals.is_symlink(): raise ValueError('Pasta de originais inválida.')
+        for candidate in root.rglob('*.before-subtitles-*' + video.suffix):
+            if candidate.parent.name == '.bjorn-originals' and not candidate.is_symlink() and candidate.resolve().is_relative_to(root.resolve()) and candidate.stat().st_size == base_size and file_digest(candidate) == base_hash:
+                base = candidate
+                break
+        if base is None: raise ValueError('A versão local não corresponde a um original preservado. O vídeo local foi mantido; nenhuma mídia foi transferida.')
+    result = {'revision': revision, 'base_sha256': base_hash, 'sha256': digest, 'size': video.stat().st_size, 'operations': []}
+    if base is not None:
+        ffmpeg = next((str(path) for path in (Path('/opt/homebrew/bin/ffmpeg'), Path('/usr/local/bin/ffmpeg')) if path.is_file()), None)
+        if not ffmpeg: raise ValueError('FFmpeg indisponível.')
+        def packets(path):
+            streams = {stream['index']: stream for stream in probe(path, ffmpeg)['streams']}
+            signatures, found = {}, []
+            command = [str(Path(ffmpeg).with_name('ffprobe')), '-v', 'error', '-show_packets', '-show_data_hash', 'sha256', '-show_entries', 'packet=stream_index,pos,size,data_hash', '-of', 'compact=p=0', str(path)]
+            with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as process:
+                for line in process.stdout:
+                    values = dict(field.split('=', 1) for field in line.strip().split('|') if '=' in field)
+                    if 'data_hash' not in values or not values.get('pos', '').isdigit(): continue
+                    index, position, size = int(values['stream_index']), int(values['pos']), int(values['size'])
+                    digest = values['data_hash'].removeprefix('SHA256:')
+                    signatures.setdefault(index, hashlib.sha256()).update(bytes.fromhex(digest) + size.to_bytes(8, 'big'))
+                    found.append((position, size, digest))
+                if process.wait(): raise ValueError('Não foi possível conferir os pacotes do vídeo.')
+            av = [(stream['codec_type'], stream['codec_name'], signatures[index].hexdigest()) for index, stream in streams.items() if stream['codec_type'] in {'video', 'audio'} and index in signatures]
+            captions = [signatures[index].hexdigest() for index, stream in streams.items() if stream['codec_type'] == 'subtitle' and index in signatures]
+            return sorted(found), av, captions
+        previous, old_av, old_text = packets(base)
+        current, new_av, new_text = packets(video)
+        if old_av != new_av or Counter(old_text) - Counter(new_text):
+            raise ValueError('A mudança não contém apenas legendas adicionais. O vídeo local foi mantido.')
+        offsets = {(digest, size): position for position, size, digest in previous}
+        literal_bytes, cursor = 0, 0
+        operations = result['operations']
+        with video.open('rb') as source:
+            def literal(start, length):
+                nonlocal literal_bytes
+                if not length: return
+                literal_bytes += length
+                if literal_bytes > 32 * 1024 * 1024: raise ValueError('Atualização de legendas maior que 32 MB; vídeo local preservado.')
+                source.seek(start)
+                operations.append({'data': base64.b64encode(source.read(length)).decode('ascii')})
+            for position, size, digest in current:
+                if position < cursor: raise ValueError('Pacotes MP4 sobrepostos; atualização recusada.')
+                literal(cursor, position - cursor)
+                offset = offsets.get((digest, size))
+                if offset is None: literal(position, size)
+                elif operations and 'copy' in operations[-1] and sum(operations[-1]['copy']) == offset:
+                    operations[-1]['copy'][1] += size
+                else: operations.append({'copy': [offset, size]})
+                cursor = position + size
+            literal(cursor, result['size'] - cursor)
+    if file_revision(video) != revision: raise ValueError('Arquivo mudou durante a preparação; tente novamente.')
+    with tempfile.NamedTemporaryFile(dir=cache, delete=False) as output:
+        temporary = Path(output.name)
+        output.write(gzip.compress(json.dumps(result, separators=(',', ':')).encode()))
+    temporary.replace(destination)
+    return destination
 
 
 def ollama_models():
@@ -98,7 +187,7 @@ def process(video, model, ffmpeg, stopped, update):
         already_aligned = set()
         failed_providers = set()
         for language, priority in (('pt', 0), ('en', 1)):
-            sidecars = sorted(video.parent.glob(video.stem + '.' + language + '*.srt'))
+            sidecars = sorted(video.parent.glob(escape(video.stem) + '.' + language + '*.srt'))
             if sidecars:
                 candidate = sidecars[0]
                 if candidate.is_symlink(): raise ValueError('Legenda não pode ser link simbólico.')
@@ -138,7 +227,7 @@ def process(video, model, ffmpeg, stopped, update):
         saved = save_subtitles(search_video, downloaded, directory=staging, encoding='utf-8', subtitle_format='srt')
         for subtitle in saved:
             priority = 0 if subtitle.language.alpha3 == 'por' else 1
-            candidates = list(staging.glob(video.stem + '.*.srt'))
+            candidates = list(staging.glob(escape(video.stem) + '.*.srt'))
             language_paths = [p for p in candidates if ('.pt' in p.name if priority == 0 else '.en' in p.name)]
             if language_paths: paths[priority] = language_paths[0]
 

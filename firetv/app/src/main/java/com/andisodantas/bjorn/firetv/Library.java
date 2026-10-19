@@ -20,6 +20,9 @@ final class Library {
   final DownloadManager downloads;
   final Map<String, String> routes = new HashMap<>();
   JSONObject state;
+  private final java.util.concurrent.ExecutorService subtitleWorker = java.util.concurrent.Executors.newSingleThreadExecutor();
+  private final Set<String> subtitlePending = new HashSet<>();
+  private final Map<String, Long> subtitleAttempts = new HashMap<>();
 
   Library(Context context) {
     this.context = context;
@@ -66,7 +69,7 @@ final class Library {
   static JSONObject http(String base, String path, JSONObject body) throws Exception {
     HttpURLConnection connection = (HttpURLConnection) new URL(base + path).openConnection();
     connection.setConnectTimeout(4000);
-    connection.setReadTimeout(8000);
+    connection.setReadTimeout(path.contains("/subtitle-patch?") ? 300000 : 8000);
     try {
       if (body != null) {
         connection.setRequestMethod("PUT");
@@ -83,7 +86,7 @@ final class Library {
         byte[] buffer = new byte[8192];
         int count;
         while ((count = input.read(buffer)) != -1) {
-          if (bytes.size() + count > 16 * 1024 * 1024)
+          if (bytes.size() + count > 64 * 1024 * 1024)
             throw new IOException("Catálogo muito grande");
           bytes.write(buffer, 0, count);
         }
@@ -131,12 +134,49 @@ final class Library {
     put(state, "items", new JSONArray(items));
     put(state, "folders", new JSONArray(folders));
     reconcileDownloads();
+    syncSubtitleUpdates();
     sync();
     save();
   }
 
   synchronized boolean online(JSONObject item) {
     return routes.containsKey(item.optString("server_id"));
+  }
+
+  synchronized String subtitleError(JSONObject item) {
+    return object("subtitleErrors").optString(item.optString("id"));
+  }
+
+  private synchronized void syncSubtitleUpdates() {
+    for (JSONObject item : list("items")) {
+      String id = item.optString("id"), revision = item.optString("revision");
+      if (revision.isEmpty() || !online(item) || !local(item) || !item.optString("sort_key").toLowerCase(Locale.ROOT).matches(".*\\.(mp4|mov|m4v)$") || !"ready".equals(item.optString("processing_state")) || revision.equals(object("subtitleRevisions").optString(id)) || subtitlePending.contains(id) || System.currentTimeMillis() - subtitleAttempts.getOrDefault(id, 0L) < 60000) continue;
+      String base = routes.get(item.optString("server_id"));
+      File local = file(item);
+      long size = local.length(), modified = local.lastModified();
+      subtitlePending.add(id); subtitleAttempts.put(id, System.currentTimeMillis());
+      subtitleWorker.execute(() -> {
+        File staged = null;
+        try {
+          String hash = SubtitleDelta.digest(local);
+          JSONObject plan = http(base, "/api/media/" + id + "/subtitle-patch?base=" + hash + "&size=" + size, null);
+          if (!hash.equals(plan.getString("base_sha256")) || !revision.equals(plan.getString("revision")) || item.optLong("size") != plan.getLong("size")) throw new IOException("Versão incompatível");
+          staged = SubtitleDelta.apply(plan, local, size);
+          synchronized (this) {
+            if (!object("complete").optBoolean(id) || !local.isFile() || local.length() != size || local.lastModified() != modified) return;
+            if (staged != null) android.system.Os.rename(staged.getPath(), local.getPath());
+            put(object("subtitleRevisions"), id, revision);
+            object("subtitleErrors").remove(id);
+            save();
+          }
+        } catch (Exception error) {
+          synchronized (this) { put(object("subtitleErrors"), id, "Não foi possível atualizar legendas; vídeo local preservado."); save(); }
+        } finally {
+          if (staged != null) staged.delete();
+          synchronized (this) { subtitlePending.remove(id); }
+        }
+      });
+    }
   }
 
   synchronized String remote(JSONObject item) {
@@ -209,6 +249,7 @@ final class Library {
             .setAllowedOverMetered(preferences.getBoolean("metered", false));
     long id = downloads.enqueue(request);
     put(object("downloads"), item.optString("id"), id);
+    put(object("subtitleRevisions"), item.optString("id"), item.optString("revision"));
     put(object("wanted"), item.optString("id"), true);
     put(object("dirtyWanted"), item.optString("server_id"), true);
     save();
@@ -222,6 +263,8 @@ final class Library {
     String key = item.optString("id");
     object("downloads").remove(key);
     object("complete").remove(key);
+    object("subtitleRevisions").remove(key);
+    object("subtitleErrors").remove(key);
     object("wanted").remove(key);
     put(object("dirtyWanted"), item.optString("server_id"), true);
     save();

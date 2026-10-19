@@ -363,7 +363,8 @@ def create_app(settings: Settings) -> FastAPI:
             folder_id = None if folder == Path(".") else sha256(f"{node_id}:{folder}".encode()).hexdigest()
             add_folder(folder)
             content_type = {".epub": "application/epub+zip", ".cbz": "application/vnd.comicbook+zip", ".cbr": "application/x-cbr"}.get(path.suffix.lower(), mimetypes.guess_type(path.name)[0] or "application/octet-stream")
-            media.append({"id": identities[path], "server_id": node_id, "title": path.stem, "content_type": content_type, "folder_id": folder_id, "folder": str(folder), "sort_key": str(relative), "size": path.stat().st_size, "path": path, "hidden": path.stem == "__thumb__" and content_type.startswith("image/")})
+            stat = path.stat()
+            media.append({"id": identities[path], "server_id": node_id, "title": path.stem, "content_type": content_type, "folder_id": folder_id, "folder": str(folder), "sort_key": str(relative), "size": stat.st_size, "revision": f'{stat.st_ino}:{stat.st_size}:{stat.st_mtime_ns}', "path": path, "hidden": path.stem == "__thumb__" and content_type.startswith("image/")})
         for item in media:
             item["processing_state"] = media_processing(settings.root, item["path"])
         thumbnails = {item["folder"]: item["id"] for item in media if item["hidden"]}
@@ -424,6 +425,18 @@ def create_app(settings: Settings) -> FastAPI:
     def set_folder_media_kind(payload: FolderMediaKindInput):
         update_folder_media_kind(payload)
         return {"ok": True}
+
+    @app.get('/api/media/{media_id}/subtitle-patch')
+    async def media_subtitle_patch(media_id: str, base: str = Query(pattern=r'^[a-f0-9]{64}$'), size: int = Query(gt=0)):
+        from subtitles import subtitle_patch
+        items, _ = catalog()
+        match = next((item for item in items if item['id'] == media_id), None)
+        if not match: raise HTTPException(404, 'Arquivo não encontrado.')
+        if match['processing_state'] != 'ready': raise HTTPException(409, 'Arquivo ainda em processamento.')
+        if match['path'].suffix.lower() not in {'.mp4', '.m4v', '.mov'}: raise HTTPException(422, 'Atualização incremental disponível para MP4/MOV.')
+        try: patch = await asyncio.to_thread(subtitle_patch, match['path'], settings.root, media_id, base, size)
+        except ValueError as error: raise HTTPException(409, str(error))
+        return FileResponse(patch, media_type='application/json', headers={'Content-Encoding': 'gzip', 'Cache-Control': 'no-store'})
 
     @app.get("/api/media/{media_id}")
     def media(media_id: str):

@@ -5,6 +5,9 @@ const { randomUUID } = require("crypto");
 const { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } = require("fs");
 const { createServer } = require("http");
 const { extname, join } = require("path");
+const subtitleDelta = require('./subtitle-delta');
+let syncingSubtitles = false;
+const subtitleAttempts = new Map();
 
 let window;
 let settings;
@@ -43,7 +46,7 @@ const localURL = (id) => `http://127.0.0.1:${cachePort}/media/${id}`;
 const contentType = (path) => ({ ".m4a": "audio/mp4", ".mp3": "audio/mpeg", ".mp4": "video/mp4", ".webm": "video/webm" }[extname(path).toLowerCase()] || "application/octet-stream");
 const downloaded = (item) => state.files[item.id] && existsSync(state.files[item.id].path);
 const status = (item) => downloaded(item) ? { state: "downloaded", downloaded: state.files[item.id].size, expected: state.files[item.id].size } : state.downloads[item.id] || { state: "notDownloaded", downloaded: 0, expected: 0 };
-const serialiseItem = (item) => ({ ...item, isAvailable: routes.has(item.server_id), status: status(item), localURL: downloaded(item) ? localURL(item.id) : null, streamURL: routes.has(item.server_id) ? itemURL(item) : null });
+const serialiseItem = (item) => ({ ...item, subtitle_error: state.files[item.id]?.subtitleError, isAvailable: routes.has(item.server_id), status: status(item), localURL: downloaded(item) ? localURL(item.id) : null, streamURL: routes.has(item.server_id) ? itemURL(item) : null });
 const cacheBytes = () => Object.values(state.files).reduce((sum, file) => sum + (existsSync(file.path) ? file.size : 0), 0);
 const quotaBytes = () => settings.quotaGB > 0 ? settings.quotaGB * 1024 ** 3 : Infinity;
 const deleteExpired = () => {
@@ -106,6 +109,37 @@ async function saveWanted(serverID) {
   } catch { /* It will be retried on the next refresh. */ }
 }
 
+async function syncSubtitles() {
+  if (syncingSubtitles) return;
+  syncingSubtitles = true;
+  try {
+    for (const item of state.items) {
+      const file = state.files[item.id];
+      if (!downloaded(item) || !routes.has(item.server_id) || !item.revision || file.revision === item.revision || !/\.(mp4|mov|m4v)$/i.test(item.sort_key) || item.processing_state !== 'ready' || Date.now() - (subtitleAttempts.get(item.id) || 0) < 60000) continue;
+      subtitleAttempts.set(item.id, Date.now());
+      let staged;
+      try {
+        const sourceStat = statSync(file.path);
+        if (sourceStat.size !== file.size && sourceStat.size !== item.size) throw new Error('Arquivo incompleto');
+        file.subtitleError = 'Atualizando legendas…'; tell();
+        const base = await subtitleDelta.digest(file.path);
+        const url = new URL(itemURL(item) + '/subtitle-patch');
+        url.searchParams.set('base', base); url.searchParams.set('size', sourceStat.size);
+        const plan = await (await request(url, { timeout: 300000 })).json();
+        if (plan.base_sha256 !== base || plan.revision !== item.revision || plan.size !== item.size) throw new Error('Versão incompatível');
+        if (cacheBytes() - file.size + plan.size > quotaBytes()) throw new Error('Cota atingida');
+        staged = await subtitleDelta.apply(plan, file.path, sourceStat.size);
+        if (state.files[item.id] !== file || !existsSync(file.path)) continue;
+        const currentStat = statSync(file.path);
+        if (sourceStat.size !== currentStat.size || sourceStat.mtimeMs !== currentStat.mtimeMs || sourceStat.ino !== currentStat.ino) continue;
+        if (staged) renameSync(staged, file.path);
+        file.size = plan.size; file.revision = plan.revision; delete file.subtitleError;
+      } catch { file.subtitleError = 'Não foi possível atualizar legendas; vídeo local preservado.'; }
+      finally { if (staged && existsSync(staged)) rmSync(staged); save(); tell(); }
+    }
+  } finally { syncingSubtitles = false; }
+}
+
 async function load() {
   deleteExpired(); const nextRoutes = new Map(); const catalogues = [];
   for (const server of await discover()) try {
@@ -128,7 +162,7 @@ async function load() {
     for (const id of new Set([...Object.keys(state.files), ...state.wanted, ...queue])) if (!live.has(id)) remove(id, false);
     for (const id of routes.keys()) await remoteWanted(id);
     for (const id of [...state.pendingProgress]) if (state.items.some((item) => item.id === id && routes.has(item.server_id))) await saveProgress(id, state.progress[id]);
-    save(); for (const id of state.wanted) if (settings.autoSync || ["queued", "downloading"].includes(state.downloads[id]?.state)) start(id);
+    save(); void syncSubtitles(); for (const id of state.wanted) if (settings.autoSync || ["queued", "downloading"].includes(state.downloads[id]?.state)) start(id);
   }
   return { items: state.items.map(serialiseItem), folders: state.folders, progress: state.progress, durations: state.durations || {}, online: catalogues.length > 0, transport: [...routes.values()].every((route) => route.remote) ? "web" : "local", settings, queue: [...queue].reverse(), downloads: state.downloads };
 }
@@ -190,7 +224,7 @@ async function download(item) {
     if (expected && size !== expected) throw new Error("Download incompleto");
     if (!state.wanted.includes(item.id)) throw new DOMException("Cancelado", "AbortError");
     renameSync(partial, mediaPath(item));
-    state.files[item.id] = { path: mediaPath(item), size, completedAt: null, accessedAt: Date.now() };
+    state.files[item.id] = { path: mediaPath(item), size, completedAt: null, accessedAt: Date.now(), revision: item.revision };
     delete state.downloads[item.id];
     await saveWanted(item.server_id);
   } catch (error) {

@@ -39,3 +39,20 @@ selecionáveis pelos leitores, não texto gravado sobre a imagem. Falhas ficam
 registradas no SQLite da biblioteca; para tentar novamente, use o mesmo menu
 do vídeo. Pedidos manuais interrompidos retomam após reiniciar o daemon; registros
 da antiga varredura automática não geram novas buscas.
+
+## Atualizar clientes já baixados
+
+O catálogo anuncia uma revisão do arquivo. Clientes com um vídeo completo de
+uma revisão anterior solicitam `/api/media/{id}/subtitle-patch`, informando
+SHA-256 e tamanho da cópia local. O servidor compara os pacotes de vídeo/áudio
+com o original preservado e envia apenas novas legendas, cabeçalhos MP4 e
+instruções para reaproveitar bytes locais. Não há recodificação nem transferência
+dos pacotes de vídeo/áudio. O resultado deve ter exatamente o SHA-256 do arquivo
+atual do servidor antes de substituir atomicamente a cópia local.
+
+É necessário espaço temporário para reconstruir o MP4 no dispositivo. Downloads
+incompletos não recebem patches. Uma falha mantém o vídeo local e permite nova
+tentativa na reconexão. Não se inicia um download completo como fallback
+silencioso. Atualizações que também mudam vídeo/áudio, ou cuja versão original
+não foi preservada no servidor, são recusadas; nesse caso o usuário pode remover
+a cópia local e solicitar um download completo explicitamente.

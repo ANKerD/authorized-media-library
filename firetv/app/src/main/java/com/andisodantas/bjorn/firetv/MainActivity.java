@@ -296,6 +296,7 @@ public final class MainActivity extends Activity {
               : library.online(item)
                   ? String.format(Locale.US, "%.1f MB", item.optLong("size") / 1048576.0)
                   : "Indisponível offline";
+      if (!library.subtitleError(item).isEmpty()) detail = library.subtitleError(item);
       long[] download = library.downloadStatus(item);
       if (!local && download != null)
         detail =
