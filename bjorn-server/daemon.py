@@ -20,6 +20,7 @@ from send2trash import send2trash
 from watchfiles import watch
 from core import track_priority, media_processing, PROCESSING_EXTENSIONS, sync_database
 from uuid import UUID, uuid4
+import subtitles
 
 
 SERVER_DIR = Path(__file__).parent
@@ -36,6 +37,8 @@ class ConfigInput(BaseModel):
     control_plane_url: str = ""
     tunnel_secret: str = ""
     chrome_profile: str = ""
+    subtitles_enabled: bool = False
+    ollama_model: str = 'qwen2.5:7b'
 
 
 class DownloadInput(BaseModel):
@@ -82,6 +85,9 @@ class BjornDaemon:
         self.download_state = {"state": "idle", "url": "", "message": ""}
         self.library_revision = 0
         self.conversion_status = ""
+        self.subtitle_status = "Desativado"
+        self.subtitle_runtime = {'available': False, 'models': [], 'dependencies': False}
+        self.subtitle_checked_at = 0
         self.watch_stop = threading.Event()
         self.watch_thread: threading.Thread | None = None
         self.supervisor_stop = threading.Event()
@@ -104,7 +110,9 @@ class BjornDaemon:
         profile = value.chrome_profile.strip()
         if profile and profile not in {item["id"] for item in self.chrome_profiles()}:
             raise ValueError("Escolha um perfil Chrome existente.")
-        CONFIG_PATH.write_text(json.dumps({"root_path": str(root), "library_name": value.library_name.strip(), "server_id": server_id, "control_plane_url": "", "chrome_profile": profile, "enabled": enabled}))
+        capabilities = self.subtitle_capabilities()
+        if value.subtitles_enabled and (not capabilities['available'] or value.ollama_model not in capabilities['models']): raise ValueError("Legendas exigem Ollama, modelo instalado e dependências opcionais.")
+        CONFIG_PATH.write_text(json.dumps({"root_path": str(root), "library_name": value.library_name.strip(), "server_id": server_id, "control_plane_url": "", "chrome_profile": profile, "enabled": enabled, "subtitles_enabled": value.subtitles_enabled, "ollama_model": value.ollama_model}))
         os.chmod(CONFIG_PATH, 0o600)
 
     def stop(self):
@@ -134,6 +142,63 @@ class BjornDaemon:
         self.watch_thread = threading.Thread(target=self.watch_library, args=(root,), daemon=True)
         self.watch_thread.start()
         threading.Thread(target=self.normalize_library, args=(root, self.watch_stop), daemon=True).start()
+        threading.Thread(target=self.subtitle_library, args=(root, self.watch_stop), daemon=True).start()
+
+    def subtitle_capabilities(self):
+        if time.monotonic() - self.subtitle_checked_at > 10:
+            models = subtitles.ollama_models()
+            dependencies = subtitles.dependencies_available()
+            self.subtitle_runtime = {'available': bool(models) and dependencies, 'models': models, 'dependencies': dependencies}
+            self.subtitle_checked_at = time.monotonic()
+        return self.subtitle_runtime | {'status': self.subtitle_status}
+
+    def subtitle_library(self, root: Path, stopped):
+        while not stopped.wait(10):
+            settings = self.settings()
+            if not settings.get('subtitles_enabled', False):
+                self.subtitle_status = 'Desativado'
+                continue
+            model = settings.get('ollama_model', 'qwen2.5:7b')
+            capabilities = self.subtitle_capabilities()
+            if not capabilities['available'] or model not in capabilities['models']:
+                self.subtitle_status = 'Indisponível: verifique Ollama, modelo e dependências locais.'
+                continue
+            with sync_database(root) as db:
+                db.execute("CREATE TABLE IF NOT EXISTS subtitle_jobs(path TEXT PRIMARY KEY,signature TEXT NOT NULL,state TEXT NOT NULL,error TEXT NOT NULL DEFAULT '')")
+                records = {row[0]: row[1:] for row in db.execute('SELECT path,signature,state,error FROM subtitle_jobs')}
+            for video in root.rglob('*'):
+                if stopped.is_set(): return
+                if video.suffix.lower() not in {'.mp4', '.mov', '.m4v'} or video.is_symlink() or any(part.startswith('.') for part in video.relative_to(root).parts): continue
+                try:
+                    if media_processing(root, video) != 'ready': continue
+                    stat = video.stat()
+                    relative = str(video.relative_to(root))
+                    signature = json.dumps([stat.st_ino, stat.st_size, stat.st_mtime_ns, model])
+                    record = records.get(relative)
+                    if record and record[0] == signature and record[1] in {'completed', 'failed'}: continue
+                    self.subtitle_status = 'Preparando legendas: ' + video.name
+                    with sync_database(root) as db:
+                        db.execute("INSERT INTO subtitle_jobs VALUES (?,?,'processing','') ON CONFLICT(path) DO UPDATE SET signature=excluded.signature,state='processing',error=''", (relative, signature))
+                    try:
+                        media_processing(root, video, 'processing')
+                        result = subtitles.process(video, model, self.ffmpeg_path(), stopped, lambda message: setattr(self, 'subtitle_status', message))
+                        state, error = 'completed', ''
+                        self.subtitle_status = video.name + ': ' + result
+                    except InterruptedError:
+                        state, error = 'queued', ''
+                    except Exception as failure:
+                        state, error = 'failed', str(failure)
+                        self.subtitle_status = video.name + ': ' + error
+                    finally:
+                        if video.exists():
+                            stat = video.stat()
+                            signature = json.dumps([stat.st_ino, stat.st_size, stat.st_mtime_ns, model])
+                            media_processing(root, video, 'ready')
+                            self.library_revision += 1
+                    with sync_database(root) as db:
+                        db.execute('UPDATE subtitle_jobs SET signature=?,state=?,error=? WHERE path=?', (signature, state, error, relative))
+                except Exception as failure:
+                    self.subtitle_status = str(failure)
 
     def normalize_library(self, root: Path, stopped: threading.Event):
         seen = {}
@@ -420,7 +485,7 @@ class BjornDaemon:
 
     def status(self):
         settings = self.settings()
-        return {"running": bool(self.process and self.process.poll() is None), "pid": self.process.pid if self.process and self.process.poll() is None else None, "download_status": self.download_status, "conversion_status": self.conversion_status, "download": self.download_state, "imports": self.shared_imports(), "library_revision": self.library_revision, "config": {key: settings.get(key, "") for key in ("root_path", "library_name", "server_id", "control_plane_url", "chrome_profile")}}
+        return {"running": bool(self.process and self.process.poll() is None), "pid": self.process.pid if self.process and self.process.poll() is None else None, "download_status": self.download_status, "conversion_status": self.conversion_status, "download": self.download_state, "imports": self.shared_imports(), "subtitles": self.subtitle_capabilities(), "library_revision": self.library_revision, "config": {key: settings.get(key, "") for key in ("root_path", "library_name", "server_id", "control_plane_url", "chrome_profile")} | {'subtitles_enabled': bool(settings.get('subtitles_enabled', False)), 'ollama_model': settings.get('ollama_model', 'qwen2.5:7b')}}
 
     def chrome_profiles(self):
         chrome = Path.home() / "Library" / "Application Support" / "Google" / "Chrome"
@@ -881,6 +946,14 @@ def enqueue_import(payload: SharedImportInput):
 @app.get("/api/admin/imports")
 def shared_imports():
     return daemon.shared_imports()
+
+
+@app.post('/api/admin/subtitles/retry')
+def retry_subtitles():
+    with sync_database(daemon.root_path()) as db:
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='subtitle_jobs'").fetchone():
+            db.execute("DELETE FROM subtitle_jobs WHERE state='failed'")
+    return {'ok': True}
 
 
 @app.post("/api/admin/imports/{job_id}/retry")

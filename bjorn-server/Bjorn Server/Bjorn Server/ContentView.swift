@@ -8,9 +8,12 @@ private struct Configuration: Codable {
     var control_plane_url = ""
     var tunnel_secret = ""
     var chrome_profile = ""
+    var subtitles_enabled = false
+    var ollama_model = "qwen2.5:7b"
 }
 
 private struct Status: Decodable {
+    let subtitles: SubtitleRuntime?
     let imports: [SharedImportJob]?
     let running: Bool
     let pid: Int?
@@ -18,6 +21,13 @@ private struct Status: Decodable {
     let conversion_status: String?
     let download: DownloadState?
     let config: SavedConfiguration
+}
+
+private struct SubtitleRuntime: Decodable {
+    var available = false
+    var dependencies = false
+    var models: [String] = []
+    var status = "Desativado"
 }
 
 private struct SharedImportJob: Decodable, Identifiable {
@@ -29,6 +39,8 @@ private struct SharedImportJob: Decodable, Identifiable {
 }
 
 private struct SavedConfiguration: Decodable {
+    let subtitles_enabled: Bool?
+    let ollama_model: String?
     let root_path: String
     let library_name: String
     let server_id: String
@@ -107,6 +119,7 @@ private final class ServerModel: ObservableObject {
     @Published var download: DownloadState?
     @Published var sharedImports: [SharedImportJob] = []
     @Published var conversionStatus = ""
+    @Published var subtitles = SubtitleRuntime()
     @Published var chromeProfiles: [ChromeProfile] = []
     @Published var libraryItems: [LibraryItem] = []
     @Published var folderTree: [FolderNode] = []
@@ -118,7 +131,7 @@ private final class ServerModel: ObservableObject {
     @Published var error: String?
 
     private let baseURL = URL(string: "http://127.0.0.1:8082/api/admin")!
-    private let runtimeFiles = ["daemon.py", "core.py", "requirements.txt", "install-daemon.sh"]
+    private let runtimeFiles = ["daemon.py", "core.py", "subtitles.py", "requirements.txt", "requirements-subtitles.txt", "install-daemon.sh"]
 
     init() {
         Task {
@@ -148,6 +161,9 @@ private final class ServerModel: ObservableObject {
             download = state.download
             sharedImports = state.imports ?? []
             conversionStatus = state.conversion_status ?? ""
+            subtitles = state.subtitles ?? SubtitleRuntime()
+            configuration.subtitles_enabled = state.config.subtitles_enabled ?? false
+            configuration.ollama_model = state.config.ollama_model ?? "qwen2.5:7b"
             status = state.download_status.isEmpty ? (state.running ? "Biblioteca online" : "Biblioteca parada") : state.download_status
             let profiles: ChromeProfiles = try await request("chrome-profiles")
             chromeProfiles = profiles.profiles
@@ -193,6 +209,7 @@ private final class ServerModel: ObservableObject {
         if error != nil { await refresh() }
     }
     func restart() async { await work("Reiniciando daemon…") { let _: Restart = try await request("restart", method: "POST"); try await Task.sleep(for: .seconds(1)) } }
+    func retrySubtitles() async { await work("Reenfileirando legendas…") { let _: [String: Bool] = try await request("subtitles/retry", method: "POST") } }
     func download() async { await work("Enviando para a fila…") { let _: Status = try await request("download", method: "POST", body: try JSONEncoder().encode(DownloadRequest(url: youtubeURL, media_kind: mediaKind, include_video: mediaKind == "podcast" && includeVideo))) } }
 
     func retryShared(_ id: String) async {
@@ -373,6 +390,29 @@ struct ContentView: View {
             }
             .textFieldStyle(.roundedBorder)
             .onSubmit { editingConfiguration = false }
+
+            GroupBox("Legendas locais · opcional") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Toggle("Buscar português e inglês com autosync", isOn: Binding(get: { model.configuration.subtitles_enabled }, set: { enabled in
+                        model.configuration.subtitles_enabled = enabled
+                        Task { await model.saveConfiguration() }
+                    }))
+                    .disabled((!model.subtitles.available && !model.configuration.subtitles_enabled) || model.isWorking)
+                    Picker("Modelo Ollama", selection: Binding(get: { model.configuration.ollama_model }, set: { name in
+                        model.configuration.ollama_model = name
+                        Task { await model.saveConfiguration() }
+                    })) {
+                        if !model.subtitles.models.contains(model.configuration.ollama_model) { Text(model.configuration.ollama_model).tag(model.configuration.ollama_model) }
+                        ForEach(model.subtitles.models, id: \.self) { Text($0).tag($0) }
+                    }.disabled(model.subtitles.models.isEmpty || model.isWorking)
+                    Text(model.subtitles.available ? model.subtitles.status : "Indisponível: inicie o Ollama com um modelo instalado e instale requirements-subtitles.txt no runtime.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text("Busca em provedores públicos. Ollama identifica o título e traduz o idioma ausente. Sincronização e tradução rodam no Mac; preservam o original.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Button("Tentar novamente legendas que falharam") { Task { await model.retrySubtitles() } }
+                        .disabled(!model.subtitles.available || model.isWorking)
+                }.padding(4)
+            }
 
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {

@@ -6,6 +6,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		B10000000000000000000017 = {isa = PBXBuildFile; fileRef = B10000000000000000000009; };
+		B10000000000000000000018 = {isa = PBXBuildFile; fileRef = B1000000000000000000000A; };
 		B10000000000000000000011 /* BjornServerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000001 /* BjornServerApp.swift */; };
 		B10000000000000000000012 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000002 /* ContentView.swift */; };
 		B10000000000000000000013 /* daemon.py in Resources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000003 /* daemon.py */; };
@@ -15,6 +17,8 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		B10000000000000000000009 = {isa = PBXFileReference; lastKnownFileType = text.script.python; path = ../subtitles.py; sourceTree = SOURCE_ROOT; };
+		B1000000000000000000000A = {isa = PBXFileReference; lastKnownFileType = text; path = ../requirements-subtitles.txt; sourceTree = SOURCE_ROOT; };
 		B10000000000000000000001 /* BjornServerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Bjorn Server/BjornServerApp.swift"; sourceTree = SOURCE_ROOT; };
 		B10000000000000000000002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Bjorn Server/ContentView.swift"; sourceTree = SOURCE_ROOT; };
 		B10000000000000000000003 /* daemon.py */ = {isa = PBXFileReference; lastKnownFileType = text.script.python; path = ../daemon.py; sourceTree = SOURCE_ROOT; };
@@ -43,7 +47,7 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
-		B10000000000000000000023 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (B10000000000000000000013 /* daemon.py in Resources */, B10000000000000000000014 /* core.py in Resources */, B10000000000000000000015 /* requirements.txt in Resources */, B10000000000000000000016 /* install-daemon.sh in Resources */); runOnlyForDeploymentPostprocessing = 0; };
+		B10000000000000000000023 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (B10000000000000000000013 /* daemon.py in Resources */, B10000000000000000000014 /* core.py in Resources */, B10000000000000000000015 /* requirements.txt in Resources */, B10000000000000000000016 /* install-daemon.sh in Resources */, B10000000000000000000017, B10000000000000000000018); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */

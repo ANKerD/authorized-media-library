@@ -1,0 +1,32 @@
+# Legendas locais opcionais
+
+A opção **Legendas locais** do Bjorn Server fica desativada por padrão.
+Ela exige Ollama ativo em `127.0.0.1:11434`, um modelo já instalado e as
+dependências opcionais no Python usado pelo daemon:
+
+```sh
+dist/bjorn-server/runtime/.venv/bin/python -m pip install -r bjorn-server/requirements-subtitles.txt
+```
+
+Selecione um modelo instalado, como `qwen2.5:7b`, e ative a opção no servidor.
+Sem Ollama ou sem as dependências, o processamento não começa. Não há download
+automático de modelos nem chamadas a modelos pagos.
+
+O servidor identifica o título com Ollama e busca português e inglês nos
+provedores de legendas. O título e os metadados da obra são enviados a esses
+provedores; tradução e alinhamento com o áudio acontecem no Mac. Os provedores
+podem ficar indisponíveis, exigir autenticação ou não ter a obra. Se necessário,
+adicione `Nome do vídeo.pt.srt` ou `Nome do vídeo.en.srt` junto ao vídeo.
+O OpenSubtitles exige uma conta para download: o processo do daemon pode receber
+`OPENSUBTITLES_USERNAME` e `OPENSUBTITLES_PASSWORD` no ambiente. Essas credenciais
+não são incluídas na biblioteca nem retornadas pela API de status.
+
+Uma língua ausente pode ser traduzida da outra com Ollama. O ffsubsync alinha
+as falas com o áudio. O resultado é rejeitado se perder falas ou produzir tempos
+inválidos. Tradução automática não garante precisão, e autosync não corrige
+necessariamente legendas feitas para uma edição diferente do filme.
+
+O arquivo final mantém as trilhas originais, sem reencodar áudio ou vídeo, e
+inclui as novas legendas, com português antes de inglês. O original é retido
+em `.bjorn-originals`; a publicação é atômica. Falhas ficam registradas no
+SQLite da biblioteca e podem ser reenviadas pelo botão de tentar novamente.
