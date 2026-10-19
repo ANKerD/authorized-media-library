@@ -204,7 +204,7 @@ class BjornDaemon:
                             media_processing(root, video, 'ready')
                             self.library_revision += 1
                     with sync_database(root) as db:
-                        db.execute("UPDATE subtitle_jobs SET signature=?,state=?,error=?,requested=?,search_failed=CASE WHEN task='search' THEN ? ELSE search_failed END WHERE path=?", (signature, state, error, int(state == 'queued'), subtitles.file_revision(video) if state == 'failed' else '', relative))
+                        db.execute('UPDATE subtitle_jobs SET signature=?,state=?,error=?,requested=? WHERE path=?', (signature, state, error, int(state == 'queued'), relative))
                 except Exception as failure:
                     self.subtitle_status = str(failure)
                     with sync_database(root) as db:
@@ -225,9 +225,7 @@ class BjornDaemon:
             raise ValueError('Inicie o Ollama com o modelo selecionado e instale as dependências de legendas.')
         with sync_database(root) as db:
             db.execute('BEGIN IMMEDIATE')
-            if task == 'generate' and not db.execute('SELECT 1 FROM subtitle_jobs WHERE path=? AND search_failed=?', (str(video.relative_to(root)), subtitles.file_revision(video))).fetchone():
-                raise ValueError('Tente buscar e sincronizar legendas externas primeiro. A geração Beta só é liberada se essa tentativa falhar neste arquivo.')
-            changed = db.execute("INSERT INTO subtitle_jobs(path,signature,state,requested,task,target,source) VALUES (?,'','queued',1,?,?,?) ON CONFLICT(path) DO UPDATE SET state='queued',error='',requested=1,task=excluded.task,target=excluded.target,source=excluded.source,search_failed=CASE WHEN excluded.task='search' THEN '' ELSE search_failed END WHERE subtitle_jobs.state NOT IN ('queued','processing')", (str(video.relative_to(root)), task, target, source)).rowcount
+            changed = db.execute("INSERT INTO subtitle_jobs(path,signature,state,requested,task,target,source) VALUES (?,'','queued',1,?,?,?) ON CONFLICT(path) DO UPDATE SET state='queued',error='',requested=1,task=excluded.task,target=excluded.target,source=excluded.source WHERE subtitle_jobs.state NOT IN ('queued','processing')", (str(video.relative_to(root)), task, target, source)).rowcount
             if not changed: raise ValueError('Já há um pedido de legendas na fila ou em andamento para este vídeo.')
         self.subtitle_status = ('Geração Beta solicitada: ' if task == 'generate' else 'Busca solicitada: ') + video.name
         return {'ok': True}
@@ -633,10 +631,8 @@ class BjornDaemon:
         root, path = self.root_path(), self.relative_path(raw, allow_root=True)
         folder = (root / path).resolve()
         if not folder.is_relative_to(root) or not folder.is_dir(): raise ValueError("Pasta não encontrada.")
-        with sync_database(root) as db:
-            failed_searches = dict(db.execute("SELECT path,search_failed FROM subtitle_jobs WHERE search_failed<>''"))
         def item(entry: Path):
-            return {"name": entry.name, "path": str(entry.relative_to(root)), "kind": "folder" if entry.is_dir() else "file", "size": None if entry.is_dir() else entry.stat().st_size, "processing_state": None if entry.is_dir() else media_processing(root, entry), "subtitle_generation_allowed": not entry.is_dir() and failed_searches.get(str(entry.relative_to(root))) == subtitles.file_revision(entry)}
+            return {"name": entry.name, "path": str(entry.relative_to(root)), "kind": "folder" if entry.is_dir() else "file", "size": None if entry.is_dir() else entry.stat().st_size, "processing_state": None if entry.is_dir() else media_processing(root, entry)}
         def branch(folder: Path):
             children = [branch(entry) for entry in sorted(folder.iterdir(), key=lambda value: value.name.lower()) if entry.is_dir() and not entry.name.startswith(".")]
             return {"name": folder.name, "path": str(folder.relative_to(root)), "children": children}

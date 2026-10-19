@@ -105,8 +105,6 @@ def sync_database(root: Path):
     for column, default in (('task', 'search'), ('target', 'pt'), ('source', 'auto')):
         if column not in subtitle_columns:
             connection.execute(f"ALTER TABLE subtitle_jobs ADD COLUMN {column} TEXT NOT NULL DEFAULT '{default}'")
-    if 'search_failed' not in subtitle_columns:
-        connection.execute("ALTER TABLE subtitle_jobs ADD COLUMN search_failed TEXT NOT NULL DEFAULT ''")
     try:
         with connection: yield connection
     finally: connection.close()

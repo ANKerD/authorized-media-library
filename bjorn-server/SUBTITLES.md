@@ -45,12 +45,10 @@ da antiga varredura automática não geram novas buscas.
 
 ## Gerar legenda · Beta
 
-Esta opção só aparece após a tentativa externa daquele arquivo falhar (inclusive
-quando nenhuma legenda adicional é encontrada). A API aplica a mesma restrição;
-chamadas diretas não a ignoram. O registro de falha é vinculado à revisão do
-arquivo, persistido entre reinícios e invalidado se o arquivo mudar ou uma nova
-busca for solicitada. Uma geração interrompida pode ser tentada novamente.
-Não há fallback automático para IA: o usuário ainda precisa solicitá-la.
+A opção está sempre visível no menu de vídeos compatíveis, sem exigir tentativa
+externa anterior. A API também permite pedidos diretos. O vídeo precisa estar
+pronto e as dependências locais disponíveis; pedidos duplicados em andamento
+continuam bloqueados. Não há geração automática: o usuário precisa solicitá-la.
 
 No menu de um vídeo pronto, escolha **Gerar legenda · Beta…**, selecione o
 idioma do áudio (automático, inglês, português, francês, japonês, chinês ou
