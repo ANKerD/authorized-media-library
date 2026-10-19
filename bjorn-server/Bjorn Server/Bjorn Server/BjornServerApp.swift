@@ -1,5 +1,6 @@
 import SwiftUI
 import Foundation
+import Darwin
 
 enum BjornRuntime {
     static var directory: URL {
@@ -21,12 +22,61 @@ enum BjornRuntime {
 struct BjornServerApp: App {
     init() {
         if CommandLine.arguments.contains("--daemon") { DaemonLauncher.run() }
+        ServerInterface.acquire()
     }
 
     var body: some Scene {
-        WindowGroup { ContentView() }
+        Window("Bjorn Server", id: "server") { ContentView() }
             .defaultSize(width: 1280, height: 820)
             .windowResizability(.contentSize)
+    }
+}
+
+private enum ServerInterface {
+    // Keep the descriptor open: the OS releases ownership even after a crash.
+    private static var descriptor: Int32 = -1
+    private struct Owner: Codable {
+        let pid: Int32
+        let builtAt: TimeInterval
+    }
+
+    static func acquire() {
+        do {
+            let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Bjorn Server")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let lock = directory.appendingPathComponent("interface.lock")
+            descriptor = Darwin.open(lock.path, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
+            guard descriptor >= 0 else { throw CocoaError(.fileWriteNoPermission) }
+            let executable = Bundle.main.executableURL!
+            let builtAt = try executable.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate!.timeIntervalSince1970
+            if flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
+                // The incumbent records its build time before any bundle is updated in place.
+                let deadline = Date().addingTimeInterval(3)
+                while (try? JSONDecoder().decode(Owner.self, from: Data(contentsOf: lock))) == nil {
+                    guard Date() < deadline else { throw CocoaError(.fileLocking) }
+                    Thread.sleep(forTimeInterval: 0.05)
+                }
+                let owner = try JSONDecoder().decode(Owner.self, from: Data(contentsOf: lock))
+                if let application = NSRunningApplication(processIdentifier: owner.pid), application.bundleIdentifier == Bundle.main.bundleIdentifier {
+                    if builtAt <= owner.builtAt {
+                        application.activate(options: [.activateAllWindows])
+                        exit(0)
+                    }
+                    guard application.terminate() else { throw CocoaError(.fileLocking) }
+                }
+                while flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
+                    guard Date() < deadline else { throw CocoaError(.fileLocking) }
+                    Thread.sleep(forTimeInterval: 0.05)
+                }
+            }
+            try JSONEncoder().encode(Owner(pid: getpid(), builtAt: builtAt)).write(to: lock)
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Não foi possível abrir uma única interface do Bjorn Server."
+            alert.informativeText = error.localizedDescription
+            alert.runModal()
+            exit(1)
+        }
     }
 }
 
