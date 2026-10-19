@@ -434,6 +434,23 @@ struct ContentView: View {
             }
             .listStyle(.plain)
             .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: player != nil && playingItem != nil)
+            #if os(iOS)
+            .overlay(alignment: .leading) {
+                if !folderPath.isEmpty {
+                    Color.clear
+                        .frame(width: 24)
+                        .contentShape(Rectangle())
+                        .accessibilityHidden(true)
+                        .gesture(DragGesture(minimumDistance: 20).onEnded { drag in
+                            guard drag.translation.width > 80,
+                                  drag.translation.width > abs(drag.translation.height) * 1.5,
+                                  !folderPath.isEmpty else { return }
+                            withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) { folderPath.removeLast() }
+                        })
+                }
+            }
+            .accessibilityAction(.escape) { if !folderPath.isEmpty { folderPath.removeLast() } }
+            #endif
             .toolbar {
                 #if os(macOS)
                 ToolbarItem { connectionStatusIcon }
