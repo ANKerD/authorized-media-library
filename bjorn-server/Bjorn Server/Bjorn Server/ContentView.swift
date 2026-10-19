@@ -126,6 +126,10 @@ private final class ServerModel: ObservableObject {
     @Published var configuration = Configuration()
     @Published var youtubeURL = ""
     @Published var importPreview: ImportPreview?
+    @Published var isLoadingPreview = false
+    @Published var previewError: String?
+    private var previewRequest = UUID()
+    private var loadedPreviewKey: String?
     @Published var selectedHeight: Int?
     @Published var mediaKind = "video"
     @Published var includeVideo = false
@@ -232,15 +236,42 @@ private final class ServerModel: ObservableObject {
             let _: [String: Bool] = try await request("subtitles/generate", method: "POST", body: try JSONEncoder().encode(["path": item.path, "target": target, "source": source]))
         }
     }
-    var needsResolution: Bool { mediaKind == "video" && URL(string: youtubeURL)?.scheme != "magnet" && URL(string: youtubeURL)?.pathExtension.lowercased() != "torrent" }
+    var needsResolution: Bool {
+        let url = URL(string: youtubeURL.trimmingCharacters(in: .whitespacesAndNewlines))
+        return mediaKind == "video" && url?.scheme != "magnet" && url?.pathExtension.lowercased() != "torrent"
+    }
+    var previewKey: String { "\(mediaKind)|\(youtubeURL.trimmingCharacters(in: .whitespacesAndNewlines))" }
+    var canDownload: Bool {
+        !youtubeURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isWorking && !isLoadingPreview &&
+        (!needsResolution || (loadedPreviewKey == previewKey && importPreview?.resolutions.contains { $0.height == selectedHeight } == true))
+    }
+    func loadPreview() async {
+        let key = previewKey, token = UUID(), url = youtubeURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        previewRequest = token
+        loadedPreviewKey = nil
+        importPreview = nil; selectedHeight = nil; previewError = nil
+        isLoadingPreview = needsResolution && !url.isEmpty
+        guard isLoadingPreview else { return }
+        defer { if previewRequest == token { isLoadingPreview = false } }
+        do {
+            try await Task.sleep(for: .milliseconds(600))
+            let preview: ImportPreview = try await request("imports/preview", method: "POST", body: try JSONEncoder().encode(["url": url]))
+            try Task.checkCancellation()
+            guard key == previewKey, previewRequest == token else { return }
+            guard !preview.resolutions.isEmpty else { throw NSError(domain: "Bjorn Server", code: 1, userInfo: [NSLocalizedDescriptionKey: "Nenhuma resolução disponível para este link."]) }
+            loadedPreviewKey = key
+            importPreview = preview
+        } catch {
+            guard !Task.isCancelled, key == previewKey, previewRequest == token else { return }
+            previewError = "Não foi possível consultar as resoluções. \(error.localizedDescription)"
+        }
+    }
     func download() async {
-        if needsResolution && selectedHeight == nil {
-            await work("Consultando resoluções e armazenamento…") {
-                importPreview = try await request("imports/preview", method: "POST", body: try JSONEncoder().encode(["url": youtubeURL]))
-            }
+        guard canDownload else {
+            if needsResolution { previewError = "Escolha uma resolução disponível antes de baixar." }
             return
         }
-        await work("Enviando para a fila…") { let _: Status = try await request("download", method: "POST", body: try JSONEncoder().encode(DownloadRequest(url: youtubeURL, media_kind: mediaKind, include_video: false, max_height: selectedHeight))) }
+        await work("Enviando para a fila…") { let _: Status = try await request("download", method: "POST", body: try JSONEncoder().encode(DownloadRequest(url: youtubeURL.trimmingCharacters(in: .whitespacesAndNewlines), media_kind: mediaKind, include_video: false, max_height: selectedHeight))) }
     }
 
     func retryShared(_ id: String) async {
@@ -547,22 +578,36 @@ struct ContentView: View {
                         .padding(12)
                         .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
                         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.25)))
-                    Button(model.needsResolution && model.selectedHeight == nil ? "Consultar vídeo" : "Baixar") { Task { await model.download() } }
+                    Button("Baixar") { Task { await model.download() } }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.large)
-                        .disabled(model.youtubeURL.isEmpty)
+                        .disabled(!model.canDownload)
+                }
+                if model.needsResolution && !model.youtubeURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if model.isLoadingPreview {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("Consultando resoluções e tamanho estimado…").foregroundStyle(.secondary)
+                        }.accessibilityElement(children: .combine)
+                    } else if let error = model.previewError {
+                        HStack(alignment: .top) {
+                            Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red).textSelection(.enabled)
+                            Spacer()
+                            Button("Tentar novamente") { Task { await model.loadPreview() } }
+                        }
+                    }
                 }
                 if let preview = model.importPreview, model.needsResolution {
                     Text("\(preview.title) · \(preview.count) item(ns)").font(.caption)
+                    Text("Selecione a resolução para habilitar o download.").font(.subheadline.weight(.semibold))
                     Picker("Resolução", selection: $model.selectedHeight) {
-                        Text("Escolher resolução").tag(nil as Int?)
+                        Text("Selecione uma resolução…").tag(nil as Int?)
                         ForEach(preview.resolutions) { option in Text(option.label).tag(Optional(option.height)) }
                     }
                     Text("Tamanho estimado; pode variar após o processamento.").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            .onChange(of: model.youtubeURL) { _, _ in model.importPreview = nil; model.selectedHeight = nil }
-            .onChange(of: model.mediaKind) { _, _ in model.importPreview = nil; model.selectedHeight = nil }
+            .task(id: model.previewKey) { await model.loadPreview() }
             .textFieldStyle(.roundedBorder)
 
             libraryBrowser
