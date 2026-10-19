@@ -118,8 +118,22 @@ private final class ServerModel: ObservableObject {
     @Published var error: String?
 
     private let baseURL = URL(string: "http://127.0.0.1:8082/api/admin")!
+    private let runtimeFiles = ["daemon.py", "core.py", "requirements.txt", "install-daemon.sh"]
 
-    init() { Task { await refresh() } }
+    init() {
+        Task {
+            let runtime = BjornRuntime.directory
+            let agent = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents/com.andisodantas.bjorn-server.plist")
+            let outdated = runtimeFiles.contains { file in
+                guard let source = Bundle.main.url(forResource: file, withExtension: nil),
+                      let bundled = try? Data(contentsOf: source),
+                      let installed = try? Data(contentsOf: runtime.appendingPathComponent(file)) else { return true }
+                return bundled != installed
+            }
+            if outdated || !FileManager.default.fileExists(atPath: agent.path) { await install() }
+            else { await refresh() }
+        }
+    }
 
     func refresh() async {
         do {
@@ -147,9 +161,8 @@ private final class ServerModel: ObservableObject {
     func install() async {
         await work("Instalando daemon…") {
             let runtime = try runtimeDirectory()
-            let files = ["daemon.py", "core.py", "requirements.txt", "install-daemon.sh"]
             try FileManager.default.createDirectory(at: runtime, withIntermediateDirectories: true)
-            for file in files {
+            for file in runtimeFiles {
                 guard let source = Bundle.main.url(forResource: file, withExtension: nil) else { throw NSError(domain: "Bjorn Server", code: 1, userInfo: [NSLocalizedDescriptionKey: "Recurso ausente: \(file)"]) }
                 let target = runtime.appendingPathComponent(file)
                 try? FileManager.default.removeItem(at: target)
@@ -362,7 +375,6 @@ struct ContentView: View {
             .onSubmit { editingConfiguration = false }
 
             VStack(alignment: .leading, spacing: 10) {
-                Button("Instalar / atualizar daemon") { Task { await model.install() } }
                 HStack(spacing: 10) {
                 Button("Reiniciar daemon") { Task { await model.restart() } }
                 Spacer()
@@ -639,6 +651,10 @@ struct ContentView: View {
                     .padding(8)
             }
             .toolbar {
+                Menu {
+                    Button("Instalar / atualizar daemon") { Task { await model.install() } }
+                        .disabled(model.isWorking)
+                } label: { Label("Manutenção do servidor", systemImage: "ellipsis.circle") }
                 Button { model.showInFinder(model.selectedFolder) } label: { Label("Mostrar no Finder", systemImage: "folder") }
                 Button { isCreatingFolder = true } label: { Label("Nova pasta", systemImage: "folder.badge.plus") }
                 Button(role: .destructive) { itemsToDelete = model.libraryItems.filter { selectedItemPaths.contains($0.path) } } label: { Label("Mover selecionados para a Lixeira", systemImage: "trash") }
