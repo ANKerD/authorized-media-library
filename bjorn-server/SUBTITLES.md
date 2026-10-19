@@ -26,6 +26,11 @@ Uma língua ausente pode ser traduzida da outra com Ollama. O ffsubsync alinha
 as falas com o áudio. O resultado é rejeitado se perder falas ou produzir tempos
 inválidos. Tradução automática não garante precisão, e autosync não corrige
 necessariamente legendas feitas para uma edição diferente do filme.
+Uma solicitação manual busca opções adicionais mesmo se português e inglês já
+estiverem embutidos. As faixas existentes são copiadas, não substituídas. Novas
+faixas recebem identificação de origem; traduções aparecem como **tradução local**.
+Uma tradução da legenda embutida herda seus tempos; legendas externas passam pelo
+alinhamento com áudio. Resultados idênticos à referência existente não são duplicados.
 
 O arquivo final mantém as trilhas originais, sem reencodar áudio ou vídeo, e
 inclui as novas legendas, com português antes de inglês. O original é retido
