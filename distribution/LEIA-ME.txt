@@ -34,8 +34,12 @@ https://storage.googleapis.com/bjorn-app-ankerd-downloads/index.html#instalar
 
 ATUALIZAÇÕES
 O app procura atualizações automaticamente e pode instalá-las quando você o fecha.
+Atualize por cima da instalação existente, sem desinstalar ou apagar os dados.
+A autorização da pasta da biblioteca é salva fora do app. Ao migrar uma versão
+antiga sem assinatura Developer ID, o macOS pode pedir autorização uma única vez.
 Seus arquivos e a configuração da biblioteca são mantidos.
 
 IPHONE E OUTROS APARELHOS
-O arquivo do Mac não instala no iPhone. O convite TestFlight ainda não está disponível.
+O arquivo do Mac não instala no iPhone. Convite TestFlight (depende da aprovação da Apple):
+https://testflight.apple.com/join/VbvCX7r8
 Veja os passos para Steam Deck, Fire TV e Chrome no guia acima.

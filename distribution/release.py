@@ -39,6 +39,7 @@ def main():
     public_key=capture([str(tools/'bin/generate_keys'),'--account','Bjorn-releases','-p'])
     if public_key != '+oIf2IhCerlJdCEOWHVWnN2XdwndFfJf0pffXAuC7XY=': raise SystemExit('Release signing key missing or mismatched; do not rotate it implicitly')
     if not options.skip_build:
+        if not (ROOT/'dist/firetv/debug.keystore').is_file(): raise SystemExit('Restore the existing Fire TV keystore before building; a new key would break installed updates')
         run(['bash','distribution/package-mac.sh'],'mac-build.log')
         run(['npm','ci','--prefix','steamdeck'],'deck-install.log')
         if json.loads((ROOT/'steamdeck/package.json').read_text())['version'] != version: raise SystemExit('Align steamdeck/package.json version before committing')

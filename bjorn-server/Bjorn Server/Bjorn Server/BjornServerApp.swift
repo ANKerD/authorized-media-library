@@ -24,6 +24,33 @@ enum BjornRuntime {
     }
 }
 
+enum LibraryAuthorization {
+    private static let bookmarkURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Bjorn Server/library.bookmark")
+    private static var activeURL: URL?
+
+    static func save(_ url: URL) throws {
+        let data = try url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+        try FileManager.default.createDirectory(at: bookmarkURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: bookmarkURL, options: .atomic)
+        activate(url)
+    }
+
+    static func restore() throws {
+        guard FileManager.default.fileExists(atPath: bookmarkURL.path) else { return }
+        var stale = false
+        let url = try URL(resolvingBookmarkData: Data(contentsOf: bookmarkURL), options: .withSecurityScope, relativeTo: nil, bookmarkDataIsStale: &stale)
+        activate(url)
+        if stale { try save(url) }
+    }
+
+    private static func activate(_ url: URL) {
+        guard url.startAccessingSecurityScopedResource() else { return }
+        activeURL?.stopAccessingSecurityScopedResource()
+        activeURL = url
+    }
+}
+
 @main
 struct BjornServerApp: App {
     private let networkPolicy = ServerNetworkPolicy()
@@ -161,6 +188,9 @@ private enum DaemonLauncher {
             "BJORN_NETWORK_STATE": stateURL.path
         ], uniquingKeysWith: { _, new in new })
         do {
+            // Keep the folder grant in the native parent for the lifetime of its child.
+            do { try LibraryAuthorization.restore() }
+            catch { fputs("Não foi possível restaurar a autorização da biblioteca: \(error.localizedDescription)\n", stderr) }
             try process.run()
             withExtendedLifetime(networkPolicy) { process.waitUntilExit() }
             exit(process.terminationStatus)

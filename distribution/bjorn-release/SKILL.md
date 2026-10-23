@@ -29,7 +29,7 @@ O repositório é `/Users/andiso/github/authorized-media-library`. Leia `distrib
 - iOS: TestFlight/App Store. Archive sem assinatura não é distribuição externa. Publicar na Apple depende de conta paga, assinatura e revisão; nunca publique IPA de desenvolvimento como download para amigos. Quando houver integração App Store Connect autorizada, finalize a submissão e só então adicione o convite real à página.
 - Chrome no Mac/Windows: atualização automática depende da Chrome Web Store. ZIP extraído é manual; não anuncie auto-update para esse canal.
 
-Hoje os DMGs são ad-hoc, sem notarização. Preserve essa informação até haver Developer ID/notarização confirmados. Não diga que houve instalação/atualização real em outro dispositivo apenas porque compilou ou assinou. Informe os destinos publicados e as pendências de plataforma.
+Os novos DMGs exigem Developer ID Application da equipe 5CPG4K9HB5 no Keychain; o empacotamento deve falhar se faltar, sem fallback ad-hoc. Preserve bundle IDs, equipe, grupos de Keychain e chave Sparkle em todas as releases. A autorização da biblioteca fica em Application Support/Bjorn Server/library.bookmark, fora do runtime substituído. Nunca apague configurações, bookmarks, downloads ou dados para atualizar. A migração das versões antigas ad-hoc pode exigir uma autorização única no macOS; não prometa preservar permissões dessa transição. A notarização ainda não foi configurada. Não diga que houve instalação/atualização real em outro dispositivo apenas porque compilou ou assinou. Informe os destinos publicados e as pendências de plataforma.
 
 ## TestFlight
 

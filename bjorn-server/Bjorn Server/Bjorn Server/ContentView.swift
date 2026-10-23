@@ -151,9 +151,12 @@ private final class ServerModel: ObservableObject {
 
     private let baseURL = URL(string: "http://127.0.0.1:8082/api/admin")!
     private let runtimeFiles = ["daemon.py", "core.py", "subtitles.py", "requirements.txt", "requirements-subtitles.txt", "install-daemon.sh"]
+    private let installedBuild = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
 
     init() {
         Task {
+            do { try LibraryAuthorization.restore() }
+            catch { self.error = "Autorize novamente a pasta da biblioteca: \(error.localizedDescription)" }
             let settings = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Bjorn Server/settings.json")
             if let data = try? Data(contentsOf: settings), let saved = try? JSONDecoder().decode(SavedConfiguration.self, from: data), !saved.root_path.isEmpty {
                 configuration.root_path = saved.root_path
@@ -166,7 +169,8 @@ private final class ServerModel: ObservableObject {
                       let installed = try? Data(contentsOf: runtime.appendingPathComponent(file)) else { return true }
                 return bundled != installed
             }
-            if outdated || !FileManager.default.fileExists(atPath: agent.path) { await install() }
+            let previousBuild = try? String(contentsOf: runtime.appendingPathComponent("installed-build.txt"), encoding: .utf8)
+            if outdated || previousBuild != installedBuild || !FileManager.default.fileExists(atPath: agent.path) { await install() }
             else { await refresh() }
             await checkDiskAccess()
         }
@@ -218,6 +222,7 @@ private final class ServerModel: ObservableObject {
             let output = Pipe(); process.standardError = output; process.standardOutput = output
             try process.run(); process.waitUntilExit()
             guard process.terminationStatus == 0 else { throw NSError(domain: "Bjorn Server", code: Int(process.terminationStatus), userInfo: [NSLocalizedDescriptionKey: String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "Não foi possível instalar o daemon."]) }
+            try installedBuild.write(to: runtime.appendingPathComponent("installed-build.txt"), atomically: true, encoding: .utf8)
         }
     }
 
@@ -894,9 +899,14 @@ struct ContentView: View {
         panel.message = "Escolha a pasta que o Bjorn Server poderá ler e organizar, inclusive em segundo plano. O macOS mantém a autorização."
         panel.directoryURL = model.configuration.root_path.isEmpty ? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first : URL(fileURLWithPath: model.configuration.root_path)
         panel.canChooseFiles = false; panel.canChooseDirectories = true; panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK {
-            model.configuration.root_path = panel.url?.path ?? model.configuration.root_path
-            Task { await model.saveConfiguration() }
+        if panel.runModal() == .OK, let url = panel.url {
+            do {
+                try LibraryAuthorization.save(url)
+                model.configuration.root_path = url.path
+                Task { await model.saveConfiguration() }
+            } catch {
+                model.error = "Não foi possível salvar a autorização da pasta: \(error.localizedDescription)"
+            }
         }
     }
 
