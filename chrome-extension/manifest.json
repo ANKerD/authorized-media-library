@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Bjorn — Enviar ao servidor",
-  "version": "1.3.0",
-  "description": "Envie YouTube, magnet e links .torrent para sua biblioteca Bjorn.",
+  "version": "1.4.0",
+  "description": "Envie URLs HTTP/HTTPS, Google Drive e magnet para sua biblioteca Bjorn.",
   "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
   "permissions": ["activeTab", "storage", "contextMenus"],
   "optional_host_permissions": ["http://*/*", "https://*/*"],

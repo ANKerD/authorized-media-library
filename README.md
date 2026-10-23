@@ -48,3 +48,7 @@ Na rede local o app encontra os servidores por Bonjour. Em **Configurações →
 ## TV e Steam Deck
 
 O [Bjorn Fire TV](firetv/README.md) é o cliente Android nativo para Fire Stick com Fire OS, instalável por APK. O [Bjorn Deck](steamdeck/README.md) é o cliente Linux/AppImage com suporte a controle e touch. Ambos usam a biblioteca e a sincronização dos mesmos servidores.
+
+## Importar links
+
+O Bjorn Server aceita URLs HTTP/HTTPS de qualquer domínio para tentativa de download com yt-dlp, incluindo Google Drive, YouTube e sites atendidos pelo extrator genérico. Mobile e Chrome apenas enviam o link ao servidor. A consulta de resoluções é opcional; sem escolha, usa a melhor qualidade disponível. Conteúdo privado depende do acesso da sessão configurada no servidor. Torrents e documentos diretos mantêm os fluxos próprios.

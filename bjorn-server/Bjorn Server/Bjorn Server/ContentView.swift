@@ -127,7 +127,6 @@ private final class ServerModel: ObservableObject {
     @Published var isLoadingPreview = false
     @Published var previewError: String?
     private var previewRequest = UUID()
-    private var loadedPreviewKey: String?
     @Published var selectedHeight: Int?
     @Published var mediaKind = "video"
     @Published var includeVideo = false
@@ -250,13 +249,11 @@ private final class ServerModel: ObservableObject {
     }
     var previewKey: String { "\(mediaKind)|\(youtubeURL.trimmingCharacters(in: .whitespacesAndNewlines))" }
     var canDownload: Bool {
-        !youtubeURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isWorking && !isLoadingPreview &&
-        (!needsResolution || (loadedPreviewKey == previewKey && importPreview?.resolutions.contains { $0.height == selectedHeight } == true))
+        !youtubeURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isWorking
     }
     func loadPreview() async {
         let key = previewKey, token = UUID(), url = youtubeURL.trimmingCharacters(in: .whitespacesAndNewlines)
         previewRequest = token
-        loadedPreviewKey = nil
         importPreview = nil; selectedHeight = nil; previewError = nil
         isLoadingPreview = needsResolution && !url.isEmpty
         guard isLoadingPreview else { return }
@@ -267,16 +264,15 @@ private final class ServerModel: ObservableObject {
             try Task.checkCancellation()
             guard key == previewKey, previewRequest == token else { return }
             guard !preview.resolutions.isEmpty else { throw NSError(domain: "Bjorn Server", code: 1, userInfo: [NSLocalizedDescriptionKey: "Nenhuma resolução disponível para este link."]) }
-            loadedPreviewKey = key
             importPreview = preview
         } catch {
             guard !Task.isCancelled, key == previewKey, previewRequest == token else { return }
-            previewError = "Não foi possível consultar as resoluções. \(error.localizedDescription)"
+            previewError = "Resoluções indisponíveis. O download pode ser tentado na melhor qualidade. \(error.localizedDescription)"
         }
     }
     func download() async {
         guard canDownload else {
-            if needsResolution { previewError = "Escolha uma resolução disponível antes de baixar." }
+            if needsResolution { previewError = "Informe uma URL para baixar." }
             return
         }
         await work("Enviando para a fila…") { let _: Status = try await request("download", method: "POST", body: try JSONEncoder().encode(DownloadRequest(url: youtubeURL.trimmingCharacters(in: .whitespacesAndNewlines), media_kind: mediaKind, include_video: false, max_height: selectedHeight))) }
@@ -577,10 +573,10 @@ struct ContentView: View {
                 }
                 .pickerStyle(.segmented)
                 .help("Vídeo salva imagem e áudio. Música e podcast salvam apenas áudio. Documentos abrem no leitor externo.")
-                Text(model.mediaKind == "document" ? "Link do arquivo" : "Link do YouTube ou torrent")
+                Text(model.mediaKind == "document" ? "Link do arquivo" : "Link para baixar")
                     .font(.subheadline.weight(.semibold))
                 HStack(spacing: 12) {
-                    TextField(model.mediaKind == "document" ? "URL direta do arquivo PDF, EPUB, CBZ, CBR ou TXT" : "YouTube, magnet ou URL de arquivo .torrent", text: $model.youtubeURL)
+                    TextField(model.mediaKind == "document" ? "URL direta do arquivo PDF, EPUB, CBZ, CBR ou TXT" : "URL HTTP/HTTPS, Google Drive ou magnet", text: $model.youtubeURL)
                         .textFieldStyle(.plain)
                         .font(.body)
                         .padding(12)
@@ -607,9 +603,9 @@ struct ContentView: View {
                 }
                 if let preview = model.importPreview, model.needsResolution {
                     Text("\(preview.title) · \(preview.count) item(ns)").font(.caption)
-                    Text("Selecione a resolução para habilitar o download.").font(.subheadline.weight(.semibold))
+                    Text("Resolução opcional; sem escolha, usa a melhor qualidade disponível.").font(.subheadline.weight(.semibold))
                     Picker("Resolução", selection: $model.selectedHeight) {
-                        Text("Selecione uma resolução…").tag(nil as Int?)
+                        Text("Melhor qualidade disponível").tag(nil as Int?)
                         ForEach(preview.resolutions) { option in Text(option.label).tag(Optional(option.height)) }
                     }
                     Text("Tamanho estimado; pode variar após o processamento.").font(.caption).foregroundStyle(.secondary)

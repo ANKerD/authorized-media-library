@@ -411,7 +411,6 @@ class BjornDaemon:
     def preview_import(self, payload):
         require_network()
         url = self.import_url(payload.url)
-        if urlparse(url).hostname not in YOUTUBE_HOSTS: raise ValueError('A consulta de resoluções está disponível para YouTube.')
         command = self.yt_dlp_command(self.settings().get('chrome_profile', ''))
         result = network_run(command + ['--skip-download', '--dump-single-json', '--no-progress', url], timeout=170)
         if result.returncode: raise ValueError(result.stderr.strip()[-800:] or 'Não foi possível consultar as resoluções.')
@@ -421,14 +420,14 @@ class BjornDaemon:
         if not entries: raise ValueError('Nenhum item disponível para download.')
         def size(fmt, duration):
             return fmt.get('filesize') or fmt.get('filesize_approx') or (fmt.get('tbr') or 0) * 1000 / 8 * duration
-        heights = sorted({int(fmt['height']) for entry in entries for fmt in entry.get('formats', []) if fmt.get('height') and fmt.get('ext') == 'mp4' and fmt.get('vcodec') != 'none'})
+        heights = sorted({int(fmt['height']) for entry in entries for fmt in entry.get('formats', []) if fmt.get('height') and fmt.get('vcodec') != 'none'})
         choices = []
         for height in heights:
             total, known = 0, True
             for entry in entries:
                 duration = entry.get('duration') or 0
                 formats = entry.get('formats', [])
-                videos = [fmt for fmt in formats if fmt.get('height') and fmt['height'] <= height and fmt.get('ext') == 'mp4' and fmt.get('vcodec') != 'none']
+                videos = [fmt for fmt in formats if fmt.get('height') and fmt['height'] <= height and fmt.get('vcodec') != 'none']
                 if not videos: known = False; continue
                 video = max(videos, key=lambda fmt: (fmt.get('height') or 0, fmt.get('tbr') or 0))
                 amount = size(video, duration)
@@ -440,7 +439,6 @@ class BjornDaemon:
                 known &= bool(amount)
                 total += amount
             choices.append({'height': height, 'estimated_bytes': int(total * 1.05) if known else None})
-        if not choices: raise ValueError('Nenhuma resolução MP4 disponível para este link.')
         return {'title': metadata.get('title') or entries[0].get('title', ''), 'count': len(entries), 'resolutions': choices, 'estimated': True}
 
     @staticmethod
@@ -454,8 +452,10 @@ class BjornDaemon:
         if parsed.scheme in {'http', 'https'} and parsed.hostname and parsed.path.lower().endswith('.torrent'):
             if parsed.username or parsed.password: raise ValueError("Não inclua credenciais na URL do torrent.")
             return parsed._replace(fragment='').geturl()
-        if parsed.scheme != "https" or parsed.hostname not in YOUTUBE_HOSTS:
-            raise ValueError("Informe um link HTTPS do YouTube.")
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError("Informe uma URL HTTP ou HTTPS sem credenciais.")
+        if parsed.hostname not in YOUTUBE_HOSTS:
+            return parsed.geturl()
         query = parse_qs(parsed.query)
         if playlist := query.get('list', [''])[0]:
             kind, identity = 'playlist?list=', playlist
@@ -465,7 +465,7 @@ class BjornDaemon:
             elif re.fullmatch(r'/(shorts|live)/[^/]+/?', parsed.path): identity = parsed.path.split('/')[2]
             else: identity = ''
             kind = 'watch?v='
-        if not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', identity): raise ValueError("Informe um vídeo ou playlist do YouTube.")
+        if not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', identity): return parsed.geturl()
         return 'https://www.youtube.com/' + kind + identity
 
     def deduplicate_imports(self, db):
@@ -651,12 +651,10 @@ class BjornDaemon:
         root = Path(settings.get("root_path", "")).expanduser()
         parsed = urlparse(url)
         torrent = parsed.scheme == 'magnet' or parsed.path.lower().endswith('.torrent')
-        if torrent: url = self.import_url(url)
+        url = self.import_url(url)
         if media_kind not in {"video", "podcast", "music", "document"}: raise ValueError("Escolha vídeo, música, podcast ou documento.")
-        if not root.is_dir() or (not torrent and (parsed.scheme != "https" or not parsed.hostname)):
-            raise ValueError("Escolha uma pasta de mídia e informe uma URL HTTPS.")
-        if not torrent and media_kind != "document" and parsed.hostname not in YOUTUBE_HOSTS:
-            raise ValueError("Escolha uma pasta de mídia e informe uma URL HTTPS do YouTube.")
+        if not root.is_dir() or (not torrent and (parsed.scheme not in {"http", "https"} or not parsed.hostname)):
+            raise ValueError("Escolha uma pasta de mídia e informe uma URL HTTP ou HTTPS.")
         if self.download_state["state"] in {"prefetching", "downloading"}: raise ValueError("Já há um download em andamento.")
         if torrent:
             self.download_state = {"state": "downloading", "url": url, "media_kind": media_kind, "message": "Obtendo torrent e procurando peers…", "progress": 0, "logs": []}
@@ -667,7 +665,7 @@ class BjornDaemon:
             if not destination.is_relative_to(root.resolve()): raise ValueError("Pasta Shared fora da biblioteca.")
             destination.mkdir(exist_ok=True)
             root = destination
-        self.download_status = "Preparando documento…" if media_kind == "document" else "Identificando conteúdo do YouTube…"
+        self.download_status = "Preparando documento…" if media_kind == "document" else "Identificando conteúdo do link…"
         self.download_state = {"state": "prefetching", "url": url, "media_kind": media_kind, "include_video": include_video, "audio_only": media_kind in {"music", "podcast"} and not (media_kind == "podcast" and include_video), "message": self.download_status, "progress": 0, "logs": []}
         target = self._download_document if media_kind == "document" else self._download_shared if shared else self._download
         arguments = (root, url, media_kind) if media_kind == "document" else (root, url, media_kind, include_video, max_height)
@@ -783,7 +781,7 @@ class BjornDaemon:
             if not ffmpeg: raise ValueError("O download apenas de áudio requer o ffmpeg instalado.")
             command += ["--no-warnings", "--ffmpeg-location", ffmpeg, "--format", "bestaudio[ext=m4a]/bestaudio", "--extract-audio", "--audio-format", "m4a"]
         elif ffmpeg:
-            command += ["--no-warnings", "--ffmpeg-location", ffmpeg, "--format", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]", "--merge-output-format", "mp4"]
+            command += ["--no-warnings", "--ffmpeg-location", ffmpeg, "--format", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/bestvideo+bestaudio/best", "--merge-output-format", "mp4"]
         else:
             command += ["--no-warnings", "--format", "best[ext=mp4][vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]"]
         command.append("--force-overwrites")
@@ -898,7 +896,7 @@ class BjornDaemon:
             self.download_state |= {"state": "failed", "message": self.download_status, "error": self.download_status}
             return
         if max_height and not audio_only:
-            command += ['--format', f'bestvideo[ext=mp4][height<={int(max_height)}]+bestaudio[ext=m4a]/best[ext=mp4][height<={int(max_height)}]']
+            command += ['--format', f'bestvideo[ext=mp4][height<={int(max_height)}]+bestaudio[ext=m4a]/best[ext=mp4][height<={int(max_height)}]/bestvideo[height<=?{int(max_height)}]+bestaudio/best[height<=?{int(max_height)}]']
         try: playlist = self.playlist_folder(root, command, url)
         except ValueError as error:
             self.download_status = str(error)

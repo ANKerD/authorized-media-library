@@ -28,7 +28,7 @@ async function load() {
     chrome.tabs.query({ active: true, currentWindow: true })
   ]);
   serverField.value = server || "http://localhost:8081";
-  if (tab?.url && /^https:\/\/(www\.|m\.|music\.)?(youtube\.com|youtu\.be)\//.test(tab.url)) link.value = tab.url;
+  if (tab?.url && /^https?:\/\//.test(tab.url)) link.value = tab.url;
   const shared = new URLSearchParams(location.search).get("url");
   if (shared) link.value = shared;
   resetPreview();
@@ -47,26 +47,31 @@ form.addEventListener("submit", async event => {
     await chrome.storage.local.set({ server: server.origin });
     const key = `${server.origin}|${url.href}`;
     if (needsVideo() && previewKey !== key) {
+      previewKey = key;
       show({ ok: true, message: "Consultando resoluções e tamanho dos arquivos…" });
       const response = await fetch(`${server.origin}/api/import/preview`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: url.href }), signal: AbortSignal.timeout(180000), redirect: "error", credentials: "omit" });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || "Não foi possível consultar o vídeo.");
-      resolution.replaceChildren(new Option("Escolher resolução", ""));
+      if (!response.ok) {
+        previewKey = key;
+        button.textContent = "Tentar baixar";
+        show({ ok: false, message: "Resoluções indisponíveis. Clique novamente para o servidor tentar baixar o link." });
+        return;
+      }
+      resolution.replaceChildren(new Option("Melhor qualidade disponível", ""));
       for (const option of data.resolutions) {
         const size = option.estimated_bytes == null ? "tamanho indisponível" : `≈ ${(option.estimated_bytes / 1e6).toLocaleString("pt-BR", { maximumFractionDigits: 0 })} MB`;
         resolution.add(new Option(`${option.height}p · ${size}`, option.height));
       }
-      if (!data.resolutions.length) throw new Error("Nenhuma resolução disponível.");
       resolution.hidden = resolutionLabel.hidden = false;
       previewKey = key;
       button.textContent = "Enviar para baixar";
       show({ ok: true, message: `${data.title} · ${data.count} item(ns). O tamanho pode variar após o processamento.` });
       return;
     }
-    if (needsVideo() && !resolution.value) throw new Error("Escolha uma resolução antes de adicionar à fila.");
     show({ ok: true, message: "Enviando ao servidor…" });
-    show(await chrome.runtime.sendMessage({ type: "send-youtube", url: url.href, media_kind: kind.value, max_height: needsVideo() ? Number(resolution.value) : null }));
+    show(await chrome.runtime.sendMessage({ type: "send-url", url: url.href, media_kind: kind.value, max_height: needsVideo() && resolution.value ? Number(resolution.value) : null }));
   } catch (error) {
+    if (previewKey) button.textContent = "Tentar baixar";
     show({ ok: false, message: error.message });
   } finally {
     button.disabled = false;

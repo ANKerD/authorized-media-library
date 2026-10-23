@@ -73,7 +73,7 @@ final class ShareViewController: UIViewController {
                 }
             }
         }
-        message.text = "Nenhum link compatível encontrado. Compartilhe YouTube, magnet ou URL de arquivo .torrent."
+        message.text = "Nenhum link encontrado. Compartilhe uma URL HTTP/HTTPS, Google Drive ou magnet."
     }
 
     private func refreshOptions() {
@@ -81,7 +81,7 @@ final class ShareViewController: UIViewController {
         selectedHeight = nil
         resolution.menu = nil
         resolution.isHidden = isTorrent || kind.selectedSegmentIndex != 2
-        done.isEnabled = isTorrent || kind.selectedSegmentIndex != 2
+        done.isEnabled = true
         if isTorrent { message.text = "Adicionar torrent à fila? Os arquivos originais serão preservados."; return }
         if kind.selectedSegmentIndex != 2 { message.text = "Somente áudio, sem vídeo. Destino: Shared."; return }
         message.text = "Consultando resoluções e armazenamento no servidor…"
@@ -112,7 +112,7 @@ final class ShareViewController: UIViewController {
                 resolution.menu = UIMenu(children: choices)
             } catch {
                 if Task.isCancelled { return }
-                message.text = "Não foi possível consultar o vídeo. Abra o Bjorn para conectar ao servidor e tente novamente. Áudio e podcast podem ficar na fila offline."
+                message.text = "Resoluções indisponíveis. Você pode adicionar o link à fila; o servidor tentará baixar na melhor qualidade disponível."
             }
         }
     }
@@ -129,6 +129,7 @@ final class ShareViewController: UIViewController {
         guard let receivedURL else { return }
         do {
             try SharedImports.save(SharedImport(url: receivedURL, media_kind: isTorrent ? "video" : ["music", "podcast", "video"][kind.selectedSegmentIndex], max_height: selectedHeight))
+            previewTask?.cancel()
             saved = true
             message.text = "Link salvo na fila do Bjorn. Abra o Mobile para enviá-lo ao servidor."
             done.setTitle("Concluir", for: .normal)
