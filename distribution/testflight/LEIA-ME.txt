@@ -1,10 +1,16 @@
 BJORN — CONVITES PARA IPHONE E IPAD
 
+LINK PARA COMPARTILHAR COM SEUS AMIGOS
+https://testflight.apple.com/join/VbvCX7r8
+O grupo aceita até 50 pessoas pelo link. A Apple precisa aprovar a primeira beta antes de permitir a entrada dos convidados.
+
+CONVITES POR E-MAIL
+
 1. Abra o App Store Connect e entre com sua conta Apple:
 https://appstoreconnect.apple.com/apps/6826112914/testflight
 2. Em Testes externos, abra Amigos.
-3. Quando a compilação estiver aprovada pela Apple, clique em Convidar testers.
-4. Escolha o convite por e-mail ou ative o link público para compartilhar.
+3. Clique em Adicionar testers e escolha o convite por e-mail.
+4. Informe os e-mails dos seus amigos e confirme o envio.
 
 Quem receber o convite instala o app TestFlight da Apple e abre o convite no iPhone ou iPad.
 
