@@ -17,6 +17,8 @@ source_hash=$(find -s "$PROJECT_ROOT/ios/Bjorn Client/Bjorn Client" \
   "$PROJECT_ROOT/ios/Bjorn Client/Bjorn Client.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved" \
   -type f ! -name '.DS_Store' -print0 | xargs -0 shasum -a 256 | shasum -a 256 | awk '{print $1}')
 commit=$(git -C "$PROJECT_ROOT" rev-parse --short HEAD)
+version=$(cat "$PROJECT_ROOT/distribution/version.txt")
+build=$(git -C "$PROJECT_ROOT" rev-list --count HEAD)
 source_hash="$source_hash:$commit"
 published_hash=""
 if [ -f "$STATE/last-source" ]; then read -r published_hash < "$STATE/last-source"; fi
@@ -27,7 +29,7 @@ xcrun devicectl --timeout 30 device info details --device "$DEVICE" > "$STATE/de
 xcodebuild -project "$PROJECT_ROOT/ios/Bjorn Client/Bjorn Client.xcodeproj" \
   -scheme 'Bjorn Mobile' -configuration Debug -destination 'generic/platform=iOS' \
   -derivedDataPath "$PROJECT_ROOT/dist/derived-data-iphone-install" \
-  BJORN_COMMIT="$commit" -allowProvisioningUpdates build > "$STATE/build.log" 2>&1
+  BJORN_COMMIT="$commit" MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$build" -allowProvisioningUpdates build > "$STATE/build.log" 2>&1
 
 # Xcode may reuse valid profiles instead of resetting their seven-day lifetime.
 for bundle in "$APP" "$APP/PlugIns/Bjorn Share.appex"; do
