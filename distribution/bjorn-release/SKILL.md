@@ -36,5 +36,6 @@ Hoje os DMGs são ad-hoc, sem notarização. Preserve essa informação até hav
 - Para preparar apenas o iOS, execute `python3 distribution/testflight.py`. Para enviar, use `python3 distribution/testflight.py --upload`. Os logs ficam em `dist/testflight/archive.log` e `upload.log`. A conta Apple deve estar autenticada no Xcode com a equipe 5CPG4K9HB5.
 - O app é `com.andisodantas.Bjorn-Client`; a extensão é `com.andisodantas.Bjorn-Client.Share`. Preserve esses IDs, o acesso ao Keychain e os downloads existentes. App e extensão precisam ter a mesma versão/build.
 - O upload usa assinatura gerenciada e permite testes externos. Não confunda archive assinado, upload aceito, build processado e aprovação beta: são etapas diferentes.
+- App Store Connect: app 6826112914, equipe 5CPG4K9HB5. O grupo externo Amigos tem ID 5484b907-753d-4bac-b96d-4f33906c0663; reutilize-o. O grupo interno Equipe é separado.
 - No App Store Connect, use um grupo externo chamado Amigos. Preencha os dados de teste, adicione o build e envie à revisão beta. Habilite um link público somente quando o build estiver disponível para testes externos; publique apenas o link real confirmado pela Apple.
 - Não envie convites por e-mail sem o usuário indicar os destinatários e autorizar o envio.
