@@ -39,7 +39,7 @@ Falhas, conflitos de nome e alterações no original durante a conversão preser
 
 ### Acesso remoto e sincronização
 
-Use o [guia Tailscale](bjorn-server/TAILSCALE.md). Não há relay permanente nem banco Google no runtime atual. A migração preserva os IDs e guarda um backup dos dados antigos antes do desligamento dos recursos.
+Use o [guia Tailscale](bjorn-server/TAILSCALE.md). Não há relay permanente nem banco Google no runtime atual. O backend Cloud Run, sua página web e os arquivos de deploy antigos foram removidos; releases usam somente o bucket estático descrito em [`distribution/RELEASE.txt`](distribution/RELEASE.txt). A migração preserva os IDs e guarda um backup dos dados antigos antes do desligamento dos recursos.
 
 ## Bjorn Client (iOS)
 

@@ -122,7 +122,7 @@ class Settings:
 
     @classmethod
     def from_env(cls):
-        return cls(Path(os.environ["MEDIA_ROOT"]).expanduser().resolve(), os.environ.get("LIBRARY_NAME", "Bjorn"), int(os.environ.get("PORT", "8081")), os.environ.get("BJORN_SERVER_ID", os.environ.get("BJORN_TUNNEL_ID", "")))
+        return cls(Path(os.environ["MEDIA_ROOT"]).expanduser().resolve(), os.environ.get("LIBRARY_NAME", "Bjorn"), int(os.environ.get("PORT", "8081")), os.environ.get("BJORN_SERVER_ID", ""))
 
 
 class OrderInput(BaseModel):
@@ -462,7 +462,6 @@ def create_app(settings: Settings) -> FastAPI:
         host = socket.gethostname().removesuffix(".local")
         service = ServiceInfo(service_type, f"{settings.library_name}.{service_type}", port=settings.port, properties={"name": settings.library_name, "node_id": node_id}, server=f"{host}.local.", parsed_addresses=addresses())
         app.state.zeroconf, app.state.service = AsyncZeroconf(), service
-        app.state.tunnel_connected = False
         app.state.register_task = asyncio.create_task(app.state.zeroconf.async_register_service(service, allow_name_change=True))
         # Remote clients connect directly over Tailscale; never keep a cloud relay alive.
 
@@ -476,7 +475,7 @@ def create_app(settings: Settings) -> FastAPI:
         await app.state.zeroconf.async_close()
 
     @app.get("/api/health")
-    def health(): return {"ok": True, "name": "Bjorn Server", "tunnel_connected": app.state.tunnel_connected}
+    def health(): return {"ok": True, "name": "Bjorn Server"}
 
     @app.get("/api/library")
     def library():

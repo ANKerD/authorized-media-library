@@ -65,12 +65,7 @@ const remove = (id, manual = true) => {
   if (manual && !state.removed.includes(id)) state.removed.push(id);
   save(); tell();
 };
-const descendants = (folderID) => {
-  const nested = new Set([folderID]);
-  let changed = true;
-  while (changed) { changed = false; for (const folder of state.folders) if (nested.has(folder.parent_id) && !nested.has(folder.id)) { nested.add(folder.id); changed = true; } }
-  return state.items.filter((item) => nested.has(item.folder_id));
-};
+
 
 async function discover() {
   return new Promise((resolve) => {
@@ -317,7 +312,6 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle("library:load", load);
   ipcMain.handle("download:start", (_, id, priority = false) => start(id, priority));
-  ipcMain.handle("download:folder", (_, id) => descendants(id).forEach((item) => start(item.id)));
   ipcMain.handle("download:batch", async (_, ids) => {
     const files = state.items.filter((item) => ids.includes(item.id) && !downloaded(item) && !active.has(item.id) && !queue.includes(item.id));
     const bytes = files.reduce((sum, item) => sum + Number(item.size || 0), 0);
@@ -326,7 +320,6 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle("download:cancel", (_, ids) => { ids.filter((id) => queue.includes(id) || active.has(id)).forEach((id) => remove(id)); });
   ipcMain.handle("download:remove", (_, id) => { remove(id); const item = state.items.find((value) => value.id === id); if (item) saveWanted(item.server_id); });
-  ipcMain.handle("download:remove-folder", async (_, id) => { const files = descendants(id); files.forEach((item) => remove(item.id)); await Promise.all([...new Set(files.map((item) => item.server_id))].map(saveWanted)); });
   ipcMain.handle("download:prioritize", (_, id) => start(id, true));
   ipcMain.handle("playback:url", (_, id, hls = false) => { const item = state.items.find((value) => value.id === id); if (!item) return null; return !hls && downloaded(item) ? localURL(id) : routes.has(item.server_id) ? `http://127.0.0.1:${cachePort}/${hls ? "hls" : "stream"}/${id}${hls ? "/index.m3u8" : ""}` : null; });
   ipcMain.handle("document:open", (_, id) => { const file = state.files[id]; return file && existsSync(file.path) ? shell.openPath(file.path) : "Arquivo indisponível"; });

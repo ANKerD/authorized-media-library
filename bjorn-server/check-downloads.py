@@ -2,20 +2,16 @@
 import concurrent.futures
 import hashlib
 import json
-import os
 import sys
 import urllib.request
 from pathlib import Path
-from urllib.parse import urlencode
 
 
 def main():
     if len(sys.argv) != 4:
         raise SystemExit("Usage: python3 check-downloads.py BASE_URL MEDIA_ROOT FOLDER")
     base, root, folder = sys.argv[1].rstrip("/"), Path(sys.argv[2]).resolve(), sys.argv[3].strip("/")
-    token = os.environ.get("BJORN_TUNNEL_TOKEN", "")
-    query = "?" + urlencode({"token": token}) if token else ""
-    with urllib.request.urlopen(base + "/api/library" + query, timeout=30) as response:
+    with urllib.request.urlopen(base + "/api/library", timeout=30) as response:
         items = json.load(response)["media"]
     items = [item for item in items if item["sort_key"].startswith(folder + "/")]
     assert items, "No files found in the requested folder"
@@ -29,7 +25,7 @@ def main():
         assert size == item["size"] > 0, f"Incorrect catalog size: {item['sort_key']}"
         for ranged in (False, True):
             headers = {"Range": f"bytes=0-{size - 1}"} if ranged else {}
-            request = urllib.request.Request(base + "/api/media/" + item["id"] + query, headers=headers)
+            request = urllib.request.Request(base + "/api/media/" + item["id"], headers=headers)
             digest, received = hashlib.sha256(), 0
             with urllib.request.urlopen(request, timeout=60) as response:
                 assert response.status == (206 if ranged else 200)

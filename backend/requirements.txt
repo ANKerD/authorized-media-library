@@ -1,4 +1,0 @@
-fastapi==0.115.12
-uvicorn[standard]==0.34.2
-google-cloud-firestore==2.20.1
-yt-dlp==2025.10.14

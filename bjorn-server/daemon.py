@@ -34,8 +34,6 @@ class ConfigInput(BaseModel):
     root_path: str
     library_name: str
     server_id: str
-    control_plane_url: str = ""
-    tunnel_secret: str = ""
     chrome_profile: str = ""
     ollama_model: str = 'qwen2.5:7b'
 
@@ -117,7 +115,7 @@ class BjornDaemon:
         profile = value.chrome_profile.strip()
         if profile and profile not in {item["id"] for item in self.chrome_profiles()}:
             raise ValueError("Escolha um perfil Chrome existente.")
-        CONFIG_PATH.write_text(json.dumps({"root_path": str(root), "library_name": value.library_name.strip(), "server_id": server_id, "control_plane_url": "", "chrome_profile": profile, "enabled": enabled, "ollama_model": value.ollama_model}))
+        CONFIG_PATH.write_text(json.dumps({"root_path": str(root), "library_name": value.library_name.strip(), "server_id": server_id, "chrome_profile": profile, "enabled": enabled, "ollama_model": value.ollama_model}))
         os.chmod(CONFIG_PATH, 0o600)
 
     def stop(self):
@@ -554,7 +552,7 @@ class BjornDaemon:
 
     def status(self):
         settings = self.settings()
-        return {"network_paused": network_blocked(), "running": bool(self.process and self.process.poll() is None), "pid": self.process.pid if self.process and self.process.poll() is None else None, "download_status": self.download_status, "conversion_status": self.conversion_status, "download": self.download_state, "imports": self.shared_imports(), "subtitles": self.subtitle_capabilities(), "library_revision": self.library_revision, "config": {key: settings.get(key, "") for key in ("root_path", "library_name", "server_id", "control_plane_url", "chrome_profile")} | {'ollama_model': settings.get('ollama_model', 'qwen2.5:7b')}}
+        return {"network_paused": network_blocked(), "running": bool(self.process and self.process.poll() is None), "pid": self.process.pid if self.process and self.process.poll() is None else None, "download_status": self.download_status, "conversion_status": self.conversion_status, "download": self.download_state, "imports": self.shared_imports(), "subtitles": self.subtitle_capabilities(), "library_revision": self.library_revision, "config": {key: settings.get(key, "") for key in ("root_path", "library_name", "server_id", "chrome_profile")} | {'ollama_model': settings.get('ollama_model', 'qwen2.5:7b')}}
 
     def chrome_profiles(self):
         chrome = Path.home() / "Library" / "Application Support" / "Google" / "Chrome"

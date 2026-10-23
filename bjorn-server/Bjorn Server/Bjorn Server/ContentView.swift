@@ -5,8 +5,6 @@ private struct Configuration: Codable {
     var root_path = ""
     var library_name = "Bjorn"
     var server_id = UUID().uuidString.lowercased()
-    var control_plane_url = ""
-    var tunnel_secret = ""
     var chrome_profile = ""
     var ollama_model = "qwen2.5:7b"
 }
@@ -44,7 +42,6 @@ private struct SavedConfiguration: Decodable {
     let root_path: String
     let library_name: String
     let server_id: String
-    let control_plane_url: String
     let chrome_profile: String?
 }
 

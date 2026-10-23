@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Build all supported targets, then publish immutable artifacts before update feeds."""
-import argparse,datetime,hashlib,json,os,pathlib,subprocess,sys,zipfile,xml.etree.ElementTree as ET
+import argparse,datetime,hashlib,json,os,pathlib,subprocess,zipfile,xml.etree.ElementTree as ET
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 os.chdir(ROOT)
 ACCOUNT='a.kleber.d@gmail.com'
