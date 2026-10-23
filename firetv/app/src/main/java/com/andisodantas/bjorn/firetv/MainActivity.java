@@ -412,13 +412,14 @@ public final class MainActivity extends Activity {
   private void refresh() {
     if (refreshing) return;
     refreshing = true;
-    List<String> endpoints = new ArrayList<>(peers.values());
+    Set<String> localEndpoints = new HashSet<>(peers.values());
+    List<String> endpoints = new ArrayList<>(localEndpoints);
     for (String url : library.preferences.getString("servers", "").split("[\\s,]+"))
       if (url.matches("https?://[^/]+/?")) endpoints.add(url.replaceAll("/$", ""));
     work(
         () -> {
           try {
-            library.refresh(endpoints);
+            library.refresh(endpoints, localEndpoints);
             render();
           } finally {
             runOnUiThread(() -> refreshing = false);
@@ -784,6 +785,9 @@ public final class MainActivity extends Activity {
   private void settings() {
     LinearLayout form = column();
     form.setPadding(dp(24), dp(8), dp(24), 0);
+    TextView discoveryHelp = new TextView(this);
+    discoveryHelp.setText("Servidores da rede são descobertos e salvos automaticamente. O app tenta reconectar ao abrir novamente.");
+    form.addView(discoveryHelp);
     EditText urls = new EditText(this);
     urls.setText(library.preferences.getString("servers", ""));
     urls.setHint("http://192.168.x.x:8081\nhttp://IP-TAILSCALE:8081");

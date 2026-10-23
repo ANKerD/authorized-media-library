@@ -143,8 +143,14 @@ async function syncSubtitles() {
 
 async function load() {
   deleteExpired(); const nextRoutes = new Map(); const catalogues = [];
-  for (const server of await discover()) try {
-    const library = await fetchLibrary(server.endpoint); catalogues.push(library);
+  const discovered = await discover();
+  state.localServers ||= {};
+  const local = [...discovered, ...Object.entries(state.localServers).filter(([id]) => !discovered.some((server) => server.id === id)).map(([id, endpoint]) => ({ id, endpoint }))];
+  for (const server of local) try {
+    const library = await fetchLibrary(server.endpoint);
+    if (library.server_id !== server.id || nextRoutes.has(server.id)) continue;
+    state.localServers[server.id] = server.endpoint;
+    catalogues.push(library);
     nextRoutes.set(library.server_id, { base: server.endpoint, remote: false, controlBase: server.endpoint });
   } catch { /* Continue with another peer. */ }
   for (const base of `${settings.manualServer}\n${settings.privateServers}`.split(/[\s,]+/).map(trim).filter((value) => /^https?:\/\//.test(value))) try {

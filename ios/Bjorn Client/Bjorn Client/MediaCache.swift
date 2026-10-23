@@ -249,13 +249,17 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         apiBase = base.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         quotaBytes = quotaMB > 0 ? Int64(quotaMB) * 1_024 * 1_024 : nil
         do {
-            let local = await discoverLocalServers()
+            let discovered = await discoverLocalServers()
+            var remembered = UserDefaults.standard.dictionary(forKey: "bjorn-local-servers") as? [String: String] ?? [:]
+            let local = discovered + remembered.filter { id, _ in !discovered.contains { $0.id == id } }.map { DiscoveredServer(id: $0.key, endpoint: $0.value) }
             var catalogues: [LibraryResponse] = [], nextRoutes: [String: ServerRoute] = [:]
             for server in local {
-                if let library = try? await fetchLibrary(at: server.endpoint, isRemote: false), nextRoutes[library.server_id] == nil {
+                if let library = try? await fetchLibrary(at: server.endpoint, isRemote: false), library.server_id == server.id, nextRoutes[library.server_id] == nil {
+                    remembered[server.id] = server.endpoint
                     catalogues.append(library); nextRoutes[library.server_id] = .init(base: server.endpoint, isRemote: false, controlBase: server.endpoint, airPlayBase: library.airplay_base)
                 }
             }
+            UserDefaults.standard.set(remembered, forKey: "bjorn-local-servers")
             // A missed Bonjour advertisement must not discard a reachable server already in use.
             for (serverID, route) in routes where nextRoutes[serverID] == nil && !route.isRemote {
                 for endpoint in Set([route.base, route.airPlayBase].compactMap { $0 }) {

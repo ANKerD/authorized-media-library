@@ -525,6 +525,7 @@ struct ContentView: View {
                     #endif
                 }
                 Section("Servidores") {
+                    Text("Servidores da rede são descobertos e salvos automaticamente. O app tenta reconectar ao abrir novamente.").font(.footnote).foregroundStyle(.secondary)
                     ForEach(serverEndpoints, id: \.self) { endpoint in
                         Text(endpoint).font(.footnote).textSelection(.enabled)
                     }

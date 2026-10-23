@@ -97,16 +97,26 @@ final class Library {
     }
   }
 
-  synchronized void refresh(List<String> endpoints) {
+  synchronized void refresh(List<String> endpoints, Set<String> localEndpoints) {
     Map<String, String> connected = new HashMap<>();
     List<JSONObject> items = list("items"), folders = list("folders");
-    for (String endpoint : new LinkedHashSet<>(endpoints)) {
+    JSONObject remembered = object("localServers");
+    Map<String, String> expected = new HashMap<>();
+    for (Iterator<String> ids = remembered.keys(); ids.hasNext(); ) {
+      String id = ids.next();
+      expected.put(remembered.optString(id), id);
+    }
+    LinkedHashSet<String> candidates = new LinkedHashSet<>(endpoints);
+    candidates.addAll(expected.keySet());
+    for (String endpoint : candidates) {
       try {
         JSONObject catalogue = http(endpoint, "/api/library", null);
         String server = catalogue.getString("server_id");
+        if (server.isEmpty() || (expected.containsKey(endpoint) && !server.equals(expected.get(endpoint)))) continue;
         if (connected.containsKey(server)) continue;
         JSONArray media = catalogue.getJSONArray("media"),
             directories = catalogue.getJSONArray("folders");
+        if (localEndpoints.contains(endpoint)) put(remembered, server, endpoint);
         Set<String> live = new HashSet<>();
         for (int i = 0; i < media.length(); i++) live.add(media.getJSONObject(i).getString("id"));
         for (JSONObject old : items)
