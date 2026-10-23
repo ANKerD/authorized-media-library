@@ -418,7 +418,7 @@ def create_app(settings: Settings) -> FastAPI:
     @app.get("/api/library")
     def library():
         media, folders = catalog()
-        return {"server_id": node_id, "airplay_base": airplay_base(), "media": [{key: value for key, value in item.items() if key not in {"path", "folder", "hidden"}} for item in media if not item["hidden"]], "folders": folders}
+        return {"server_id": node_id, "library_name": settings.library_name, "airplay_base": airplay_base(), "media": [{key: value for key, value in item.items() if key not in {"path", "folder", "hidden"}} for item in media if not item["hidden"]], "folders": folders}
 
     @app.put("/api/library/order")
     def reorder_library(payload: OrderInput):

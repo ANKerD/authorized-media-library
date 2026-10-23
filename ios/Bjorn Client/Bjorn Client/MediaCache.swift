@@ -19,7 +19,7 @@ struct MediaItem: Codable, Identifiable {
     var isReady: Bool { processing_state == nil || processing_state == "ready" }
 }
 
-struct Folder: Codable, Identifiable { let id: String; let name: String; let parent_id: String?; let media_kind: String? }
+struct Folder: Codable, Identifiable { let id: String; let name: String; let parent_id: String?; let media_kind: String?; var server_id: String? = nil }
 enum LibraryConnection: Equatable { case unknown, offline, local, web }
 struct DownloadStatus: Equatable {
     enum State: Equatable { case notDownloaded, queued, downloading, downloaded, failed }
@@ -29,7 +29,7 @@ struct DownloadStatus: Equatable {
     var fractionCompleted: Double { expected > 0 ? min(1, max(0, Double(downloaded) / Double(expected))) : 0 }
 }
 
-private struct LibraryResponse: Codable { let server_id: String; let media: [MediaItem]; let folders: [Folder]; var airplay_base: String? = nil }
+private struct LibraryResponse: Codable { let server_id: String; let media: [MediaItem]; var folders: [Folder]; var airplay_base: String? = nil; var library_name: String? = nil }
 private struct ServerRoute { let base: String; let isRemote: Bool; let controlBase: String?; var airPlayBase: String? = nil }
 private struct OrderRequest: Encodable { let folder_id: String?; let media_ids: [String] }
 private struct PlaybackProgress: Codable { let seconds: Double }
@@ -167,6 +167,9 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     @Published private(set) var isLoading = true
     @Published private(set) var connection: LibraryConnection = .unknown
     @Published private(set) var queuedDownloads: [MediaItem] = []
+    @Published private(set) var serverNames: [String: String] = UserDefaults.standard.dictionary(forKey: "bjorn-server-names") as? [String: String] ?? [:]
+    @Published private(set) var connectedServerIDs: Set<String> = []
+    var serverIDs: [String] { Set(items.map(\.server_id)).union(serverNames.keys).sorted() }
     private var apiBase = ""
     private var homeBase = ""
     private var usingPrivateServer = false
@@ -249,7 +252,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             let local = await discoverLocalServers()
             var catalogues: [LibraryResponse] = [], nextRoutes: [String: ServerRoute] = [:]
             for server in local {
-                if let library = try? await fetchLibrary(at: server.endpoint, isRemote: false) {
+                if let library = try? await fetchLibrary(at: server.endpoint, isRemote: false), nextRoutes[library.server_id] == nil {
                     catalogues.append(library); nextRoutes[library.server_id] = .init(base: server.endpoint, isRemote: false, controlBase: server.endpoint, airPlayBase: library.airplay_base)
                 }
             }
@@ -271,6 +274,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
                 }
             }
             guard !catalogues.isEmpty else { throw URLError(.cannotFindHost) }
+            connectedServerIDs = Set(nextRoutes.keys)
             routes = nextRoutes
             homeBase = nextRoutes.values.first?.base ?? ""; usingPrivateServer = nextRoutes.values.allSatisfy(\.isRemote)
             let library = LibraryResponse(server_id: "", media: catalogues.flatMap(\.media), folders: catalogues.flatMap(\.folders))
@@ -282,10 +286,16 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             status = "\(library.media.count) itens disponíveis"
             #if os(iOS)
             do {
-                if let serverID = nextRoutes.keys.sorted().first, let route = nextRoutes[serverID] { _ = try SharedImports.server(route.base) }
+                let previousEndpoint = try SharedImports.server()
+                let preferred = UserDefaults.standard.string(forKey: "bjorn-import-server-id") ?? ""
+                let importServerID = preferred.isEmpty
+                    ? (nextRoutes.first(where: { $0.value.base == previousEndpoint })?.key ?? (nextRoutes.count == 1 ? nextRoutes.keys.first : nil))
+                    : preferred
+                if let serverID = importServerID, let route = nextRoutes[serverID] { _ = try SharedImports.server(route.base) }
+                else { _ = try SharedImports.server("") }
                 for var shared in try SharedImports.pending() {
                     if shared.serverID == nil {
-                        shared.serverID = nextRoutes.keys.sorted().first
+                        shared.serverID = importServerID
                         try SharedImports.save(shared)
                     }
                     guard let serverID = shared.serverID, let route = nextRoutes[serverID], let url = URL(string: route.base + "/api/import") else { continue }
@@ -321,7 +331,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             if syncOnWiFi || syncOnCellular { syncDesiredDownloads(allowsCellular: syncOnCellular) }
             startNextDownloads()
             return true
-        } catch { connection = .offline; status = "Não foi possível carregar: \(error.localizedDescription)"; return false }
+        } catch { connectedServerIDs = []; connection = .offline; status = "Não foi possível carregar: \(error.localizedDescription)"; return false }
     }
 
     private func discoverLocalServers() async -> [DiscoveredServer] {
@@ -340,11 +350,12 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
     func reorder(_ mediaIDs: [String], folderID: String?) async {
         let original = items
-        let scoped = items.filter { $0.folder_id == folderID }
-        guard Set(mediaIDs) == Set(scoped.map(\.id)), mediaIDs.count == scoped.count, let serverID = scoped.first?.server_id, let url = endpointURL("/api/library/order", serverID: serverID) else { return }
+        guard let serverID = items.first(where: { $0.id == mediaIDs.first })?.server_id else { return }
+        let scoped = items.filter { $0.folder_id == folderID && $0.server_id == serverID }
+        guard Set(mediaIDs) == Set(scoped.map(\.id)), mediaIDs.count == scoped.count, let url = endpointURL("/api/library/order", serverID: serverID) else { return }
         let reordered = Dictionary(uniqueKeysWithValues: scoped.map { ($0.id, $0) })
         var iterator = mediaIDs.makeIterator()
-        items = items.map { $0.folder_id == folderID ? reordered[iterator.next()!]! : $0 }
+        items = items.map { $0.folder_id == folderID && $0.server_id == serverID ? reordered[iterator.next()!]! : $0 }
         do {
             var request = URLRequest(url: url)
             request.httpMethod = "PUT"; request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -637,7 +648,13 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         do {
             let (data, response) = try await URLSession.shared.data(for: URLRequest(url: components.url!, timeoutInterval: isRemote ? 10 : 3))
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-            let library = try JSONDecoder().decode(LibraryResponse.self, from: data)
+            var library = try JSONDecoder().decode(LibraryResponse.self, from: data)
+            guard !library.server_id.isEmpty, library.media.allSatisfy({ $0.server_id == library.server_id }) else { throw URLError(.badServerResponse) }
+            library.folders = library.folders.map { folder in
+                var folder = folder; folder.server_id = library.server_id; return folder
+            }
+            serverNames[library.server_id] = library.library_name ?? serverNames[library.server_id] ?? library.server_id
+            UserDefaults.standard.set(serverNames, forKey: "bjorn-server-names")
             #if DEBUG
             print("Bjorn discovery: connected \(library.server_id); items=\(library.media.count)")
             #endif

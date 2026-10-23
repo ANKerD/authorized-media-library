@@ -4,7 +4,7 @@ import SwiftUI
 private struct Configuration: Codable {
     var root_path = ""
     var library_name = "Bjorn"
-    var server_id = "andisso"
+    var server_id = UUID().uuidString.lowercased()
     var control_plane_url = ""
     var tunnel_secret = ""
     var chrome_profile = ""

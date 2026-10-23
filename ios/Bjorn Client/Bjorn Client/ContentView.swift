@@ -169,6 +169,7 @@ private struct PendingBulkDownload: Identifiable {
 
 struct ContentView: View {
     @StateObject private var cache = MediaCache()
+    @AppStorage("bjorn-import-server-id") private var importServerID = ""
     @AppStorage("api-base") private var apiBase = ""
     @AppStorage("private-server-urls") private var privateURLs = ""
     @AppStorage("quota-mb") private var quotaMB = 0
@@ -213,6 +214,9 @@ struct ContentView: View {
     @State private var removalFolder: Folder?
     @State private var pendingBulkDownload: PendingBulkDownload?
     @State private var folderPath: [Folder] = []
+    @State private var selectedServerID = ""
+    @State private var newServerURL = ""
+    @State private var serverInputError = ""
     @State private var selectedTab = 0
     @State private var confirmsCellularSync = false
     @State private var showsQuotaPicker = false
@@ -423,10 +427,19 @@ struct ContentView: View {
                     if let player, let item = playingItem {
                         playerSection(player, item)
                     }
+                    if cache.serverIDs.count > 1 {
+                        Picker("Servidor", selection: $selectedServerID) {
+                            Text("Todos os servidores").tag("")
+                            ForEach(cache.serverIDs, id: \.self) { id in
+                                Text(cache.serverNames[id] ?? id).tag(id)
+                            }
+                        }
+                        .onChange(of: selectedServerID) { _, _ in folderPath.removeAll() }
+                    }
                     if !folderPath.isEmpty { breadcrumb }
                     let folderID = folderPath.last?.id
-                    let folders = cache.folders.filter { $0.parent_id == folderID }
-                    let contents = cache.visibleItems.filter { $0.folder_id == folderID }
+                    let folders = cache.folders.filter { $0.parent_id == folderID && (selectedServerID.isEmpty || $0.server_id == selectedServerID) }
+                    let contents = cache.visibleItems.filter { $0.folder_id == folderID && (selectedServerID.isEmpty || $0.server_id == selectedServerID) }
                     if cache.isLoading && cache.items.isEmpty {
                         ContentUnavailableView("Carregando biblioteca", systemImage: "arrow.triangle.2.circlepath", description: Text("Conectando ao Bjorn Server…"))
                     } else if cache.connection == .offline && folders.isEmpty && contents.isEmpty {
@@ -466,7 +479,7 @@ struct ContentView: View {
                 ToolbarItem(placement: .topBarTrailing) { connectionStatusIcon }
                 #endif
             }
-            .task(id: "\(apiBase)|\(privateURLs)") {
+            .task(id: "\(apiBase)|\(privateURLs)|\(importServerID)") {
                 while !Task.isCancelled {
                     await cache.load(base: apiBase, privateURLs: privateURLs, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular)
                     try? await Task.sleep(nanoseconds: 15_000_000_000)
@@ -510,32 +523,50 @@ struct ContentView: View {
                     #if os(macOS)
                     .buttonStyle(.plain)
                     #endif
-                    #if os(macOS)
-                    TextField("Servidor manual (opcional)", text: $apiBase)
-                        .textFieldStyle(.roundedBorder)
-                    #else
-                    TextField("Servidor manual (opcional)", text: $apiBase).textInputAutocapitalization(.never).keyboardType(.URL)
-                    #endif
                 }
-                Section("Acesso remoto") {
-                    #if os(macOS)
-                    TextEditor(text: $privateURLs)
-                        .font(.body)
-                        .scrollContentBackground(.hidden)
-                        .padding(8)
-                        .frame(height: 96)
-                        .background(.background, in: RoundedRectangle(cornerRadius: 8))
-                        .overlay { RoundedRectangle(cornerRadius: 8).stroke(.quaternary) }
-                        .accessibilityLabel("Servidores no Tailscale")
-                    #else
-                    TextEditor(text: $privateURLs)
-                        .frame(minHeight: 72)
+                Section("Servidores") {
+                    ForEach(serverEndpoints, id: \.self) { endpoint in
+                        Text(endpoint).font(.footnote).textSelection(.enabled)
+                    }
+                    .onDelete { offsets in
+                        var endpoints = serverEndpoints
+                        endpoints.remove(atOffsets: offsets)
+                        apiBase = ""
+                        privateURLs = endpoints.joined(separator: "\n")
+                    }
+                    TextField("http://nome-do-mac:8081", text: $newServerURL)
+                        #if os(iOS)
                         .textInputAutocapitalization(.never)
                         .keyboardType(.URL)
-                    #endif
-                    Text("Use o nome curto do MagicDNS, como http://nome-do-mac:8081, um servidor por linha. Tailscale deve estar conectado. Bonjour tem prioridade na rede local.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        #endif
+                        .autocorrectionDisabled()
+                    Button("Adicionar servidor") {
+                        let endpoint = newServerURL.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                        guard let url = URLComponents(string: endpoint), ["http", "https"].contains(url.scheme ?? ""), url.host != nil,
+                              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil, url.path.isEmpty else {
+                            serverInputError = "Use um endereço HTTP ou HTTPS com o nome do servidor e a porta, sem caminho."
+                            return
+                        }
+                        privateURLs = Array(Set(serverEndpoints + [endpoint])).sorted().joined(separator: "\n")
+                        apiBase = ""
+                        newServerURL = ""
+                        serverInputError = ""
+                    }
+                    .disabled(newServerURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if !serverInputError.isEmpty { Text(serverInputError).foregroundStyle(.red) }
+                    ForEach(cache.serverIDs, id: \.self) { id in
+                        LabeledContent(cache.serverNames[id] ?? id, value: cache.connectedServerIDs.contains(id) ? "Conectado" : "Offline")
+                    }
+                    if cache.serverIDs.count > 1 {
+                        Picker("Servidor para novos links", selection: $importServerID) {
+                            Text("Escolher servidor").tag("")
+                            ForEach(cache.serverIDs, id: \.self) { id in
+                                Text(cache.serverNames[id] ?? id).tag(id)
+                            }
+                        }
+                    }
+                    Text("Na mesma rede, servidores são descobertos automaticamente. Para acessar o servidor de um amigo, adicione o endereço Tailscale compartilhado por ele. Deslize um endereço para remover; downloads locais são preservados.")
+                        .font(.footnote).foregroundStyle(.secondary)
                     Button("Atualizar biblioteca") { Task { await cache.load(base: apiBase, privateURLs: privateURLs, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular) } }
                 }
                 if !cache.status.isEmpty { Section { Text(cache.status).foregroundStyle(.secondary) } }
@@ -560,6 +591,10 @@ struct ContentView: View {
             #endif
             .navigationTitle("Configurações")
         }
+    }
+
+    private var serverEndpoints: [String] {
+        Array(Set((apiBase + "\n" + privateURLs).split(whereSeparator: { $0.isWhitespace || $0 == "," }).map(String.init))).sorted()
     }
 
     private var quotaGB: Binding<Int> {
@@ -1208,8 +1243,8 @@ struct ContentView: View {
     private func reorder(_ sourceID: String, before destination: MediaItem) {
         guard sourceID != destination.id,
               let source = cache.items.first(where: { $0.id == sourceID }),
-              source.folder_id == destination.folder_id else { return }
-        var contents = cache.items.filter { $0.folder_id == destination.folder_id }
+              source.folder_id == destination.folder_id, source.server_id == destination.server_id else { return }
+        var contents = cache.items.filter { $0.folder_id == destination.folder_id && $0.server_id == destination.server_id }
         contents.removeAll { $0.id == sourceID }
         guard let index = contents.firstIndex(where: { $0.id == destination.id }) else { return }
         contents.insert(source, at: index)

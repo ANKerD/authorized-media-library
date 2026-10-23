@@ -41,3 +41,11 @@ O backup é privado e não versionado. O script recusa sobrescrever um backup, m
 Antes de encerrar recursos: atualizar os clientes, validar acesso celular, sincronização entre dispositivos, reinício/offline e AirPlay. Depois inventariar **somente** `media-library-1791402954`: Cloud Run, Firestore, Artifact Registry, buckets, segredos e triggers. Não alterar Caatinga. Preservar arquivos antigos antes de excluir buckets. Conferir faturamento posteriormente, pois o painel tem atraso.
 
 Teste curto: `python bjorn-server/check-local-sync.py`. Usa uma biblioteca temporária e verifica progresso concorrente, isolamento de owner, intenção por dispositivo e persistência após reiniciar.
+
+## Bibliotecas de amigos
+
+Cada pessoa instala o Bjorn Server no próprio Mac, escolhe sua pasta de mídia e um nome de biblioteca. Instalações novas geram um ID próprio; preserve o ID de servidores existentes para manter downloads e progresso associados à biblioteca correta. Não copie o arquivo `settings.json` de outro servidor.
+
+O dono compartilha o computador pelo Tailscale com os amigos autorizados e informa o endereço acessível por eles, como `http://100.x.y.z:8081`. Use a configuração de acesso do Tailscale para permitir ou revogar o acesso à porta 8081. O Bjorn não gera tokens de convite: o controle de acesso continua sendo o Tailscale.
+
+No cliente, abra **Configurações → Servidores → Adicionar servidor**. Endereços antigos são preservados. O cliente combina os catálogos, mostra o estado de cada servidor e permite filtrar a biblioteca pelo nome do servidor. Se houver vários, escolha também o servidor para novos links compartilhados. Importações já associadas a um servidor continuam vinculadas a ele. Remover um endereço não apaga downloads e não bloqueia a descoberta automática desse servidor na mesma rede.
