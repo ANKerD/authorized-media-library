@@ -2,13 +2,13 @@ BJORN — COMEÇAR A USAR
 Mac M1 ou posterior, com macOS 26 ou posterior.
 
 PARA COMPARTILHAR SEUS ARQUIVOS
-1. Abra o arquivo baixado e arraste o Bjorn Server para Aplicativos.
+1. Abra o arquivo baixado e execute Instalar Bjorn.command.
 2. Abra o Bjorn Server pela pasta Aplicativos.
 3. Clique em Escolher e selecione a pasta dos seus arquivos.
 4. Aguarde aparecer Biblioteca online. Mantenha o Mac ligado.
 
 PARA ACESSAR A BIBLIOTECA
-1. Arraste o Bjorn Desktop para Aplicativos e abra o app.
+1. Abra o arquivo baixado, execute Instalar Bjorn.command e abra o app em Aplicativos.
 2. Conecte os aparelhos ao mesmo Wi-Fi.
 3. Se o app pedir acesso à rede local, permita.
 4. A biblioteca aparece automaticamente. O servidor fica salvo.
@@ -34,7 +34,8 @@ https://storage.googleapis.com/bjorn-app-ankerd-downloads/index.html#instalar
 
 ATUALIZAÇÕES
 O app procura atualizações automaticamente e pode instalá-las quando você o fecha.
-Atualize por cima da instalação existente, sem desinstalar ou apagar os dados.
+O instalador substitui o app em /Applications, sem criar uma segunda cópia.
+Feche a interface do app antes de executar o instalador. Não desinstale nem apague os dados.
 A autorização da pasta da biblioteca é salva fora do app. Ao migrar uma versão
 antiga sem assinatura Developer ID, o macOS pode pedir autorização uma única vez.
 Seus arquivos e a configuração da biblioteca são mantidos.

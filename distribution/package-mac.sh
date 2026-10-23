@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
-CACHE="$ROOT/dist/distribution-cache"
+CACHE="$ROOT/dist/distribution-cache.noindex"
 OUTPUT="$ROOT/dist/installers"
 COMMIT=$(git rev-parse --short HEAD)
 VERSION=$(cat distribution/version.txt)
@@ -59,7 +59,8 @@ for product in server client; do
   codesign --verify --deep --strict "$STAGE/$NAME.app"
   codesign -d -r- "$STAGE/$NAME.app" 2>&1 | /usr/bin/grep -Fq 'certificate leaf[subject.OU] = "5CPG4K9HB5"'
   cp distribution/LEIA-ME.txt "$STAGE/LEIA-ME.txt"
-  ln -s /Applications "$STAGE/Applications"
+  cp distribution/install-mac.command "$STAGE/Instalar Bjorn.command"
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$BUILT"
   DMG="$OUTPUT/$NAME-Apple-Silicon.dmg"
   hdiutil create -volname "$NAME" -srcfolder "$STAGE" -ov -format UDZO "$DMG" > "$CACHE/$product-dmg.log"
   hdiutil verify "$DMG"
