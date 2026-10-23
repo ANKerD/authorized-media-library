@@ -14,6 +14,7 @@ private struct Configuration: Codable {
 private struct Status: Decodable {
     let subtitles: SubtitleRuntime?
     let imports: [SharedImportJob]?
+    let network_paused: Bool?
     let running: Bool
     let pid: Int?
     let download_status: String
@@ -186,7 +187,7 @@ private final class ServerModel: ObservableObject {
             conversionStatus = state.conversion_status ?? ""
             subtitles = state.subtitles ?? SubtitleRuntime()
             configuration.ollama_model = state.config.ollama_model ?? "qwen2.5:7b"
-            status = state.download_status.isEmpty ? (state.running ? "Biblioteca online" : "Biblioteca parada") : state.download_status
+            status = state.network_paused == true ? "Transferências pausadas: rede tarifada, economia de dados ou conexão indisponível." : state.download_status.isEmpty ? (state.running ? "Biblioteca online" : "Biblioteca parada") : state.download_status
             let profiles: ChromeProfiles = try await request("chrome-profiles")
             chromeProfiles = profiles.profiles
             await refreshLibrary()

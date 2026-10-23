@@ -6,6 +6,11 @@ import os
 import re
 import shutil
 import socket
+import signal
+import subprocess
+import sys
+import threading
+import time
 import sqlite3
 import unicodedata
 from uuid import UUID, uuid4
@@ -20,6 +25,63 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, FiniteFloat
 from zeroconf import ServiceInfo
 from zeroconf.asyncio import AsyncZeroconf
+
+
+NETWORK_PAUSED = "Transferências pausadas: rede tarifada, economia de dados ou conexão indisponível."
+
+
+def network_blocked():
+    path = os.environ.get("BJORN_NETWORK_STATE")
+    if not path: return sys.platform == "darwin"
+    try:
+        state = json.loads(Path(path).read_text())
+        return state["blocked"] is not False or not 0 <= time.time() - state["updated"] < 5
+    except (OSError, ValueError, KeyError, TypeError): return True
+
+
+def require_network():
+    if network_blocked(): raise ValueError(NETWORK_PAUSED)
+
+
+def network_process(*args, **kwargs):
+    while network_blocked(): time.sleep(.2)
+    process = subprocess.Popen(*args, start_new_session=True, **kwargs)
+    def monitor():
+        paused = False
+        while process.poll() is None:
+            blocked = network_blocked()
+            if blocked != paused:
+                try: os.killpg(process.pid, signal.SIGSTOP if blocked else signal.SIGCONT)
+                except ProcessLookupError: return
+                paused = blocked
+            time.sleep(.2)
+    threading.Thread(target=monitor, daemon=True).start()
+    return process
+
+
+def network_run(command, timeout=None):
+    with network_process(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
+        try: stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
+            raise
+        return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+
+
+class NetworkTransferGuard:
+    def __init__(self, app): self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http": return await self.app(scope, receive, send)
+        if network_blocked():
+            return await Response(NETWORK_PAUSED, status_code=503, headers={"Retry-After": "30"})(scope, receive, send)
+        # FileResponse must send chunks so a network change can stop an active transfer.
+        scope = dict(scope, extensions={k: v for k, v in scope.get("extensions", {}).items() if k != "http.response.pathsend"})
+        async def guarded_send(message):
+            if network_blocked(): raise ConnectionAbortedError(NETWORK_PAUSED)
+            await send(message)
+        await self.app(scope, receive, guarded_send)
 
 
 def track_priority(stream):
@@ -133,6 +195,7 @@ def media_identity(root: Path, server: str, path: Path, db):
 def create_app(settings: Settings) -> FastAPI:
     if not settings.root.is_dir(): raise ValueError("MEDIA_ROOT must be an existing directory")
     app = FastAPI(title="Bjorn Server")
+    app.add_middleware(NetworkTransferGuard)
     with sync_database(settings.root): pass
     node_id = settings.server_id or sha256(str(settings.root).encode()).hexdigest()
     airplay_tasks = {}

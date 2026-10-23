@@ -18,7 +18,7 @@ from fastapi import Body, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 from send2trash import send2trash
 from watchfiles import watch
-from core import track_priority, media_processing, PROCESSING_EXTENSIONS, sync_database
+from core import track_priority, media_processing, PROCESSING_EXTENSIONS, sync_database, network_blocked, require_network, network_process, network_run
 from uuid import UUID, uuid4
 import subtitles
 
@@ -162,6 +162,7 @@ class BjornDaemon:
         with sync_database(root) as db:
             db.execute("UPDATE subtitle_jobs SET state='queued' WHERE requested=1 AND state='processing'")
         while not stopped.wait(10):
+            if network_blocked(): continue
             settings = self.settings()
             with sync_database(root) as db:
                 requests = list(db.execute("SELECT path,task,target,source FROM subtitle_jobs WHERE requested=1 AND state='queued'"))
@@ -195,7 +196,7 @@ class BjornDaemon:
                     except InterruptedError:
                         state, error = 'queued', ''
                     except Exception as failure:
-                        state, error = 'failed', str(failure)
+                        state, error = ('queued', '') if network_blocked() else ('failed', str(failure))
                         self.subtitle_status = video.name + ': ' + error
                     finally:
                         if video.exists():
@@ -410,10 +411,11 @@ class BjornDaemon:
         return {"accepted": True, "id": str(payload.id), "folder": "Shared"}
 
     def preview_import(self, payload):
+        require_network()
         url = self.import_url(payload.url)
         if urlparse(url).hostname not in YOUTUBE_HOSTS: raise ValueError('A consulta de resoluções está disponível para YouTube.')
         command = self.yt_dlp_command(self.settings().get('chrome_profile', ''))
-        result = subprocess.run(command + ['--skip-download', '--dump-single-json', '--no-progress', url], capture_output=True, text=True, timeout=170)
+        result = network_run(command + ['--skip-download', '--dump-single-json', '--no-progress', url], timeout=170)
         if result.returncode: raise ValueError(result.stderr.strip()[-800:] or 'Não foi possível consultar as resoluções.')
         metadata = json.loads(result.stdout)
         entries = metadata.get('entries') or [metadata]
@@ -490,6 +492,7 @@ class BjornDaemon:
     def process_imports(self, stop):
         recovered = set()
         while not stop.wait(2):
+            if network_blocked(): continue
             try:
                 root = self.root_path()
                 with self.lock, sync_database(root) as db:
@@ -513,9 +516,10 @@ class BjornDaemon:
                         if stop.wait(1): return
                     error = download.get('error', 'Falha no download.') if download['state'] != 'completed' else ''
                 except Exception as failure: error = str(failure)
-                state = 'completed' if not error else 'dlq' if job[2] + 1 >= 3 else 'queued'
+                paused = bool(error) and network_blocked()
+                state = 'queued' if paused else 'completed' if not error else 'dlq' if job[2] + 1 >= 3 else 'queued'
                 with sync_database(root) as db:
-                    db.execute("UPDATE shared_imports SET state=?,error=?,next_try=? WHERE id=?", (state, error, time.time() + 30 * (4 ** job[2]), job[0]))
+                    db.execute("UPDATE shared_imports SET state=?,error=?,next_try=?,attempts=MAX(0,attempts-?) WHERE id=?", (state, "" if paused else error, time.time() + (0 if paused else 30 * (4 ** job[2])), int(paused), job[0]))
             except Exception as error:
                 print(f"Shared imports: {error}", flush=True)
 
@@ -550,7 +554,7 @@ class BjornDaemon:
 
     def status(self):
         settings = self.settings()
-        return {"running": bool(self.process and self.process.poll() is None), "pid": self.process.pid if self.process and self.process.poll() is None else None, "download_status": self.download_status, "conversion_status": self.conversion_status, "download": self.download_state, "imports": self.shared_imports(), "subtitles": self.subtitle_capabilities(), "library_revision": self.library_revision, "config": {key: settings.get(key, "") for key in ("root_path", "library_name", "server_id", "control_plane_url", "chrome_profile")} | {'ollama_model': settings.get('ollama_model', 'qwen2.5:7b')}}
+        return {"network_paused": network_blocked(), "running": bool(self.process and self.process.poll() is None), "pid": self.process.pid if self.process and self.process.poll() is None else None, "download_status": self.download_status, "conversion_status": self.conversion_status, "download": self.download_state, "imports": self.shared_imports(), "subtitles": self.subtitle_capabilities(), "library_revision": self.library_revision, "config": {key: settings.get(key, "") for key in ("root_path", "library_name", "server_id", "control_plane_url", "chrome_profile")} | {'ollama_model': settings.get('ollama_model', 'qwen2.5:7b')}}
 
     def chrome_profiles(self):
         chrome = Path.home() / "Library" / "Application Support" / "Google" / "Chrome"
@@ -644,6 +648,7 @@ class BjornDaemon:
         return {"items": entries, "tree": tree}
 
     def download(self, url: str, media_kind="video", include_video=False, shared=False, max_height=None):
+        require_network()
         settings = self.settings()
         root = Path(settings.get("root_path", "")).expanduser()
         parsed = urlparse(url)
@@ -690,12 +695,13 @@ class BjornDaemon:
                 descriptor = staging / '.source.torrent'
                 if descriptor.is_symlink(): raise ValueError("Metadados do torrent não podem ser um link simbólico.")
                 if not descriptor.exists():
+                    require_network()
                     with urlopen(url, timeout=30) as response: metadata = response.read(8_388_609)
                     if len(metadata) > 8_388_608: raise ValueError("Arquivo .torrent maior que 8 MB.")
                     descriptor.write_bytes(metadata)
                 source = str(descriptor)
             command = [binary, '--dir=' + str(staging), '--seed-time=0', '--summary-interval=1', '--enable-color=false', '--console-log-level=warn', '--download-result=hide', '--auto-file-renaming=false', '--allow-overwrite=false', '--continue=true', '--max-tries=3', '--retry-wait=10', '--bt-stop-timeout=180', '--', source]
-            with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1) as process:
+            with network_process(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1) as process:
                 self.torrent_process = process
                 for raw in process.stdout or []:
                     line = raw.strip()
@@ -732,6 +738,7 @@ class BjornDaemon:
     def _download_document(self, root: Path, url: str, media_kind: str):
         temporary = None
         try:
+            require_network()
             with urlopen(url, timeout=30) as response:
                 if urlparse(response.url).scheme != "https": raise ValueError("O arquivo deve ser servido por HTTPS.")
                 name = Path(response.headers.get_filename() or unquote(urlparse(response.url).path)).name
@@ -743,7 +750,10 @@ class BjornDaemon:
                 downloaded = 0
                 self.download_state |= {"state": "downloading", "item_title": name}
                 with temporary.open("wb") as output:
-                    while chunk := response.read(256 * 1024):
+                    while True:
+                        while network_blocked(): time.sleep(.2)
+                        chunk = response.read(64 * 1024)
+                        if not chunk: break
                         output.write(chunk)
                         downloaded += len(chunk)
                         progress = min(99, downloaded / total * 100) if total else 0
@@ -758,6 +768,7 @@ class BjornDaemon:
             self.download_state |= {"state": "failed", "message": str(error), "error": str(error)}
 
     def import_classical_top_100(self):
+        require_network()
         if self.download_state["state"] in {"prefetching", "downloading"}: raise ValueError("Já há um download em andamento.")
         self.download_status = "Preparando as 100 músicas clássicas…"
         self.download_state = {"state": "prefetching", "url": CLASSICAL_TOP_100_URL, "audio_only": True, "message": self.download_status, "progress": 0, "logs": []}
@@ -816,7 +827,7 @@ class BjornDaemon:
         for source, target in changes: source.rename(target)
 
     def playlist_folder(self, root: Path, command: list[str], url: str):
-        probe = subprocess.run(command + ["--flat-playlist", "--skip-download", "--dump-single-json", url], text=True, capture_output=True)
+        probe = network_run(command + ["--flat-playlist", "--skip-download", "--dump-single-json", url])
         try: info = json.loads(probe.stdout)
         except json.JSONDecodeError: raise ValueError("Não foi possível identificar o vídeo ou playlist. Confira os logs e o perfil do Chrome.")
         if info.get("_type") != "playlist" and not info.get("entries"): return None
@@ -832,7 +843,7 @@ class BjornDaemon:
         target, staging = root / "Clássicos", root / ".bjorn-classical-top-100"
         self.set_folder_media_kind(root, target, "music")
         command = self.yt_dlp_command(self.settings().get("chrome_profile", ""), audio_only=True)
-        probe = subprocess.run(command + ["--skip-download", "--dump-single-json", CLASSICAL_TOP_100_URL], text=True, capture_output=True)
+        probe = network_run(command + ["--skip-download", "--dump-single-json", CLASSICAL_TOP_100_URL])
         try: chapters = json.loads(probe.stdout).get("chapters") or []
         except json.JSONDecodeError: chapters = []
         if len(chapters) != 100:
@@ -841,7 +852,7 @@ class BjornDaemon:
             return
         shutil.rmtree(staging, ignore_errors=True); staging.mkdir(parents=True)
         self.download_state |= {"state": "downloading", "playlist_title": "100 músicas clássicas", "playlist_count": 100, "completed_count": 0, "message": "Baixando a coletânea clássica…"}
-        process = subprocess.Popen(command + ["--paths", str(staging), "--output", "source.%(ext)s", CLASSICAL_TOP_100_URL], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        process = network_process(command + ["--paths", str(staging), "--output", "source.%(ext)s", CLASSICAL_TOP_100_URL], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         output = []
         for raw in process.stdout or []:
             line = raw.strip(); output.append(line)
@@ -906,7 +917,7 @@ class BjornDaemon:
             command.extend(["--paths", str(root)])
             self.download_state |= {"state": "downloading", "message": "Baixando áudio…" if audio_only else "Baixando vídeo…"}
         template = "download:bjorn-progress:%(progress._percent_str)s|%(info.playlist_index)s|%(info.playlist_count)s|%(info.title)s"
-        process = subprocess.Popen(command + ["--yes-playlist", "--newline", "--no-color", "--progress-template", template, url], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        process = network_process(command + ["--yes-playlist", "--newline", "--no-color", "--progress-template", template, url], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         output = []
         for raw in process.stdout or []:
             line = raw.strip(); output.append(line)

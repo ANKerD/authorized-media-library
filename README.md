@@ -11,6 +11,8 @@ mesma rede: iPhone ── Bonjour/mDNS ──> Bjorn Server ──> pasta de mí
 outra rede: iPhone ── Tailscale ──> Bjorn Server ──> pasta de mídia
 ```
 
+O Bjorn Server pausa transferências em conexões que o macOS classifica como caras (como Personal Hotspot), em Modo de Economia de Dados ou sem conexão disponível. Downloads ativos aguardam uma rede liberada; pedidos pendentes permanecem na fila. Isso também bloqueia o envio de mídia aos clientes e novas atualizações do servidor. A detecção depende da classificação do macOS: para hotspots não reconhecidos, ative o Modo de Economia de Dados nessa rede. Use o app nativo para iniciar o daemon; sem o monitor de rede ativo, o daemon macOS mantém as transferências bloqueadas.
+
 O app tenta Bonjour primeiro e depois os servidores privados configurados. Se o computador estiver desligado, a lista permanece e os arquivos já baixados continuam disponíveis.
 
 ## Bjorn Server

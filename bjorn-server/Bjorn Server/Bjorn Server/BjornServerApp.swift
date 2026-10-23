@@ -2,6 +2,7 @@ import SwiftUI
 import Sparkle
 import Foundation
 import Darwin
+import Network
 
 enum BjornRuntime {
     static var directory: URL {
@@ -25,11 +26,12 @@ enum BjornRuntime {
 
 @main
 struct BjornServerApp: App {
+    private let networkPolicy = ServerNetworkPolicy()
     private let updater: SPUStandardUpdaterController
     init() {
         if CommandLine.arguments.contains("--daemon") { DaemonLauncher.run() }
         ServerInterface.acquire()
-        updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+        updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: networkPolicy, userDriverDelegate: nil)
     }
 
     var body: some Scene {
@@ -41,6 +43,46 @@ struct BjornServerApp: App {
                     Button("Buscar atualizações…") { updater.checkForUpdates(nil) }
                 }
             }
+    }
+}
+
+private final class ServerNetworkPolicy: NSObject, SPUUpdaterDelegate {
+    private let monitor = NWPathMonitor()
+    private let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "bjorn.network-state"))
+    private let stateURL: URL?
+    private var blocked: Bool {
+        let path = monitor.currentPath
+        return path.status != .satisfied || path.isExpensive || path.isConstrained
+    }
+
+    init(stateURL: URL? = nil) {
+        self.stateURL = stateURL
+        super.init()
+        monitor.pathUpdateHandler = { [weak self] _ in self?.writeState() }
+        monitor.start(queue: DispatchQueue(label: "bjorn.network-path"))
+        timer.schedule(deadline: .now(), repeating: 1)
+        timer.setEventHandler { [weak self] in self?.writeState() }
+        timer.resume()
+    }
+
+    private func writeState() {
+        guard let stateURL else { return }
+        // A fresh heartbeat prevents an orphaned daemon from trusting an old Wi-Fi state.
+        let value: [String: Any] = ["blocked": blocked, "updated": Date().timeIntervalSince1970]
+        if let data = try? JSONSerialization.data(withJSONObject: value) {
+            try? data.write(to: stateURL, options: .atomic)
+        }
+    }
+
+    func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
+        if blocked {
+            throw NSError(domain: "Bjorn Network", code: 1, userInfo: [NSLocalizedDescriptionKey: "Atualizações pausadas: rede tarifada, economia de dados ou conexão indisponível."])
+        }
+    }
+
+    func updater(_ updater: SPUUpdater, willDownloadUpdate item: SUAppcastItem, with request: NSMutableURLRequest) {
+        request.allowsExpensiveNetworkAccess = false
+        request.allowsConstrainedNetworkAccess = false
     }
 }
 
@@ -103,6 +145,9 @@ private enum ServerInterface {
 private enum DaemonLauncher {
     static func run() -> Never {
         let runtime = BjornRuntime.directory
+        let stateURL = runtime.appendingPathComponent("network-state.json")
+        try? FileManager.default.removeItem(at: stateURL)
+        let networkPolicy = ServerNetworkPolicy(stateURL: stateURL)
         let bundledPython = runtime.appendingPathComponent("python/bin/python3")
         let python = FileManager.default.isExecutableFile(atPath: bundledPython.path) ? bundledPython : runtime.appendingPathComponent(".venv/bin/python")
         let daemon = runtime.appendingPathComponent("daemon.py")
@@ -112,11 +157,12 @@ private enum DaemonLauncher {
         process.currentDirectoryURL = runtime
         process.environment = ProcessInfo.processInfo.environment.merging([
             "PATH": runtime.appendingPathComponent("python/bin").path + ":/usr/bin:/bin:/usr/sbin:/sbin",
-            "PYTHONNOUSERSITE": "1"
+            "PYTHONNOUSERSITE": "1",
+            "BJORN_NETWORK_STATE": stateURL.path
         ], uniquingKeysWith: { _, new in new })
         do {
             try process.run()
-            process.waitUntilExit()
+            withExtendedLifetime(networkPolicy) { process.waitUntilExit() }
             exit(process.terminationStatus)
         } catch {
             exit(1)

@@ -15,7 +15,7 @@ from collections import Counter
 from pathlib import Path
 from urllib.request import Request, urlopen
 
-from core import track_priority
+from core import track_priority, require_network, network_process
 
 
 def file_revision(path):
@@ -127,7 +127,8 @@ def ask(model, prompt, schema=None):
 
 
 def run_process(command, stopped, timeout=1800):
-    with tempfile.TemporaryFile() as log, subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=log) as process:
+    launcher = network_process if "--transcribe" in command else subprocess.Popen
+    with tempfile.TemporaryFile() as log, launcher(command, stdout=subprocess.DEVNULL, stderr=log) as process:
         deadline = time.monotonic() + timeout
         while process.poll() is None:
             if stopped.wait(.2) or time.monotonic() > deadline:
@@ -222,9 +223,11 @@ def process(video, model, ffmpeg, stopped, update):
         if os.environ.get('OPENSUBTITLES_USERNAME') and os.environ.get('OPENSUBTITLES_PASSWORD'):
             provider_config |= {'username': os.environ['OPENSUBTITLES_USERNAME'], 'password': os.environ['OPENSUBTITLES_PASSWORD']}
         with ProviderPool(providers=['podnapisi', 'opensubtitlescom', 'gestdown'], provider_configs={'opensubtitlescom': provider_config}) as pool:
+            require_network()
             candidates = pool.list_subtitles(search_video, wanted)
             required = {'series', 'season', 'episode'} if guess['type'] == 'episode' else {'title'}
             candidates = [candidate for candidate in candidates if required.issubset(candidate.get_matches(search_video))]
+            require_network()
             downloaded = pool.download_best_subtitles(candidates, search_video, wanted, min_score=60)
             failed_providers = pool.failed_providers.copy()
         saved = save_subtitles(search_video, downloaded, directory=staging, encoding='utf-8', subtitle_format='srt')
