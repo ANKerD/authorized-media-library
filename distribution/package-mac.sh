@@ -22,6 +22,9 @@ for product in server client; do
     NAME='Bjorn Desktop'
   fi
   xcodebuild -project "$PROJECT" -scheme "$NAME" -configuration Release -destination 'platform=macOS' -derivedDataPath "$CACHE/$product-build" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO BJORN_COMMIT="$COMMIT" MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" build > "$CACHE/$product-build.log" 2>&1
+  BUILT="$CACHE/$product-build/Build/Products/Release/$NAME.app"
+  [ "$(plutil -extract CFBundleVersion raw "$BUILT/Contents/Info.plist")" = "$BUILD" ]
+  [ "$(plutil -extract CFBundleShortVersionString raw "$BUILT/Contents/Info.plist")" = "$VERSION" ]
   STAGE=$(mktemp -d "$CACHE/stage-$product.XXXXXX")
   ditto "$CACHE/$product-build/Build/Products/Release/$NAME.app" "$STAGE/$NAME.app"
   if [ "$product" = server ]; then

@@ -6,7 +6,7 @@
     <key>SUEnableAutomaticChecks</key><true/>
     <key>SUAutomaticallyUpdate</key><true/>
     <key>SUVerifyUpdateBeforeExtraction</key><true/>
-<key>CFBundleDevelopmentRegion</key><string>en</string><key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string><key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string><key>CFBundleInfoDictionaryVersion</key><string>6.0</string><key>CFBundleName</key><string>$(PRODUCT_NAME)</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>1.0</string><key>CFBundleVersion</key><string>1</string><key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string><key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string><key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string><key>CFBundleInfoDictionaryVersion</key><string>6.0</string><key>CFBundleName</key><string>$(PRODUCT_NAME)</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string><key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string><key>LSMinimumSystemVersion</key><string>26.0</string>
 <key>NSDownloadsFolderUsageDescription</key><string>O Bjorn Server precisa ler, salvar e organizar a biblioteca na pasta Downloads, inclusive em segundo plano.</string>
 <key>NSDocumentsFolderUsageDescription</key><string>O Bjorn Server precisa ler, salvar e organizar a biblioteca em Documentos quando você escolher essa pasta.</string>
 <key>NSDesktopFolderUsageDescription</key><string>O Bjorn Server precisa ler, salvar e organizar a biblioteca na Mesa quando você escolher essa pasta.</string>
