@@ -1,0 +1,7 @@
+Componentes redistribuídos no Bjorn Server
+
+Python: https://www.python.org/psf/license/
+Distribuição python-build-standalone: https://github.com/astral-sh/python-build-standalone
+Pacotes Python: consulte os diretórios *.dist-info/licenses e arquivos LICENSE em runtime/python/lib/python3.11/site-packages.
+
+FFmpeg e bibliotecas vinculadas: distribuição Homebrew, compilada com componentes GPL. Código-fonte, receitas e versões: https://formulae.brew.sh/formula/ffmpeg e https://github.com/Homebrew/homebrew-core. As licenças dos componentes acompanham o pacote na pasta FFmpeg-licenses. FFmpeg: https://ffmpeg.org/legal.html

@@ -5,6 +5,10 @@ import Darwin
 enum BjornRuntime {
     static var directory: URL {
         let fileManager = FileManager.default
+        if let bundled = Bundle.main.resourceURL?.appendingPathComponent("runtime"), fileManager.fileExists(atPath: bundled.path) {
+            return fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("Bjorn Server/runtime", isDirectory: true)
+        }
         let buildDirectory = Bundle.main.bundleURL.deletingLastPathComponent()
         if buildDirectory.lastPathComponent == "dist" {
             return buildDirectory.appendingPathComponent("bjorn-server/runtime", isDirectory: true)
@@ -91,12 +95,17 @@ private enum ServerInterface {
 private enum DaemonLauncher {
     static func run() -> Never {
         let runtime = BjornRuntime.directory
-        let python = runtime.appendingPathComponent(".venv/bin/python")
+        let bundledPython = runtime.appendingPathComponent("python/bin/python3")
+        let python = FileManager.default.isExecutableFile(atPath: bundledPython.path) ? bundledPython : runtime.appendingPathComponent(".venv/bin/python")
         let daemon = runtime.appendingPathComponent("daemon.py")
         let process = Process()
         process.executableURL = python
         process.arguments = [daemon.path]
         process.currentDirectoryURL = runtime
+        process.environment = ProcessInfo.processInfo.environment.merging([
+            "PATH": runtime.appendingPathComponent("python/bin").path + ":/usr/bin:/bin:/usr/sbin:/sbin",
+            "PYTHONNOUSERSITE": "1"
+        ], uniquingKeysWith: { _, new in new })
         do {
             try process.run()
             process.waitUntilExit()

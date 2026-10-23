@@ -1,0 +1,22 @@
+Bjorn — Mac com Apple Silicon (M1 ou posterior), macOS 26 ou posterior
+
+1. Abra o DMG e arraste o aplicativo para Applications.
+2. Abra o aplicativo pela pasta Aplicativos.
+
+Bjorn Server
+A primeira abertura instala o serviço automaticamente, sem Terminal e sem instalar Python ou Homebrew. Escolha e autorize uma pasta de mídia, dê um nome à biblioteca e inicie o servidor pela interface. Cada instalação nova recebe um ID próprio.
+
+Bjorn Desktop
+Em Configurações → Servidores, adicione o endereço informado pelo dono da biblioteca. Na mesma rede, a descoberta é automática. Você pode adicionar vários servidores.
+
+Fora da mesma rede
+Instale o Tailscale pelo site oficial tailscale.com/download. O dono precisa compartilhar o computador e permitir acesso à porta 8081. Adicione no cliente o endereço Tailscale do servidor, por exemplo http://100.x.y.z:8081. Não exponha a porta diretamente à internet.
+
+Assinatura
+Esta versão ainda não tem assinatura Developer ID nem notarização da Apple. O macOS pode bloquear a primeira abertura. A liberação, quando disponível, fica em Ajustes do Sistema → Privacidade e Segurança → Abrir Mesmo Assim. Não é necessário usar comandos. Distribuição sem esse bloqueio exige uma versão assinada e notarizada.
+
+iPhone
+O DMG não instala no iPhone. A versão iOS será distribuída por TestFlight quando houver conta Apple Developer e publicação da versão beta.
+
+Limites
+Este pacote é para Apple Silicon; não inclui suporte a Intel ou Windows. Geração e tradução de legendas com modelos locais são recursos opcionais e não estão incluídos. Reprodução, biblioteca e downloads não exigem esses modelos. O pacote não leva configurações, credenciais ou mídia do desenvolvedor.

@@ -199,6 +199,11 @@ private final class ServerModel: ObservableObject {
         await work("Instalando daemon…") {
             let runtime = try runtimeDirectory()
             try FileManager.default.createDirectory(at: runtime, withIntermediateDirectories: true)
+            if let bundled = Bundle.main.resourceURL?.appendingPathComponent("runtime"), FileManager.default.fileExists(atPath: bundled.path) {
+                // Runtime contains only replaceable code; user settings and media live elsewhere.
+                try FileManager.default.removeItem(at: runtime)
+                try FileManager.default.copyItem(at: bundled, to: runtime)
+            }
             for file in runtimeFiles {
                 guard let source = Bundle.main.url(forResource: file, withExtension: nil) else { throw NSError(domain: "Bjorn Server", code: 1, userInfo: [NSLocalizedDescriptionKey: "Recurso ausente: \(file)"]) }
                 let target = runtime.appendingPathComponent(file)

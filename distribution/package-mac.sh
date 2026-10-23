@@ -1,0 +1,57 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ROOT="$PWD"
+CACHE="$ROOT/dist/distribution-cache"
+OUTPUT="$ROOT/dist/installers"
+COMMIT=$(git rev-parse --short HEAD)
+mkdir -p "$CACHE" "$OUTPUT"
+if [ ! -x "$CACHE/python/bin/python3" ]; then
+  curl -fL 'https://github.com/astral-sh/python-build-standalone/releases/download/20261021/cpython-3.11.17%2B20261021-aarch64-apple-darwin-install_only_stripped.tar.gz' -o "$CACHE/python.tar.gz"
+  tar -xzf "$CACHE/python.tar.gz" -C "$CACHE"
+fi
+"$CACHE/python/bin/python3" -m pip install -r bjorn-server/requirements.txt > "$CACHE/pip.log" 2>&1
+for product in server client; do
+  if [ "$product" = server ]; then
+    PROJECT='bjorn-server/Bjorn Server/Bjorn Server.xcodeproj'
+    NAME='Bjorn Server'
+  else
+    PROJECT='ios/Bjorn Desktop/Bjorn Desktop.xcodeproj'
+    NAME='Bjorn Desktop'
+  fi
+  xcodebuild -project "$PROJECT" -scheme "$NAME" -configuration Release -destination 'platform=macOS' -derivedDataPath "$CACHE/$product-build" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO BJORN_COMMIT="$COMMIT" build > "$CACHE/$product-build.log" 2>&1
+  STAGE=$(mktemp -d "$CACHE/stage-$product.XXXXXX")
+  ditto "$CACHE/$product-build/Build/Products/Release/$NAME.app" "$STAGE/$NAME.app"
+  if [ "$product" = server ]; then
+    RUNTIME="$STAGE/$NAME.app/Contents/Resources/runtime"
+    mkdir -p "$RUNTIME"
+    cp bjorn-server/{core.py,daemon.py,subtitles.py,requirements.txt,requirements-subtitles.txt,install-daemon.sh} "$RUNTIME/"
+    ditto "$CACHE/python" "$RUNTIME/python"
+    # Console entry points from pip embed the build machine's interpreter path.
+    printf '#!/bin/sh\nexec "$(dirname "$0")/python3" -m yt_dlp "$@"\n' > "$RUNTIME/python/bin/yt-dlp"
+    chmod +x "$RUNTIME/python/bin/yt-dlp"
+    cp "$(command -v ffmpeg)" "$(command -v ffprobe)" "$RUNTIME/python/bin/"
+    dylibbundler -od -b -x "$RUNTIME/python/bin/ffmpeg" -x "$RUNTIME/python/bin/ffprobe" -d "$RUNTIME/python/lib/ffmpeg" -p '@executable_path/../lib/ffmpeg/' > "$CACHE/ffmpeg-bundle.log" 2>&1
+    # Relocated Homebrew libraries need a new local signature after install-name changes.
+    find "$RUNTIME/python" -type f -print0 | while IFS= read -r -d '' file; do
+      if file -b "$file" | /usr/bin/grep -q 'Mach-O'; then codesign --force --sign - "$file"; fi
+    done
+    mkdir -p "$STAGE/FFmpeg-licenses"
+    ffmpeg -L > "$STAGE/FFmpeg-licenses/FFmpeg.txt" 2>&1
+    for formula in ffmpeg $(brew deps ffmpeg); do
+      prefix=$(brew --prefix "$formula")
+      mkdir -p "$STAGE/FFmpeg-licenses/$formula"
+      find "$prefix/" -maxdepth 2 -type f \( -iname '*license*' -o -iname '*copying*' -o -name '*.rb' \) -exec cp {} "$STAGE/FFmpeg-licenses/$formula/" \;
+    done
+    cp distribution/THIRD-PARTY.txt "$STAGE/THIRD-PARTY.txt"
+  fi
+  codesign --force --deep --sign - "$STAGE/$NAME.app"
+  codesign --verify --deep --strict "$STAGE/$NAME.app"
+  cp distribution/LEIA-ME.txt "$STAGE/LEIA-ME.txt"
+  ln -s /Applications "$STAGE/Applications"
+  DMG="$OUTPUT/$NAME-Apple-Silicon.dmg"
+  hdiutil create -volname "$NAME" -srcfolder "$STAGE" -ov -format UDZO "$DMG" > "$CACHE/$product-dmg.log"
+  hdiutil verify "$DMG"
+  rm -rf "$STAGE"
+done
+shasum -a 256 "$OUTPUT/"*.dmg > "$OUTPUT/SHA256SUMS.txt"
