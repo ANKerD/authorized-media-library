@@ -91,6 +91,7 @@ def main():
         upload(candidates['deck'],f'updates/deck/{candidates["deck"].name}')
         upload(ROOT/'steamdeck/dist/latest-linux.yml','updates/deck/latest-linux.yml')
         upload(latest,'latest.json')
+        upload(ROOT/'distribution/LEIA-ME.txt','LEIA-ME.txt')
         for path in (ROOT/'distribution/site').iterdir():
             if path.is_file(): upload(path,path.name)
         print(BASE+'/index.html')

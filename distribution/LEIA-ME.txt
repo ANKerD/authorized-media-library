@@ -1,28 +1,41 @@
-Bjorn — Mac com Apple Silicon (M1 ou posterior), macOS 26 ou posterior
+BJORN — COMEÇAR A USAR
+Mac M1 ou posterior, com macOS 26 ou posterior.
 
-1. Abra o DMG e arraste o aplicativo para Applications.
-2. Abra o aplicativo pela pasta Aplicativos.
+PARA COMPARTILHAR SEUS ARQUIVOS
+1. Abra o arquivo baixado e arraste o Bjorn Server para Aplicativos.
+2. Abra o Bjorn Server pela pasta Aplicativos.
+3. Clique em Escolher e selecione a pasta dos seus arquivos.
+4. Aguarde aparecer Biblioteca online. Mantenha o Mac ligado.
 
-Bjorn Server
-A primeira abertura instala o serviço automaticamente, sem Terminal e sem instalar Python ou Homebrew. Escolha e autorize uma pasta de mídia, dê um nome à biblioteca e inicie o servidor pela interface. Cada instalação nova recebe um ID próprio.
+PARA ACESSAR A BIBLIOTECA
+1. Arraste o Bjorn Desktop para Aplicativos e abra o app.
+2. Conecte os aparelhos ao mesmo Wi-Fi.
+3. Se o app pedir acesso à rede local, permita.
+4. A biblioteca aparece automaticamente. O servidor fica salvo.
 
-Bjorn Desktop
-Em Configurações → Servidores, adicione o endereço informado pelo dono da biblioteca. Na mesma rede, a descoberta é automática. Você pode adicionar vários servidores.
+SE O MAC BLOQUEAR A ABERTURA
+1. Tente abrir o app uma vez.
+2. Abra Ajustes do Sistema → Privacidade e Segurança.
+3. Procure o aviso do Bjorn e clique em Abrir Mesmo Assim, se aparecer.
+4. Confirme a abertura.
+Esta versão ainda não foi verificada pela Apple.
 
-Fora da mesma rede
-Instale o Tailscale pelo site oficial tailscale.com/download. O dono precisa compartilhar o computador e permitir acesso à porta 8081. Adicione no cliente o endereço Tailscale do servidor, por exemplo http://100.x.y.z:8081. Não exponha a porta diretamente à internet.
+SE A BIBLIOTECA NÃO APARECER
+Confirme que o servidor mostra Biblioteca online e que os aparelhos estão no mesmo Wi-Fi.
+No cliente, abra Configurações → Servidores → Atualizar biblioteca.
+Em hotspot ou rede com economia de dados, o servidor pausa as transferências.
+Conecte o Mac a uma rede sem essa restrição para retomar.
 
-Assinatura
-Esta versão ainda não tem assinatura Developer ID nem notarização da Apple. O macOS pode bloquear a primeira abertura. A liberação, quando disponível, fica em Ajustes do Sistema → Privacidade e Segurança → Abrir Mesmo Assim. Não é necessário usar comandos. Distribuição sem esse bloqueio exige uma versão assinada e notarizada.
+PARA ACESSAR FORA DE CASA
+Abra o guia abaixo e siga “Acessar o servidor de um amigo, fora da sua casa”.
 
-iPhone
-O DMG não instala no iPhone. A versão iOS será distribuída por TestFlight quando houver conta Apple Developer e publicação da versão beta.
+GUIA COM TODOS OS PASSOS E DOWNLOADS
+https://storage.googleapis.com/bjorn-app-ankerd-downloads/index.html#instalar
 
-Limites
-Este pacote é para Apple Silicon; não inclui suporte a Intel ou Windows. Geração e tradução de legendas com modelos locais são recursos opcionais e não estão incluídos. Reprodução, biblioteca e downloads não exigem esses modelos. O pacote não leva configurações, credenciais ou mídia do desenvolvedor.
+ATUALIZAÇÕES
+O app procura atualizações automaticamente e pode instalá-las quando você o fecha.
+Seus arquivos e a configuração da biblioteca são mantidos.
 
-Atualizações desta distribuição
-Mac: consulta diária por Sparkle; verifica a assinatura Ed25519 e pode instalar ao sair do aplicativo. A versão atualizada do servidor reaplica o runtime na próxima abertura da interface.
-Steam Deck: electron-updater verifica diariamente e instala o AppImage atualizado ao sair, se o arquivo estiver em uma pasta gravável.
-Fire TV: consulta diária da versão e aviso para baixar o APK. A confirmação de instalação é feita pelo sistema.
-Página oficial: https://storage.googleapis.com/bjorn-app-ankerd-downloads/index.html
+IPHONE E OUTROS APARELHOS
+O arquivo do Mac não instala no iPhone. O convite TestFlight ainda não está disponível.
+Veja os passos para Steam Deck, Fire TV e Chrome no guia acima.
