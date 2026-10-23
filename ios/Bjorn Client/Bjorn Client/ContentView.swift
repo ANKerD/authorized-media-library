@@ -539,6 +539,19 @@ struct ContentView: View {
                     Button("Atualizar biblioteca") { Task { await cache.load(base: apiBase, privateURLs: privateURLs, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular) } }
                 }
                 if !cache.status.isEmpty { Section { Text(cache.status).foregroundStyle(.secondary) } }
+                Section("Debug") {
+                    LabeledContent("Último commit", value: Bundle.main.object(forInfoDictionaryKey: "BjornCommit") as? String ?? "Indisponível")
+                        .textSelection(.enabled)
+                    LabeledContent("Última instalação") {
+                        if let installedAt = try? Bundle.main.bundleURL.resourceValues(forKeys: [.creationDateKey]).creationDate {
+                            Text(installedAt, format: .dateTime.day().month().year().hour().minute())
+                        } else {
+                            Text("Indisponível")
+                        }
+                    }
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
             }
             #if os(macOS)
             .formStyle(.grouped)
