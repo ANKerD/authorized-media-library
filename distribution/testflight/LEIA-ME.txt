@@ -1,22 +1,17 @@
-BJORN — CONVITES PARA IPHONE E IPAD
+BJORN — TESTFLIGHT INTERNO PARA DESENVOLVEDORES
 
-LINK PARA COMPARTILHAR COM SEUS AMIGOS
-https://testflight.apple.com/join/VbvCX7r8
-O grupo aceita até 50 pessoas pelo link. A Apple precisa aprovar a primeira beta antes de permitir a entrada dos convidados.
+Não há beta externo, link público ou envio para revisão beta externa.
 
-CONVITES POR E-MAIL
-
-1. Abra o App Store Connect e entre com sua conta Apple:
+1. Entre no App Store Connect:
 https://appstoreconnect.apple.com/apps/6826112914/testflight
-2. Em Testes externos, abra Amigos.
-3. Clique em Adicionar testers e escolha o convite por e-mail.
-4. Informe os e-mails dos seus amigos e confirme o envio.
+2. Em Testes internos, abra Equipe.
+3. Adicione somente desenvolvedores autorizados que já tenham acesso ao app no App Store Connect.
+4. O desenvolvedor aceita o convite usando o TestFlight no iPhone ou iPad.
 
-Quem receber o convite instala o app TestFlight da Apple e abre o convite no iPhone ou iPad.
-
-A primeira compilação precisa da revisão beta da Apple. Upload concluído não significa que os convites já permitem instalar.
-O grupo Equipe é para usuários do App Store Connect. Para seus amigos, use Amigos.
+Adicionar novos usuários ao App Store Connect concede acesso ao projeto e exige
+que Anderson informe os destinatários e autorize os privilégios necessários.
 
 NOVAS VERSÕES
-Peça ao Codex: “Publique uma nova versão do Bjorn no TestFlight”.
-O preparo e o envio estão automatizados em distribution/testflight.py.
+Peça ao Codex: “Publique uma nova versão interna do Bjorn no TestFlight”.
+O envio usa testFlightInternalTestingOnly=true. Não habilite testes externos.
+O processamento e as verificações automatizadas da Apple continuam ocorrendo.

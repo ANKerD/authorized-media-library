@@ -40,6 +40,6 @@ antiga sem assinatura Developer ID, o macOS pode pedir autorização uma única 
 Seus arquivos e a configuração da biblioteca são mantidos.
 
 IPHONE E OUTROS APARELHOS
-O arquivo do Mac não instala no iPhone. Convite TestFlight (depende da aprovação da Apple):
-https://testflight.apple.com/join/VbvCX7r8
+O arquivo do Mac não instala no iPhone. O iOS usa somente TestFlight interno
+para desenvolvedores autorizados no App Store Connect. Não há convite público.
 Veja os passos para Steam Deck, Fire TV e Chrome no guia acima.

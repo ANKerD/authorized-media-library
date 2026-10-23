@@ -12,6 +12,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--upload', action='store_true', help='Upload the signed build to TestFlight')
     options = parser.parse_args()
+    export_options = ROOT / 'distribution/testflight/ExportOptions.plist'
+    assert plistlib.loads(export_options.read_bytes()).get('testFlightInternalTestingOnly') is True, 'Only internal TestFlight distribution is allowed'
     out = ROOT / 'dist/testflight'
     out.mkdir(parents=True, exist_ok=True)
     version = (ROOT / 'distribution/version.txt').read_text().strip()
@@ -35,7 +37,7 @@ def main():
                             '-exportPath', str(out / 'upload'), '-exportOptionsPlist',
                             str(ROOT / 'distribution/testflight/ExportOptions.plist'), '-allowProvisioningUpdates'],
                            check=True, stdout=log, stderr=subprocess.STDOUT)
-        print('Uploaded to App Store Connect. Processing and external beta review are separate steps.')
+        print('Uploaded to App Store Connect. Internal TestFlight only; no external beta review submission.')
     else:
         print(f'Signed archive ready: {archive}')
 

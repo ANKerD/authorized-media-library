@@ -62,7 +62,7 @@ def main():
         'firetv':ROOT/'dist/firetv/app/outputs/apk/debug/app-debug.apk',
         'chrome':OUT/'Bjorn-Chrome.zip'}
     prefix=f'releases/{version}/{build}'
-    manifest={'version':version,'build':build,'commit':commit[:7],'publishedAt':datetime.datetime.now(datetime.timezone.utc).isoformat(),'ios':{'status':'TestFlight pending'},'artifacts':{}}
+    manifest={'version':version,'build':build,'commit':commit[:7],'publishedAt':datetime.datetime.now(datetime.timezone.utc).isoformat(),'ios':{'status':'Internal TestFlight only'},'artifacts':{}}
     for key,path in candidates.items():
         if not path.is_file() or path.stat().st_size==0: raise SystemExit(f'Missing artifact: {path}')
         name={'server':'Bjorn-Server-Apple-Silicon.dmg','client':'Bjorn-Desktop-Apple-Silicon.dmg','firetv':'Bjorn-Fire-TV.apk'}.get(key,path.name)

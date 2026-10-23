@@ -13,7 +13,7 @@
 	<key>teamID</key>
 	<string>5CPG4K9HB5</string>
 	<key>testFlightInternalTestingOnly</key>
-	<false/>
+	<true/>
 	<key>uploadSymbols</key>
 	<true/>
 </dict>
