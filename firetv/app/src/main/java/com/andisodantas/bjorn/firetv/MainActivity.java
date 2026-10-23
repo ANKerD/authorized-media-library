@@ -49,10 +49,167 @@ public final class MainActivity extends Activity {
         }
       };
 
+  private java.io.File pendingAppUpdate;
+
+  private void openAppInstaller() {
+    if (pendingAppUpdate == null) return;
+    if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+      try {
+        startActivityForResult(
+            new Intent(
+                android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:" + getPackageName())),
+            8102);
+      } catch (ActivityNotFoundException error) {
+        Toast.makeText(
+                this,
+                "Autorize o Bjorn nas configurações de instalação de aplicativos.",
+                Toast.LENGTH_LONG)
+            .show();
+      }
+      return;
+    }
+    Uri file = FileProvider.getUriForFile(this, getPackageName() + ".files", pendingAppUpdate);
+    try {
+      startActivity(
+          new Intent(Intent.ACTION_VIEW)
+              .setDataAndType(file, "application/vnd.android.package-archive")
+              .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+    } catch (ActivityNotFoundException error) {
+      Toast.makeText(this, "Instalador indisponível neste dispositivo.", Toast.LENGTH_LONG).show();
+    }
+  }
+
+  @Override
+  protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+    super.onActivityResult(requestCode, resultCode, data);
+    if (requestCode == 8102
+        && (Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls()))
+      openAppInstaller();
+  }
+
+  private void downloadAppUpdate(Uri url, String expectedHash) {
+    if (!expectedHash.matches("[a-f0-9]{64}")) return;
+    Toast.makeText(this, "Baixando atualização…", Toast.LENGTH_LONG).show();
+    ForkJoinPool.commonPool()
+        .execute(
+            () -> {
+              java.net.HttpURLConnection connection = null;
+              java.io.File temporary = null;
+              try {
+                java.io.File directory = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                if (directory == null) throw new java.io.IOException("Armazenamento indisponível");
+                temporary = new java.io.File(directory, "bjorn-update.apk.part");
+                java.security.MessageDigest digest =
+                    java.security.MessageDigest.getInstance("SHA-256");
+                connection =
+                    (java.net.HttpURLConnection) new java.net.URL(url.toString()).openConnection();
+                connection.setConnectTimeout(10000);
+                connection.setReadTimeout(30000);
+                try (java.io.InputStream input = connection.getInputStream();
+                    java.io.FileOutputStream output = new java.io.FileOutputStream(temporary)) {
+                  byte[] buffer = new byte[65536];
+                  int count;
+                  long total = 0;
+                  while ((count = input.read(buffer)) != -1) {
+                    total += count;
+                    if (total > 268435456) throw new java.io.IOException("APK excede o limite");
+                    digest.update(buffer, 0, count);
+                    output.write(buffer, 0, count);
+                  }
+                }
+                StringBuilder hash = new StringBuilder();
+                for (byte value : digest.digest())
+                  hash.append(String.format(java.util.Locale.ROOT, "%02x", value & 255));
+                if (!expectedHash.equals(hash.toString()))
+                  throw new java.io.IOException("Checksum inválido");
+                java.io.File apk = new java.io.File(directory, "bjorn-update.apk");
+                if (apk.exists() && !apk.delete())
+                  throw new java.io.IOException("Não foi possível substituir o APK");
+                if (!temporary.renameTo(apk))
+                  throw new java.io.IOException("Não foi possível salvar o APK");
+                pendingAppUpdate = apk;
+                runOnUiThread(this::openAppInstaller);
+              } catch (Exception error) {
+                if (temporary != null) temporary.delete();
+                runOnUiThread(
+                    () ->
+                        Toast.makeText(
+                                this,
+                                "Falha ao baixar atualização. Tente novamente na próxima abertura.",
+                                Toast.LENGTH_LONG)
+                            .show());
+                getSharedPreferences("updates", MODE_PRIVATE).edit().remove("last-check").apply();
+              } finally {
+                if (connection != null) connection.disconnect();
+              }
+            });
+  }
+
+  private void checkAppUpdate() {
+    android.content.SharedPreferences preferences = getSharedPreferences("updates", MODE_PRIVATE);
+    if (System.currentTimeMillis() - preferences.getLong("last-check", 0) < 86400000L) return;
+    java.util.concurrent.ForkJoinPool.commonPool()
+        .execute(
+            () -> {
+              java.net.HttpURLConnection connection = null;
+              try {
+                connection =
+                    (java.net.HttpURLConnection)
+                        new java.net.URL(
+                                "https://storage.googleapis.com/bjorn-app-ankerd-downloads/latest.json")
+                            .openConnection();
+                connection.setConnectTimeout(10000);
+                connection.setReadTimeout(10000);
+                JSONObject release;
+                try (java.io.InputStream input = connection.getInputStream()) {
+                  java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+                  byte[] buffer = new byte[4096];
+                  int count;
+                  while ((count = input.read(buffer)) != -1) {
+                    if (output.size() + count > 1048576)
+                      throw new java.io.IOException("Manifesto inválido");
+                    output.write(buffer, 0, count);
+                  }
+                  release = new JSONObject(output.toString("UTF-8"));
+                }
+                JSONObject apk = release.getJSONObject("artifacts").getJSONObject("firetv");
+                Uri url = Uri.parse(apk.getString("url"));
+                if (!"https".equals(url.getScheme())
+                    || !"storage.googleapis.com".equals(url.getHost())
+                    || !url.getPath().startsWith("/bjorn-app-ankerd-downloads/releases/")) return;
+                preferences.edit().putLong("last-check", System.currentTimeMillis()).apply();
+                if (release.getLong("build")
+                    <= getPackageManager().getPackageInfo(getPackageName(), 0).versionCode) return;
+                runOnUiThread(
+                    () -> {
+                      if (!isFinishing())
+                        new AlertDialog.Builder(this)
+                            .setTitle("Atualização do Bjorn")
+                            .setMessage(
+                                "Há uma nova versão disponível. O Fire TV pedirá sua confirmação"
+                                    + " para instalar.")
+                            .setNegativeButton("Depois", null)
+                            .setPositiveButton(
+                                "Baixar",
+                                (dialog, which) -> {
+                                  downloadAppUpdate(url, apk.optString("sha256"));
+                                })
+                            .show();
+                    });
+              } catch (Exception error) {
+                android.util.Log.w("Bjorn", "Não foi possível verificar atualização", error);
+              } finally {
+                if (connection != null) connection.disconnect();
+              }
+            });
+  }
+
   @Override
   public void onCreate(Bundle saved) {
     super.onCreate(saved);
     library = new Library(this);
+    checkAppUpdate();
     getWindow()
         .getDecorView()
         .setSystemUiVisibility(

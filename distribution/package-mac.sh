@@ -5,6 +5,8 @@ ROOT="$PWD"
 CACHE="$ROOT/dist/distribution-cache"
 OUTPUT="$ROOT/dist/installers"
 COMMIT=$(git rev-parse --short HEAD)
+VERSION=$(cat distribution/version.txt)
+BUILD=$(git rev-list --count HEAD)
 mkdir -p "$CACHE" "$OUTPUT"
 if [ ! -x "$CACHE/python/bin/python3" ]; then
   curl -fL 'https://github.com/astral-sh/python-build-standalone/releases/download/20261021/cpython-3.11.17%2B20261021-aarch64-apple-darwin-install_only_stripped.tar.gz' -o "$CACHE/python.tar.gz"
@@ -19,7 +21,7 @@ for product in server client; do
     PROJECT='ios/Bjorn Desktop/Bjorn Desktop.xcodeproj'
     NAME='Bjorn Desktop'
   fi
-  xcodebuild -project "$PROJECT" -scheme "$NAME" -configuration Release -destination 'platform=macOS' -derivedDataPath "$CACHE/$product-build" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO BJORN_COMMIT="$COMMIT" build > "$CACHE/$product-build.log" 2>&1
+  xcodebuild -project "$PROJECT" -scheme "$NAME" -configuration Release -destination 'platform=macOS' -derivedDataPath "$CACHE/$product-build" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO BJORN_COMMIT="$COMMIT" MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" build > "$CACHE/$product-build.log" 2>&1
   STAGE=$(mktemp -d "$CACHE/stage-$product.XXXXXX")
   ditto "$CACHE/$product-build/Build/Products/Release/$NAME.app" "$STAGE/$NAME.app"
   if [ "$product" = server ]; then

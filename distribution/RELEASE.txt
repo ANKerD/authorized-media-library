@@ -1,0 +1,15 @@
+Bjorn release
+
+Página: https://storage.googleapis.com/bjorn-app-ankerd-downloads/index.html
+Projeto: bjorn-app-ankerd. Bucket: bjorn-app-ankerd-downloads (Standard, us-central1).
+A publicação usa a conta pessoal a.kleber.d@gmail.com e verifica o faturamento pessoal antes de escrever. Não há backend da página.
+
+A skill bjorn-release está em distribution/bjorn-release/SKILL.md, vinculada a ~/.codex/skills/bjorn-release neste Mac.
+Aumente distribution/version.txt e a versão de steamdeck/package.json/package-lock.json, faça commit das alterações e execute python3 distribution/release.py --publish.
+Os binários são enviados antes dos appcasts e do manifesto. --skip-build serve somente para retomar a mesma versão/HEAD validada; os caminhos de release são imutáveis.
+
+A chave privada Sparkle fica apenas no Keychain (conta Bjorn-releases); a chave pública está nos plists. Preserve o Keychain e a chave de assinatura APK. Sem eles, interrompa a release em vez de gerar identidades novas.
+
+O archive iOS sem assinatura permanece local; só TestFlight/App Store permitem a distribuição normal para amigos. Chrome ZIP não possui auto-update; o canal oficial no Mac/Windows é a Chrome Web Store. Nenhuma dessas duas lojas foi publicada por este script.
+
+A publicação pode cobrar armazenamento, operações e saída além da faixa gratuita do Google Cloud Storage. Consulte https://cloud.google.com/storage/pricing. Feeds têm cache de cinco minutos e os clientes verificam diariamente.

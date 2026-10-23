@@ -1,6 +1,6 @@
 {
   "name": "bjorn-deck",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Bjorn media client for Steam Deck",
   "author": "Anderson Kleber Dantas",
   "desktopName": "Bjorn Deck",
@@ -20,7 +20,14 @@
       "syncDesktopName": true,
       "icon": "../ios/Bjorn Client/Bjorn Client/Assets.xcassets/AppIcon.appiconset/bjorn-viking.png",
       "category": "AudioVideo"
-    }
+    },
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://storage.googleapis.com/bjorn-app-ankerd-downloads/updates/deck/"
+      }
+    ],
+    "artifactName": "Bjorn-Deck-${version}-${arch}.${ext}"
   },
   "devDependencies": {
     "electron": "44.7.0",
@@ -28,6 +35,7 @@
   },
   "dependencies": {
     "bonjour-service": "1.4.4",
+    "electron-updater": "^6.8.9",
     "hls.js": "1.7.3",
     "lucide": "1.55.0"
   }

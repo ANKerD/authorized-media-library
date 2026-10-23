@@ -2,7 +2,7 @@ plugins { id 'com.android.application' }
 android {
     namespace 'com.andisodantas.bjorn.firetv'
     compileSdk 35
-    defaultConfig { applicationId 'com.andisodantas.bjorn.firetv'; minSdk 23; targetSdk 35; versionCode 1; versionName '0.1.0' }
+    defaultConfig { applicationId 'com.andisodantas.bjorn.firetv'; minSdk 23; targetSdk 35; versionCode = (project.findProperty('bjornBuild') ?: '1').toInteger(); versionName = (project.findProperty('bjornVersion') ?: '0.1.0') }
     signingConfigs { debug { storeFile rootProject.file('../dist/firetv/debug.keystore') } }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17; coreLibraryDesugaringEnabled true }
 }

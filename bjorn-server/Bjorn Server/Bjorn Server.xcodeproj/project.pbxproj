@@ -6,6 +6,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		C9A100000000000000000003 = {isa = PBXBuildFile; productRef = C9A100000000000000000002; };
 		B10000000000000000000017 = {isa = PBXBuildFile; fileRef = B10000000000000000000009; };
 		B10000000000000000000018 = {isa = PBXBuildFile; fileRef = B1000000000000000000000A; };
 		B10000000000000000000011 /* BjornServerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000001 /* BjornServerApp.swift */; };
@@ -30,7 +31,7 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
-		B10000000000000000000021 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		B10000000000000000000021 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (C9A100000000000000000003, ); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -39,11 +40,11 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		B10000000000000000000041 /* Bjorn Server */ = {isa = PBXNativeTarget; buildConfigurationList = B10000000000000000000051 /* Build configuration list for PBXNativeTarget \"Bjorn Server\" */; buildPhases = (B10000000000000000000022 /* Sources */, B10000000000000000000021 /* Frameworks */, B10000000000000000000023 /* Resources */); buildRules = (); dependencies = (); name = "Bjorn Server"; productName = "Bjorn Server"; productReference = B10000000000000000000008 /* Bjorn Server.app */; productType = "com.apple.product-type.application"; };
+		B10000000000000000000041 /* Bjorn Server */ = {isa = PBXNativeTarget; buildConfigurationList = B10000000000000000000051 /* Build configuration list for PBXNativeTarget \"Bjorn Server\" */; buildPhases = (B10000000000000000000022 /* Sources */, B10000000000000000000021 /* Frameworks */, B10000000000000000000023 /* Resources */); buildRules = (); dependencies = (); name = "Bjorn Server"; productName = "Bjorn Server"; productReference = B10000000000000000000008 /* Bjorn Server.app */; packageProductDependencies = (C9A100000000000000000002); productType = "com.apple.product-type.application"; };
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
-		B10000000000000000000061 /* Project object */ = {isa = PBXProject; attributes = { BuildIndependentTargetsInParallel = 1; LastSwiftUpdateCheck = 2700; LastUpgradeCheck = 2700; TargetAttributes = { B10000000000000000000041 = { CreatedOnToolsVersion = 27.0; }; }; }; buildConfigurationList = B10000000000000000000052 /* Build configuration list for PBXProject \"Bjorn Server\" */; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = B10000000000000000000031; minimizedProjectReferenceProxies = 1; preferredProjectObjectVersion = 77; productRefGroup = B10000000000000000000032 /* Products */; projectDirPath = ""; projectRoot = ""; targets = (B10000000000000000000041 /* Bjorn Server */); };
+		B10000000000000000000061 /* Project object */ = {isa = PBXProject; attributes = { BuildIndependentTargetsInParallel = 1; LastSwiftUpdateCheck = 2700; LastUpgradeCheck = 2700; TargetAttributes = { B10000000000000000000041 = { CreatedOnToolsVersion = 27.0; }; }; }; buildConfigurationList = B10000000000000000000052 /* Build configuration list for PBXProject \"Bjorn Server\" */; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = B10000000000000000000031; minimizedProjectReferenceProxies = 1; preferredProjectObjectVersion = 77; productRefGroup = B10000000000000000000032 /* Products */; packageReferences = (C9A100000000000000000001); projectDirPath = ""; projectRoot = ""; targets = (B10000000000000000000041 /* Bjorn Server */); };
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
@@ -65,6 +66,9 @@
 		B10000000000000000000051 /* Build configuration list for PBXNativeTarget \"Bjorn Server\" */ = {isa = XCConfigurationList; buildConfigurations = (B10000000000000000000073 /* Debug */, B10000000000000000000074 /* Release */); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 		B10000000000000000000052 /* Build configuration list for PBXProject \"Bjorn Server\" */ = {isa = XCConfigurationList; buildConfigurations = (B10000000000000000000071 /* Debug */, B10000000000000000000072 /* Release */); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 /* End XCConfigurationList section */
+		C9A100000000000000000001 = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/sparkle-project/Sparkle"; requirement = {kind = exactVersion; version = 2.10.0; }; };
+		C9A100000000000000000002 = {isa = XCSwiftPackageProductDependency; package = C9A100000000000000000001; productName = Sparkle; };
+
 	};
 	rootObject = B10000000000000000000061 /* Project object */;
 }

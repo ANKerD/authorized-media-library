@@ -1,4 +1,5 @@
 const { app, BrowserWindow, ipcMain, shell, dialog } = require("electron");
+const { autoUpdater } = require("electron-updater");
 const { once } = require("events");
 const { Bonjour } = require("bonjour-service");
 const { randomUUID } = require("crypto");
@@ -296,6 +297,12 @@ app.whenReady().then(async () => {
   settings = { ...baseSettings(), ...readJSON(dataFile("settings.json"), {}) }; state = { ...baseState(), ...readJSON(dataFile("state.json"), {}) }; save();
   await startCache();
   makeWindow();
+  if (app.isPackaged && process.env.APPIMAGE) {
+    autoUpdater.on("error", error => console.warn("Bjorn update:", error.message));
+    const checkUpdates = () => autoUpdater.checkForUpdatesAndNotify().catch(error => console.warn("Bjorn update:", error.message));
+    checkUpdates();
+    setInterval(checkUpdates, 24 * 60 * 60 * 1000).unref();
+  }
   ipcMain.handle("settings:get", () => settings);
   ipcMain.handle("settings:save", (_, value) => {
     if (value.quotaGB !== undefined && (!Number.isInteger(Number(value.quotaGB)) || Number(value.quotaGB) < 0 || Number(value.quotaGB) > 900)) throw new Error("Limite inválido: use 1 a 900 GB, ou 0 para sem limite");

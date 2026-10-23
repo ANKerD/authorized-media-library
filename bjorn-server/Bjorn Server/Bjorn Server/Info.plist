@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict><key>CFBundleDevelopmentRegion</key><string>en</string><key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string><key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string><key>CFBundleInfoDictionaryVersion</key><string>6.0</string><key>CFBundleName</key><string>$(PRODUCT_NAME)</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>1.0</string><key>CFBundleVersion</key><string>1</string><key>LSMinimumSystemVersion</key><string>14.0</string>
+<plist version="1.0"><dict>
+    <key>SUFeedURL</key><string>https://storage.googleapis.com/bjorn-app-ankerd-downloads/updates/server/appcast.xml</string>
+    <key>SUPublicEDKey</key><string>+oIf2IhCerlJdCEOWHVWnN2XdwndFfJf0pffXAuC7XY=</string>
+    <key>SUEnableAutomaticChecks</key><true/>
+    <key>SUAutomaticallyUpdate</key><true/>
+    <key>SUVerifyUpdateBeforeExtraction</key><true/>
+<key>CFBundleDevelopmentRegion</key><string>en</string><key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string><key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string><key>CFBundleInfoDictionaryVersion</key><string>6.0</string><key>CFBundleName</key><string>$(PRODUCT_NAME)</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>1.0</string><key>CFBundleVersion</key><string>1</string><key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSDownloadsFolderUsageDescription</key><string>O Bjorn Server precisa ler, salvar e organizar a biblioteca na pasta Downloads, inclusive em segundo plano.</string>
 <key>NSDocumentsFolderUsageDescription</key><string>O Bjorn Server precisa ler, salvar e organizar a biblioteca em Documentos quando você escolher essa pasta.</string>
 <key>NSDesktopFolderUsageDescription</key><string>O Bjorn Server precisa ler, salvar e organizar a biblioteca na Mesa quando você escolher essa pasta.</string>

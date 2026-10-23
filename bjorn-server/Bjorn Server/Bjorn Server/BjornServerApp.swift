@@ -1,4 +1,5 @@
 import SwiftUI
+import Sparkle
 import Foundation
 import Darwin
 
@@ -24,15 +25,22 @@ enum BjornRuntime {
 
 @main
 struct BjornServerApp: App {
+    private let updater: SPUStandardUpdaterController
     init() {
         if CommandLine.arguments.contains("--daemon") { DaemonLauncher.run() }
         ServerInterface.acquire()
+        updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
     }
 
     var body: some Scene {
         Window("Bjorn Server", id: "server") { ContentView() }
             .defaultSize(width: 1280, height: 820)
             .windowResizability(.contentSize)
+            .commands {
+                CommandGroup(after: .appInfo) {
+                    Button("Buscar atualizações…") { updater.checkForUpdates(nil) }
+                }
+            }
     }
 }
 

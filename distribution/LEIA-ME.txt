@@ -20,3 +20,9 @@ O DMG não instala no iPhone. A versão iOS será distribuída por TestFlight qu
 
 Limites
 Este pacote é para Apple Silicon; não inclui suporte a Intel ou Windows. Geração e tradução de legendas com modelos locais são recursos opcionais e não estão incluídos. Reprodução, biblioteca e downloads não exigem esses modelos. O pacote não leva configurações, credenciais ou mídia do desenvolvedor.
+
+Atualizações desta distribuição
+Mac: consulta diária por Sparkle; verifica a assinatura Ed25519 e pode instalar ao sair do aplicativo. A versão atualizada do servidor reaplica o runtime na próxima abertura da interface.
+Steam Deck: electron-updater verifica diariamente e instala o AppImage atualizado ao sair, se o arquivo estiver em uma pasta gravável.
+Fire TV: consulta diária da versão e aviso para baixar o APK. A confirmação de instalação é feita pelo sistema.
+Página oficial: https://storage.googleapis.com/bjorn-app-ankerd-downloads/index.html
