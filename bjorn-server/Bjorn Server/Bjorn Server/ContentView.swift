@@ -700,8 +700,10 @@ struct ContentView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 }
-                Button("Autorizar pasta") { chooseFolder() }
-                    .buttonStyle(.borderedProminent)
+                if model.diskAccess != true {
+                    Button("Autorizar pasta") { chooseFolder() }
+                        .buttonStyle(.borderedProminent)
+                }
                 Button("Arquivos e Pastas…") {
                     NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")!)
                 }

@@ -45,7 +45,7 @@ enum LibraryAuthorization {
     }
 
     private static func activate(_ url: URL) {
-        guard url.startAccessingSecurityScopedResource() else { return }
+        guard url.startAccessingSecurityScopedResource() || FileManager.default.isReadableFile(atPath: url.path) else { return }
         activeURL?.stopAccessingSecurityScopedResource()
         activeURL = url
     }
