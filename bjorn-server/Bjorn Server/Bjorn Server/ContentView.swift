@@ -420,7 +420,7 @@ struct ContentView: View {
                 }
                 Text("Analisa a primeira trilha de áudio, não as imagens. Gera um arquivo SRT e embute uma nova faixa sem remover legendas existentes. Pode errar falas, tradução e tempos.")
                     .font(.callout).foregroundStyle(.secondary)
-                Text("Processamento local. No primeiro uso, baixa o modelo Whisper small (cerca de 500 MB). Vídeos longos podem demorar. Português usa o modelo Ollama selecionado para tradução.")
+                Text("Transcreve o áudio no idioma original e traduz o texto para o idioma escolhido. Ollama é necessário apenas quando os idiomas forem diferentes. O primeiro uso baixa o modelo Whisper small (cerca de 500 MB).")
                     .font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Spacer()
@@ -431,10 +431,6 @@ struct ContentView: View {
                         Task { await model.generateSubtitles(item, target: target, source: source) }
                     }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-                    .disabled(subtitleTarget == "pt" && subtitleSource != "pt" && !model.subtitles.models.contains(model.configuration.ollama_model))
-                }
-                if subtitleTarget == "pt" && subtitleSource != "pt" && !model.subtitles.models.contains(model.configuration.ollama_model) {
-                    Text("Inicie o Ollama com o modelo selecionado para gerar em português.").font(.caption).foregroundStyle(.orange)
                 }
             }.padding(24).frame(width: 500)
         }

@@ -171,7 +171,7 @@ class BjornDaemon:
             for relative, task, target, source in requests:
                 if stopped.is_set(): return
                 if task == 'generate':
-                    available = capabilities.get('generation_available', False) and (target == 'en' or source == 'pt' or model in capabilities['models'])
+                    available = capabilities.get('generation_available', False)
                 else: available = capabilities['available'] and model in capabilities['models']
                 if not available:
                     self.subtitle_status = 'Indisponível: verifique modelo e dependências locais para ' + ('geração Beta.' if task == 'generate' else 'busca de legendas.')
@@ -220,7 +220,7 @@ class BjornDaemon:
         capabilities = self.subtitle_capabilities()
         if task == 'generate' and not capabilities.get('generation_available', False):
             raise ValueError('Instale requirements-subtitles.txt no runtime para habilitar geração Beta.')
-        needs_ollama = task == 'search' or (target == 'pt' and source != 'pt')
+        needs_ollama = task == 'search'
         if (task == 'search' and not capabilities['available']) or (needs_ollama and self.settings().get('ollama_model', 'qwen2.5:7b') not in capabilities['models']):
             raise ValueError('Inicie o Ollama com o modelo selecionado e instale as dependências de legendas.')
         with sync_database(root) as db:

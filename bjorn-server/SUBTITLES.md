@@ -55,7 +55,9 @@ idioma do áudio (automático, inglês, português, francês, japonês, chinês 
 coreano) e a saída em português ou inglês. O pedido é persistido na mesma fila
 local de legendas; não existe geração automática nem chamadas a provedores de
 legendas nesta ação. Pedidos duplicados para o mesmo vídeo em andamento são
-recusados. Inglês funciona sem Ollama; português exige o modelo Ollama selecionado.
+recusados. O áudio é sempre transcrito no idioma original detectado. Se a saída
+for em outro idioma, o texto é traduzido pelo modelo Ollama selecionado; se os
+idiomas coincidirem, não precisa de Ollama.
 
 Whisper small multilíngue, via `faster-whisper`, analisa a **primeira trilha de
 áudio**, não os quadros do vídeo. O processamento roda no Mac em CPU/int8, um
@@ -64,7 +66,7 @@ fica no cache do usuário para uso local posterior. O conteúdo não é enviado 
 uma API de IA. A detecção de voz reduz transcrição de silêncio, mas não elimina
 erros ou alucinações. Arquivos longos podem demorar horas. A transcrição ocorre
 num processo separado, encerrado se o daemon parar; pedidos interrompidos voltam
-à fila. A tradução preserva os tempos de cada fala.
+à fila. A tradução parte da transcrição original e preserva os tempos de cada fala.
 
 O resultado fica em `Nome.generated.pt.srt` ou `Nome.generated.en.srt` e também
 como uma nova faixa interna **gerada por IA · Beta**. Refazer a geração atualiza

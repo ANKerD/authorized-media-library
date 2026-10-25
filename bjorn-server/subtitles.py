@@ -322,13 +322,13 @@ def embed(video, additions, labels, staging, original, info, ffmpeg, stopped, up
     output.replace(video)
 
 
-def transcribe(audio, output, target, source):
+def transcribe(audio, output, source):
     """Separate process keeps model memory and cancellation isolated from the daemon."""
     import srt
     from faster_whisper import WhisperModel
     recognizer = WhisperModel('small', device='cpu', compute_type='int8', cpu_threads=4)
     segments, info = recognizer.transcribe(str(audio), language=None if source == 'auto' else source,
-        task='translate' if target == 'en' else 'transcribe', vad_filter=True, condition_on_previous_text=False)
+        task='transcribe', vad_filter=True, condition_on_previous_text=False)
     if info.language not in {'en', 'pt', 'fr', 'ja', 'zh', 'ko'}:
         raise ValueError('Idioma detectado fora do Beta. Selecione o idioma do áudio e tente novamente.')
     entries = []
@@ -354,11 +354,12 @@ def generate(video, target, source, model, ffmpeg, stopped, update):
         update('Beta · extraindo a primeira trilha de áudio…')
         run_process([ffmpeg, '-nostdin', '-v', 'error', '-i', str(video), '-map', '0:a:0', '-vn', '-ac', '1', '-ar', '16000', str(audio)], stopped)
         update('Beta · Whisper: gerando falas e tempos (o primeiro uso baixa o modelo small)…')
-        run_process([sys.executable, str(Path(__file__).resolve()), '--transcribe', str(audio), str(transcript), target, source], stopped, timeout=24 * 3600)
+        run_process([sys.executable, str(Path(__file__).resolve()), '--transcribe', str(audio), str(transcript), source], stopped, timeout=24 * 3600)
         detected = json.loads(transcript.with_suffix('.json').read_text())['language']
-        if target == 'pt' and detected != 'pt':
-            translated = staging / 'portuguese.srt'
-            translate(transcript, translated, 'Brazilian Portuguese', model, stopped, update)
+        if detected != target:
+            if model not in ollama_models(): raise ValueError('Inicie o Ollama com o modelo selecionado para traduzir o áudio original.')
+            translated = staging / (target + '.srt')
+            translate(transcript, translated, 'Brazilian Portuguese' if target == 'pt' else 'English', model, stopped, update)
             transcript = translated
         parsed = pysubs2.load(str(transcript), encoding='utf-8')
         offset = round((float(audio_stream.get('start_time') or 0) - float(info['format'].get('start_time') or 0)) * 1000)
@@ -377,5 +378,5 @@ def generate(video, target, source, model, ffmpeg, stopped, update):
     return 'Legenda ' + ('em português' if target == 'pt' else 'em inglês') + ' gerada e embutida · Beta. Revise antes de usar.'
 
 
-if __name__ == '__main__' and len(sys.argv) == 6 and sys.argv[1] == '--transcribe':
-    transcribe(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4], sys.argv[5])
+if __name__ == '__main__' and len(sys.argv) == 5 and sys.argv[1] == '--transcribe':
+    transcribe(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4])
