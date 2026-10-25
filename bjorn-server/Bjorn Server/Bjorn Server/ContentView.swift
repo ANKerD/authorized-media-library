@@ -431,9 +431,9 @@ struct ContentView: View {
                         Task { await model.generateSubtitles(item, target: target, source: source) }
                     }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-                    .disabled(subtitleTarget == "pt" && !model.subtitles.models.contains(model.configuration.ollama_model))
+                    .disabled(subtitleTarget == "pt" && subtitleSource != "pt" && !model.subtitles.models.contains(model.configuration.ollama_model))
                 }
-                if subtitleTarget == "pt" && !model.subtitles.models.contains(model.configuration.ollama_model) {
+                if subtitleTarget == "pt" && subtitleSource != "pt" && !model.subtitles.models.contains(model.configuration.ollama_model) {
                     Text("Inicie o Ollama com o modelo selecionado para gerar em português.").font(.caption).foregroundStyle(.orange)
                 }
             }.padding(24).frame(width: 500)
@@ -838,7 +838,7 @@ struct ContentView: View {
                             Button("Gerar legenda · Beta…", systemImage: "waveform") {
                                 subtitleSource = "auto"; subtitleTarget = "pt"; subtitleVideo = item
                             }
-                            .disabled(model.subtitles.generation_available != true || item.processing_state != "ready" || model.isWorking)
+                            .disabled(item.processing_state != "ready" || model.isWorking)
                         }
                         Button("Renomear", systemImage: "pencil") { renamedFileName = item.name; itemToRename = item }
                         Button("Mover para a Lixeira", systemImage: "trash", role: .destructive) {

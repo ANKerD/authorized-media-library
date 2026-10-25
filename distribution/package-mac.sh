@@ -17,7 +17,7 @@ if [ ! -x "$CACHE/python/bin/python3" ]; then
   curl -fL 'https://github.com/astral-sh/python-build-standalone/releases/download/20261021/cpython-3.11.17%2B20261021-aarch64-apple-darwin-install_only_stripped.tar.gz' -o "$CACHE/python.tar.gz"
   tar -xzf "$CACHE/python.tar.gz" -C "$CACHE"
 fi
-"$CACHE/python/bin/python3" -m pip install -r bjorn-server/requirements.txt > "$CACHE/pip.log" 2>&1
+"$CACHE/python/bin/python3" -m pip install -r bjorn-server/requirements.txt -r bjorn-server/requirements-subtitles.txt > "$CACHE/pip.log" 2>&1
 for product in server client; do
   if [ "$product" = server ]; then
     PROJECT='bjorn-server/Bjorn Server/Bjorn Server.xcodeproj'
