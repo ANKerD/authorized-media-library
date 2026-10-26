@@ -666,7 +666,29 @@ struct ContentView: View {
         .presentationDetents([.medium])
     }
 
-    private func pinnedPlayer(_ player: AVPlayer) -> some View {
+    private var isAudioPlayback: Bool { playingItem?.content_type.hasPrefix("audio/") == true }
+
+    @ViewBuilder private func pinnedPlayer(_ player: AVPlayer) -> some View {
+        if isAudioPlayback {
+            VStack(spacing: 16) {
+                HStack {
+                    if isBuffering { ProgressView().tint(.white) }
+                    Spacer()
+                    airPlayButton(player)
+                }
+                audioPlaybackControls(player)
+                if playbackDuration > 0 {
+                    HStack(spacing: 8) {
+                        Text(timeLabel(playbackPosition)).font(.caption.monospacedDigit())
+                        playbackTimeline(player)
+                        Text(timeLabel(playbackDuration)).font(.caption.monospacedDigit())
+                    }
+                }
+            }
+            .padding()
+            .foregroundStyle(.white)
+            .background(.black)
+        } else {
         VStack(spacing: 0) {
         Group {
             if airPlayRouteActive {
@@ -689,6 +711,36 @@ struct ContentView: View {
         }
         }
         .overlay { if showVisualText, let visualTrack, !airPlayRouteActive { VisualSubtitleOverlay(track: visualTrack, time: playbackPosition).allowsHitTesting(false) } }
+        }
+    }
+
+    private func audioPlaybackControls(_ player: AVPlayer) -> some View {
+        let previous = playingItem.flatMap { adjacentQueueItem(to: $0, offset: -1) }
+        let next = playingItem.flatMap { adjacentQueueItem(to: $0, offset: 1) }
+        return HStack(spacing: 32) {
+            Button {
+                if let previous { Task { await playOrStream(previous) } }
+            } label: {
+                Image(systemName: "backward.end.fill").frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Mídia anterior")
+            .disabled(previous == nil)
+            Button { togglePlayback() } label: {
+                Image(systemName: player.timeControlStatus == .playing ? "pause.fill" : "play.fill")
+                    .font(.system(size: 30, weight: .medium))
+                    .frame(width: 64, height: 64)
+            }
+            .accessibilityLabel(player.timeControlStatus == .playing ? "Pausar" : "Reproduzir")
+            Button {
+                if let next { Task { await playOrStream(next) } }
+            } label: {
+                Image(systemName: "forward.end.fill").frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Próxima mídia")
+            .disabled(next == nil)
+        }
+        .font(.title2)
+        .buttonStyle(.plain)
     }
 
     private func playerSection(_ player: AVPlayer, _ item: MediaItem) -> some View {
@@ -1770,7 +1822,7 @@ struct ContentView: View {
                 let duration = (player.currentItem?.duration.seconds ?? 0) * timeScale
                 cache.markCompleted(item, duration: duration)
                 Task { await cache.savePlaybackPosition(for: item, seconds: duration, duration: duration) }
-                if autoPlayNext, let next = nextPlayableItem(after: item) { await playOrStream(next) }
+                if autoPlayNext, let next = adjacentQueueItem(to: item, offset: 1) { await playOrStream(next) }
             }
         }
     }
@@ -1805,13 +1857,13 @@ struct ContentView: View {
         #endif
     }
 
-    private func nextPlayableItem(after item: MediaItem) -> MediaItem? {
-        guard let index = playbackQueue.firstIndex(where: { $0.id == item.id }), index + 1 < playbackQueue.count else { return nil }
-        return playbackQueue[index + 1]
+    private func adjacentQueueItem(to item: MediaItem, offset: Int) -> MediaItem? {
+        guard let index = playbackQueue.firstIndex(where: { $0.id == item.id }), playbackQueue.indices.contains(index + offset) else { return nil }
+        return playbackQueue[index + offset]
     }
 
     private func preloadNext(after item: MediaItem) {
-        guard let next = nextPlayableItem(after: item), let url = cache.playbackURL(for: next) else { return }
+        guard let next = adjacentQueueItem(to: item, offset: 1), let url = cache.playbackURL(for: next) else { return }
         let asset = AVURLAsset(url: url)
         preloadedID = next.id; preloadedItem = AVPlayerItem(asset: asset)
         Task { _ = try? await asset.load(.isPlayable) }
@@ -1838,14 +1890,12 @@ struct ContentView: View {
         }
         commands.togglePlayPauseCommand.addTarget { _ in togglePlayback(); return .success }
         commands.nextTrackCommand.addTarget { _ in
-            guard let item = playingItem, let next = nextPlayableItem(after: item) else { return .commandFailed }
+            guard let item = playingItem, let next = adjacentQueueItem(to: item, offset: 1) else { return .commandFailed }
             Task { await playOrStream(next) }
             return .success
         }
         commands.previousTrackCommand.addTarget { _ in
-            guard let item = playingItem, let index = playbackQueue.firstIndex(where: { $0.id == item.id }), index > 0 else { return .commandFailed }
-            let previous = playbackQueue[index - 1]
-            playbackQueueIndex = index - 1
+            guard let item = playingItem, let previous = adjacentQueueItem(to: item, offset: -1) else { return .commandFailed }
             Task { await playOrStream(previous) }
             return .success
         }

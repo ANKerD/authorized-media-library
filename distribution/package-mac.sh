@@ -18,7 +18,9 @@ if [ ! -x "$CACHE/python/bin/python3" ]; then
   tar -xzf "$CACHE/python.tar.gz" -C "$CACHE"
 fi
 "$CACHE/python/bin/python3" -m pip install -r bjorn-server/requirements.txt -r bjorn-server/requirements-subtitles.txt > "$CACHE/pip.log" 2>&1
-for product in server client; do
+if [ "$#" -eq 0 ]; then set -- server client; fi
+for product in "$@"; do
+  case "$product" in server|client) ;; *) echo 'Use server ou client.' >&2; exit 1 ;; esac
   if [ "$product" = server ]; then
     PROJECT='bjorn-server/Bjorn Server/Bjorn Server.xcodeproj'
     NAME='Bjorn Server'
