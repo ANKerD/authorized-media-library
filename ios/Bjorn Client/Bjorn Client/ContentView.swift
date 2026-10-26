@@ -175,6 +175,8 @@ struct ContentView: View {
     @AppStorage("quota-mb") private var quotaMB = 0
     @AppStorage("sync-on-wifi") private var syncOnWiFi = true
     @AppStorage("sync-on-cellular") private var syncOnCellular = false
+    @AppStorage("installation-identity") private var installationIdentity = ""
+    @AppStorage("installation-first-opened-at") private var installationFirstOpenedAt = 0.0
     @State private var player: AVPlayer?
     @State private var playingItem: MediaItem?
     @State private var preloadedItem: AVPlayerItem?
@@ -284,6 +286,17 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .tint(BjornDesign.accent)
+        .onAppear {
+            let bundle = Bundle.main
+            let attributes = try? FileManager.default.attributesOfItem(atPath: bundle.bundleURL.path)
+            let inode = (attributes?[.systemFileNumber] as? NSNumber)?.stringValue ?? ""
+            let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+            let identity = "\(bundle.bundleURL.path)|\(build)|\(inode)"
+            if installationIdentity != identity || installationFirstOpenedAt <= 0 {
+                installationFirstOpenedAt = Date().timeIntervalSince1970
+                installationIdentity = identity
+            }
+        }
         .sheet(item: $subtitleRequest) { item in SubtitleRequestView(cache: cache, item: item) }
         .task(id: "\(playingItem?.id ?? "")|\(preferredSubtitleLanguage)|\(cache.connection)") {
             if let item = playingItem { _ = await cache.visualSubtitles(for: item, language: preferredSubtitleLanguage.hasPrefix("en") ? "en" : "pt") }
@@ -583,12 +596,13 @@ struct ContentView: View {
                     LabeledContent("Último commit", value: Bundle.main.object(forInfoDictionaryKey: "BjornCommit") as? String ?? "Indisponível")
                         .textSelection(.enabled)
                     LabeledContent("Última instalação") {
-                        if let installedAt = try? Bundle.main.bundleURL.resourceValues(forKeys: [.creationDateKey]).creationDate {
-                            Text(installedAt, format: .dateTime.day().month().year().hour().minute())
+                        if installationFirstOpenedAt > 0 {
+                            Text(Date(timeIntervalSince1970: installationFirstOpenedAt), format: .dateTime.day().month().year().hour().minute())
                         } else {
                             Text("Indisponível")
                         }
                     }
+                    Text("Data registrada na primeira abertura desta instalação.")
                 }
                 .font(.footnote)
                 .foregroundStyle(.secondary)
