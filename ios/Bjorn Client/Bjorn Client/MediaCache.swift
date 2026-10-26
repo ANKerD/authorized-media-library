@@ -394,6 +394,11 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         return URL(fileURLWithPath: file.path)
     }
 
+    func localRevision(for item: MediaItem) -> String? {
+        guard localURL(for: item) != nil else { return nil }
+        return files.first(where: { $0.id == item.id })?.revision
+    }
+
     func streamingURL(for item: MediaItem) throws -> URL {
         guard item.isReady else { throw URLError(.resourceUnavailable) }
         return try mediaURL(for: item)

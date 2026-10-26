@@ -31,11 +31,15 @@ struct SubtitleJobStatus: Decodable {
     var task = ""
     var target = ""
     var description: String {
-        switch state {
-        case "queued": "Na fila do servidor"
-        case "processing": "Gerando no servidor…"
-        case "completed": "Geração concluída"
-        case "failed": error
+        switch (task, state) {
+        case ("search", "queued"): "Busca de legendas na fila do servidor"
+        case ("search", "processing"): "Buscando legendas no servidor…"
+        case ("search", "failed"): "Uma busca anterior falhou. Você pode gerar legendas com IA."
+        case ("search", "completed"): "Busca de legendas concluída"
+        case (_, "queued"): "Na fila do servidor"
+        case (_, "processing"): "Gerando no servidor…"
+        case (_, "completed"): "Geração concluída"
+        case (_, "failed"): error
         default: "Nenhuma geração em andamento"
         }
     }
@@ -65,6 +69,7 @@ struct SubtitleRequestView: View {
     @State private var mode = "both"
     @State private var job = SubtitleJobStatus()
     @State private var error: String?
+    @State private var statusError: String?
     @State private var submitting = false
     @AppStorage("preferred-subtitle-language") private var preferredLanguage = "pt-BR"
     private var requestedTarget: String {
@@ -114,7 +119,7 @@ struct SubtitleRequestView: View {
                 Section("Estado") {
                     if ["queued", "processing"].contains(job.state) { ProgressView() }
                     Text(job.description)
-                    if let error { Text(error).foregroundStyle(.red) }
+                    if let error = error ?? statusError { Text(error).foregroundStyle(.red) }
                     if cache.connection == .offline { Text("Conecte ao servidor para gerar novas legendas. As traduções já salvas continuam disponíveis offline.").foregroundStyle(.secondary) }
                     Text("A geração continua no servidor ao fechar esta tela. Textos na imagem: Beta.").font(.footnote).foregroundStyle(.secondary)
                 }
@@ -130,7 +135,7 @@ struct SubtitleRequestView: View {
                         Task {
                             do {
                                 try await cache.requestSubtitles(for: item, target: requestedTarget, source: source, mode: mode)
-                                job = try await cache.subtitleStatus(for: item)
+                                job = SubtitleJobStatus(state: "queued", task: "generate")
                             } catch { self.error = error.localizedDescription }
                             submitting = false
                         }
@@ -141,13 +146,15 @@ struct SubtitleRequestView: View {
             .task {
                 while !Task.isCancelled {
                     do {
+                        let updated = try await cache.subtitleStatus(for: item)
                         let previous = job.state
-                        job = try await cache.subtitleStatus(for: item)
-                        if job.state == "completed", previous != "completed", job.target.range(of: "^[a-z]{2,3}$", options: .regularExpression) != nil {
+                        job = updated
+                        statusError = nil
+                        if job.state == "completed", job.task != "search", ["queued", "processing"].contains(previous), job.target.range(of: "^[a-z]{2,3}$", options: .regularExpression) != nil {
                             preferredLanguage = job.target == "pt" ? "pt-BR" : job.target
                             _ = await cache.visualSubtitles(for: item, language: job.target, refresh: true)
                         }
-                    } catch { if cache.connection != .offline { self.error = error.localizedDescription } }
+                    } catch { statusError = cache.connection == .offline ? nil : error.localizedDescription }
                     try? await Task.sleep(for: .seconds(3))
                 }
             }

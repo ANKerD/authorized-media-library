@@ -187,6 +187,7 @@ struct ContentView: View {
     @State private var playbackRequest = UUID()
     @State private var requestedPlaybackID: String?
     @State private var playbackSource: URL?
+    @State private var loadedLocalRevision: String?
     @State private var endObserver: NSObjectProtocol?
     @State private var speed = 1.0
     @State private var airPlaySpeedTask: Task<Void, Never>?
@@ -361,6 +362,9 @@ struct ContentView: View {
                 default: break
                 }
             }
+        }
+        .onChange(of: playingItem.flatMap { cache.localRevision(for: $0) }) { _, _ in
+            useDownloadedPlaybackIfAvailable()
         }
         .confirmationDialog("Remover downloads da pasta?", item: $removalFolder, titleVisibility: .visible) { folder in
             Button("Remover", role: .destructive) { folderContents(in: folder).forEach(cache.removeDownload) }
@@ -1721,9 +1725,11 @@ struct ContentView: View {
             return
         }
         guard !preparingAirPlay, let item = playingItem, requestedPlaybackID == item.id,
-              let local = cache.localURL(for: item), playbackSource?.isFileURL == false,
+              let local = cache.localURL(for: item),
+              playbackSource?.isFileURL == false || loadedLocalRevision != cache.localRevision(for: item),
               player?.isExternalPlaybackActive != true else { return }
         playbackSource = local
+        loadedLocalRevision = cache.localRevision(for: item)
         let position = pendingSeek ?? player?.currentTime().seconds ?? playbackPosition
         let paused = player?.timeControlStatus == .paused && !isBuffering && playWhenReadyID != item.id
         playWhenReadyID = nil
@@ -1854,7 +1860,7 @@ struct ContentView: View {
         player.isMuted = false; player.volume = 1
         player.defaultRate = Float(usingAirPlay ? 1 : speed)
         cache.markPlayed(item)
-        self.player = player; playingItem = item; playbackSource = url; playbackPosition = position; pendingSeek = position; playbackDuration = 0; lastSavedPosition = position; isBuffering = true
+        self.player = player; playingItem = item; playbackSource = url; loadedLocalRevision = url.isFileURL ? cache.localRevision(for: item) : nil; playbackPosition = position; pendingSeek = position; playbackDuration = 0; lastSavedPosition = position; isBuffering = true
         tracePlayback("item replaced", player: player)
         externalPlaybackObserver = player.observe(\.isExternalPlaybackActive, options: [.old, .new]) { observed, change in
             let disconnected = change.oldValue == true && change.newValue == false
