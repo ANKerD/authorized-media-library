@@ -41,7 +41,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='bjorn-iphone-renewal-') as temporary:
         work = pathlib.Path(temporary)
         def device(command, output):
-            subprocess.run(['xcrun', 'devicectl', '--timeout', '120', 'device', *command, '--device', state['device'], '--json-output', str(work / output)], check=True)
+            subprocess.run(['xcrun', 'devicectl', '--timeout', '120', 'device', *command[:2], '--device', state['device'], '--json-output', str(work / output), *command[2:]], check=True)
             return json.loads((work / output).read_text())['result']
         def save():
             pending = STATE.with_suffix('.tmp')

@@ -47,6 +47,7 @@ def main():
                 command = ['/usr/bin/python3', str(ROOT / 'distribution/renew-registered-iphone.py')]
                 if options.refresh_device: command.append('--force')
                 subprocess.run(command, check=True)
+            state.pop('lastError', None)
             save_state(state)
         except Exception as error:
             state['lastError'] = {'at': now.isoformat(), 'message': str(error)}
