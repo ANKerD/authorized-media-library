@@ -70,11 +70,15 @@ O daemon prepara MP4/M4A com `faststart` e converte codecs incompatíveis, prese
 
 ## Instalação e atualização no iPhone
 
-Use somente o TestFlight interno, no grupo Equipe, com atualizações automáticas ativadas no TestFlight do iPhone. Gere novas builds com `python3 distribution/testflight.py --upload`, confirme o processamento e a disponibilidade no grupo. Atualize por cima da instalação existente, preservando bundle ID, equipe e downloads; não desinstale o app.
+Para receber atualizações pelo TestFlight, use somente o grupo interno Equipe, com atualizações automáticas ativadas no TestFlight do iPhone. Gere novas builds com `python3 distribution/testflight.py --upload`, confirme o processamento e a disponibilidade no grupo. Atualize por cima da instalação existente, preservando bundle ID, equipe e downloads; não desinstale o app.
 
 Cada build do TestFlight expira 90 dias após o upload. A automação diária verifica a data real na Apple e publica outra build quando a mais recente ultrapassa 30 dias. O iPhone precisa se conectar à internet para receber essa atualização antes do vencimento; não há instalação TestFlight com validade ilimitada offline.
 
 O antigo LaunchAgent `com.andisodantas.bjorn-mobile-renewal` e `refresh-mobile.sh` foram removidos: instalavam builds de desenvolvimento sobre o TestFlight e podiam restaurar um perfil de apenas sete dias. Em Macs com o agente antigo instalado, remova-o do launchd com `launchctl bootout gui/$(id -u)/com.andisodantas.bjorn-mobile-renewal` e mova seu plist de `~/Library/LaunchAgents/` para fora dessa pasta.
+
+Para recuperar o iPhone cadastrado do proprietário sem depender da instalação manual no TestFlight, exporte o archive assinado com `xcodebuild -exportArchive`, método `release-testing`, equipe `5CPG4K9HB5` e assinatura automática. Antes da instalação direta, confira os perfis do app e da extensão: UDID autorizado, mesma equipe, `get-task-allow=false` e pelo menos 180 dias de validade tanto nos perfis quanto no certificado. Instale com `devicectl device install app`, sem desinstalar, e confirme abertura e preservação dos arquivos. Essa distribuição Ad Hoc não é enviada para revisão da Apple.
+
+A instalação direta confirmada fica registrada no Mac em `~/Library/Application Support/Bjorn Mobile/registered-installation.json`, incluindo build, URL do bundle no aparelho e validade. A automação diária verifica a menor validade de perfil/certificado e renova quando restam 60 dias. Só deve atualizar diretamente se a URL instalada ainda corresponder ao registro: uma troca pelo TestFlight ou por outro instalador não pode ser sobrescrita. Mac e iPhone precisam se conectar antes do vencimento. A primeira abertura de uma build Ad Hoc exige acesso à internet para a verificação de assinatura da Apple.
 
 ## Compartilhar links do YouTube e torrents
 
