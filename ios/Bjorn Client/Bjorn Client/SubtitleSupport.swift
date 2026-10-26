@@ -117,6 +117,10 @@ struct SubtitleRequestView: View {
                 }
             }
         }
+        #if os(macOS)
+        .formStyle(.grouped)
+        .frame(minWidth: 560, minHeight: 540)
+        #endif
     }
 }
 
