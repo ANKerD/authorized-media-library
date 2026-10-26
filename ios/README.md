@@ -26,7 +26,7 @@ xcodebuild -project 'ios/Bjorn Client/Bjorn Client.xcodeproj' \
   OTHER_SWIFT_FLAGS='$(inherited) -D TRUST_ANCHOR' build
 ```
 
-O `URLSession` em background permite ao iOS continuar ou retomar transferências a critério do sistema; não há garantia de prazo nem execução contínua. A cota é opcional e bloqueia novos downloads que a excedam, sem apagar arquivos para abrir espaço. O cache fica fora do iCloud e dos backups. A remoção manual é respeitada; a expiração automática ocorre 12 horas após concluir a reprodução.
+O `URLSession` em background permite ao iOS continuar ou retomar transferências a critério do sistema; não há garantia de prazo nem execução contínua. A cota é opcional e bloqueia novos downloads que a excedam, sem apagar arquivos para abrir espaço. Os downloads ficam em Application Support, fora do iCloud e dos backups, e permanecem até a remoção manual. Concluir a reprodução, remover a mídia do servidor ou alterar sua versão não apaga a cópia local.
 
 Ao abrir uma mídia não baixada, o app inicia streaming e prioriza o download. Ao concluir, o mesmo `AVPlayer` troca para o arquivo local, preservando posição, velocidade e pausa. Downloads HTTP inválidos ou incompletos não são publicados no cache. Se o servidor estiver offline, a biblioteca permanece visível e arquivos locais continuam disponíveis; atualização do app não deve remover o cache. AirPlay utiliza o seletor nativo e a sessão de áudio de reprodução em segundo plano.
 
@@ -68,15 +68,13 @@ O botão do app usa a transmissão nativa de vídeo do AVPlayer. Não há uma se
 
 O daemon prepara MP4/M4A com `faststart` e converte codecs incompatíveis, preservando o original em `.bjorn-originals` (oculto do catálogo). O cliente usa HTTP Range diretamente no servidor, por Bonjour ou Tailscale; não há relay Google no caminho.
 
-## Renovação automática no Mac
+## Instalação e atualização no iPhone
 
-O LaunchAgent `ios/com.andisodantas.bjorn-mobile-renewal.plist` executa `ios/refresh-mobile.sh` no login e verifica mudanças a cada minuto. Calcula um hash dos fontes, assets, Info.plist, projeto Xcode e dependências do Mobile/Share; se mudou, compila e instala no iPhone 15 por Wi-Fi ou USB, conforme o transporte disponível no pareamento Apple. Sem mudanças, mantém a atualização diária. Uma compilação/instalação que falhar não confirma o hash: a publicação fica pendente e tenta novamente no próximo minuto. Alterações durante o build são detectadas na execução seguinte. O launchd não sobrepõe execuções do serviço.
+Use somente o TestFlight interno, no grupo Equipe, com atualizações automáticas ativadas no TestFlight do iPhone. Gere novas builds com `python3 distribution/testflight.py --upload`, confirme o processamento e a disponibilidade no grupo. Atualize por cima da instalação existente, preservando bundle ID, equipe e downloads; não desinstale o app.
 
-Usa Xcode e a conta já configurada, sem desinstalar o app. Verifica a validade dos perfis do Mobile e da extensão antes de instalar; um build com menos de 24 horas de validade não conta como sucesso. Xcode pode reutilizar perfis válidos: uma atualização diária não significa automaticamente mais sete dias em todos os perfis. Apenas mudanças nos arquivos do Mobile/Share disparam publicação, não alterações isoladas no servidor, documentação ou Desktop.
+Cada build do TestFlight expira 90 dias após o upload. A automação diária verifica a data real na Apple e publica outra build quando a mais recente ultrapassa 30 dias. O iPhone precisa se conectar à internet para receber essa atualização antes do vencimento; não há instalação TestFlight com validade ilimitada offline.
 
-Logs e última instalação confirmada: `dist/mobile-renewal/`. Instalação do serviço: copie o plist para `~/Library/LaunchAgents/` e execute `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.andisodantas.bjorn-mobile-renewal.plist`. Para solicitar nova tentativa, use `launchctl kickstart gui/$(id -u)/com.andisodantas.bjorn-mobile-renewal` (sem `-k`, para não interromper uma instalação ativa).
-
-Tailscale mantém o acesso ao Bjorn Server, mas não substitui pareamento Apple nem garante instalação remota. Mac precisa estar ligado e com sessão iniciada, acesso à Apple e ao iPhone pareado; bloqueio do aparelho ou sessão Apple vencida pode exigir intervenção. Viagens sem contato com o Mac por mais de sete dias continuam sujeitas à expiração da conta gratuita. Confira as datas dos perfis no log antes de viajar.
+O antigo LaunchAgent `com.andisodantas.bjorn-mobile-renewal` e `refresh-mobile.sh` foram removidos: instalavam builds de desenvolvimento sobre o TestFlight e podiam restaurar um perfil de apenas sete dias. Em Macs com o agente antigo instalado, remova-o do launchd com `launchctl bootout gui/$(id -u)/com.andisodantas.bjorn-mobile-renewal` e mova seu plist de `~/Library/LaunchAgents/` para fora dessa pasta.
 
 ## Compartilhar links do YouTube e torrents
 

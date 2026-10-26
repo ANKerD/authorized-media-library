@@ -238,7 +238,6 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             return (id, min(seconds / duration, 1))
         })
         for file in files where file.completedAt != nil { watchedProgress[file.id] = 1 }
-        removeExpiredDownloads()
         for file in files where fm.fileExists(atPath: file.path) { downloads[file.id] = DownloadStatus(state: .downloaded, downloaded: file.size, expected: file.size) }
         restoreDownloadStatus(from: wifiSession); restoreDownloadStatus(from: cellularSession)
     }
@@ -285,7 +284,6 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             mergeServerLibrary(library, connectedServerIDs: Set(nextRoutes.keys))
             saveLibrary()
             syncSubtitleUpdates(allowsCellular: syncOnCellular)
-            removeExpiredDownloads()
             connection = usingPrivateServer ? .web : .local
             status = "\(library.media.count) itens disponíveis"
             #if os(iOS)
@@ -383,7 +381,6 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
     func localURL(for item: MediaItem) -> URL? {
         guard let file = files.first(where: { $0.id == item.id }), file.size > 0,
-              item.size == nil || item.size == file.size || (item.revision != nil && file.pendingRevision == item.revision),
               let actualSize = try? fm.attributesOfItem(atPath: file.path)[.size] as? Int64,
               actualSize == file.size || (item.revision != nil && file.pendingRevision == item.revision && actualSize == item.size) else { return nil }
         return URL(fileURLWithPath: file.path)
@@ -425,10 +422,6 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         guard let index = files.firstIndex(where: { $0.id == item.id }) else { return }
         files[index].completedAt = .now; files[index].accessedAt = .now
         saveMetadata()
-        Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 43_200_000_000_000)
-            self?.removeExpiredDownloads()
-        }
     }
 
     func removeDownload(_ item: MediaItem) {
@@ -754,11 +747,6 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         guard let quotaBytes, files.reduce(0, { $0 + $1.size }) + incoming > quotaBytes else { return }
         throw CocoaError(.fileWriteOutOfSpace)
     }
-    private func removeExpiredDownloads() {
-        let deadline = Date.now.addingTimeInterval(-43_200)
-        for file in files where file.completedAt.map({ $0 <= deadline }) ?? false { removeCachedFile(file.id) }
-        saveMetadata()
-    }
     private func syncSubtitleUpdates(allowsCellular: Bool) {
         let pending = items.filter { item in
             guard item.isReady, item.isAvailable != false, item.content_type.hasPrefix("video/"), ["mp4", "mov", "m4v"].contains(URL(fileURLWithPath: item.sort_key).pathExtension.lowercased()), let revision = item.revision,
@@ -804,11 +792,9 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
     private func mergeServerLibrary(_ library: LibraryResponse, connectedServerIDs: Set<String>) {
         let availableIDs = Set(library.media.map(\.id))
-        let deleted = items.filter { connectedServerIDs.contains($0.server_id) && !availableIDs.contains($0.id) }
-        for item in deleted { removeDownload(item) }
         var available = library.media
         for index in available.indices { available[index].isAvailable = true }
-        let unavailable = items.filter { !connectedServerIDs.contains($0.server_id) && !availableIDs.contains($0.id) }.map { item in
+        let unavailable = items.filter { !availableIDs.contains($0.id) && (!connectedServerIDs.contains($0.server_id) || localURL(for: $0) != nil) }.map { item in
             var item = item; item.isAvailable = false; return item
         }
         let folderIDs = Set(library.folders.map(\.id))
