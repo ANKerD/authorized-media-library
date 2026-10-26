@@ -8,6 +8,8 @@ import pathlib
 import plistlib
 import subprocess
 
+from testflight_auth import authentication_arguments
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 STATE = pathlib.Path.home() / 'Library/Application Support/Bjorn Releases/testflight.json'
 
@@ -61,6 +63,7 @@ def publish(upload, state):
     export_options = ROOT / 'distribution/testflight/ExportOptions.plist'
     if plistlib.loads(export_options.read_bytes()).get('testFlightInternalTestingOnly') is not True:
         raise RuntimeError('Only internal TestFlight distribution is allowed')
+    authentication = authentication_arguments(required=upload)
     out = ROOT / 'dist/testflight'
     out.mkdir(parents=True, exist_ok=True)
     version = (ROOT / 'distribution/version.txt').read_text().strip()
@@ -74,7 +77,7 @@ def publish(upload, state):
     command = ['xcodebuild', '-project', str(ROOT / 'ios/Bjorn Client/Bjorn Client.xcodeproj'),
                '-scheme', 'Bjorn Mobile', '-configuration', 'Release', '-destination', 'generic/platform=iOS',
                '-archivePath', str(archive), f'MARKETING_VERSION={version}', f'CURRENT_PROJECT_VERSION={build}',
-               f'BJORN_COMMIT={commit}', '-allowProvisioningUpdates', 'archive']
+               f'BJORN_COMMIT={commit}', '-allowProvisioningUpdates', *authentication, 'archive']
     with (out / 'archive.log').open('w') as log:
         subprocess.run(command, cwd=ROOT, check=True, stdout=log, stderr=subprocess.STDOUT, timeout=7200)
     app = archive / 'Products/Applications/Bjorn Mobile.app'
@@ -86,7 +89,7 @@ def publish(upload, state):
         with (out / 'upload.log').open('w') as log:
             subprocess.run(['xcodebuild', '-exportArchive', '-archivePath', str(archive),
                             '-exportPath', str(out / 'upload'), '-exportOptionsPlist',
-                            str(ROOT / 'distribution/testflight/ExportOptions.plist'), '-allowProvisioningUpdates'],
+                            str(ROOT / 'distribution/testflight/ExportOptions.plist'), '-allowProvisioningUpdates', *authentication],
                            check=True, stdout=log, stderr=subprocess.STDOUT, timeout=7200)
         state['lastUpload'] = {'build': build, 'version': version, 'commit': commit,
                               'uploadedAt': datetime.datetime.now(datetime.timezone.utc).isoformat(),

@@ -16,7 +16,8 @@ Neste Mac, instale o job local com:
 bash distribution/install-testflight-cron.sh
 
 O macOS verifica o prazo a cada hora e publica a cada sete dias, sem Codex.
-Mantenha o Mac ligado, com sessão iniciada, internet e login válido no Xcode.
+Mantenha o Mac ligado, com sessão iniciada e internet. O Xcode pode ficar fechado.
+Configure uma chave de API do App Store Connect neste Mac conforme abaixo.
 Ative as atualizações automáticas no TestFlight do iPhone.
 Logs: ~/Library/Logs/Bjorn Releases/testflight.log
 
@@ -24,3 +25,20 @@ Para publicar manualmente:
 python3 distribution/testflight.py --upload
 O envio usa testFlightInternalTestingOnly=true. Não habilite testes externos.
 O processamento e as verificações automatizadas da Apple continuam ocorrendo.
+
+AUTENTICAÇÃO SEM INTERFACE
+O envio usa uma chave de API da Apple, sem depender da sessão do Xcode ou de 2FA.
+Em App Store Connect > Users and Access > Integrations, habilite a API e crie
+uma chave para a automação. Guarde o .p8 fora do repositório, com permissão 600.
+Não coloque a chave privada no Git, nos logs ou nos instaladores.
+
+Arquivo local: ~/Library/Application Support/Bjorn Releases/app-store-connect.json
+Campos:
+{
+  "keyID": "ID_DE_10_CARACTERES",
+  "issuerID": "UUID_DO_EMISSOR",
+  "privateKeyPath": "/caminho/privado/AuthKey_ID.p8"
+}
+
+O mesmo arquivo é usado para compilação, envio interno e renovação Ad Hoc.
+Se a chave for revogada, substitua a chave e os dados desse arquivo.

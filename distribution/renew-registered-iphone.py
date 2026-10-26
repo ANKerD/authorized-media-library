@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 import zipfile
 
+from testflight_auth import authentication_arguments
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 STATE = pathlib.Path.home() / 'Library/Application Support/Bjorn Mobile/registered-installation.json'
 
@@ -61,7 +63,7 @@ def main():
         before = inventory()
         options = work / 'ExportOptions.plist'
         options.write_bytes(plistlib.dumps({'method': 'release-testing', 'signingStyle': 'automatic', 'teamID': '5CPG4K9HB5', 'manageAppVersionAndBuildNumber': False}))
-        subprocess.run(['xcodebuild', '-exportArchive', '-archivePath', str(ROOT / 'dist/testflight/Bjorn Mobile.xcarchive'), '-exportOptionsPlist', str(options), '-exportPath', str(work / 'export'), '-allowProvisioningUpdates', '-allowProvisioningDeviceRegistration'], check=True, timeout=1800)
+        subprocess.run(['xcodebuild', '-exportArchive', '-archivePath', str(ROOT / 'dist/testflight/Bjorn Mobile.xcarchive'), '-exportOptionsPlist', str(options), '-exportPath', str(work / 'export'), '-allowProvisioningUpdates', '-allowProvisioningDeviceRegistration', *authentication_arguments()], check=True, timeout=1800)
         with zipfile.ZipFile(next((work / 'export').glob('*.ipa'))) as package:
             package.extractall(work / 'payload')
         app, = (work / 'payload/Payload').glob('*.app')
