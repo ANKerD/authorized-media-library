@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Renew only the registered Ad Hoc installation still managed by this Mac."""
 import datetime
+import argparse
 import json
 import pathlib
 import plistlib
@@ -25,14 +26,17 @@ def validate_profile(bundle, device, now):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--force', action='store_true', help='Update the same registered installation before the renewal window')
+    options = parser.parse_args()
     if not STATE.exists():
         return
     state = json.loads(STATE.read_text())
     now = datetime.datetime.now(datetime.timezone.utc)
     expiry = min(datetime.datetime.fromisoformat(state[key].replace('Z', '+00:00')) for key in ['profileExpiresAt', 'certificateExpiresAt'])
-    if state.get('superseded') or expiry - now > datetime.timedelta(days=60):
+    if state.get('superseded') or (not options.force and expiry - now > datetime.timedelta(days=60)):
         return
-    if state.get('lastRenewalAttempt') and now - datetime.datetime.fromisoformat(state['lastRenewalAttempt']) < datetime.timedelta(days=1):
+    if not options.force and state.get('lastRenewalAttempt') and now - datetime.datetime.fromisoformat(state['lastRenewalAttempt']) < datetime.timedelta(days=1):
         return
     with tempfile.TemporaryDirectory(prefix='bjorn-iphone-renewal-') as temporary:
         work = pathlib.Path(temporary)

@@ -434,6 +434,8 @@ def create_app(settings: Settings) -> FastAPI:
             media.append({"id": identities[path], "server_id": node_id, "title": path.stem, "content_type": content_type, "folder_id": folder_id, "folder": str(folder), "sort_key": str(relative), "size": stat.st_size, "revision": f'{stat.st_ino}:{stat.st_size}:{stat.st_mtime_ns}', "path": path, "hidden": path.stem == "__thumb__" and content_type.startswith("image/")})
         for item in media:
             item["processing_state"] = media_processing(settings.root, item["path"])
+            if item['content_type'].startswith('video/'):
+                item['visual_languages'] = [language for language in ('pt', 'en') if (item['path'].parent / '.bjorn-visual' / (item['path'].name + '.' + language + '.json')).is_file()]
         thumbnails = {item["folder"]: item["id"] for item in media if item["hidden"]}
         for item in media:
             if item["content_type"].startswith(("audio/", "video/")): item["thumbnail_id"] = thumbnails.get(item["folder"])
@@ -503,6 +505,50 @@ def create_app(settings: Settings) -> FastAPI:
         try: patch = await asyncio.to_thread(subtitle_patch, match['path'], settings.root, media_id, base, size)
         except ValueError as error: raise HTTPException(409, str(error))
         return FileResponse(patch, media_type='application/json', headers={'Content-Encoding': 'gzip', 'Cache-Control': 'no-store'})
+
+    class SubtitleRequest(BaseModel):
+        target: str = Field(default='pt', pattern=r'^(pt|en)$')
+        source: str = Field(default='auto', pattern=r'^(auto|en|pt|fr|ja|zh|ko)$')
+        mode: str = Field(default='both', pattern=r'^(dialogue|visual|both)$')
+
+    def subtitle_media(media_id):
+        items, _ = catalog()
+        match = next((item for item in items if item['id'] == media_id), None)
+        if not match: raise HTTPException(404, 'Vídeo não encontrado.')
+        if not match['content_type'].startswith('video/'): raise HTTPException(422, 'Selecione um vídeo.')
+        return match
+
+    @app.post('/api/media/{media_id}/subtitles', status_code=202)
+    async def request_media_subtitles(media_id: str, payload: SubtitleRequest):
+        from urllib.request import Request, urlopen
+        from urllib.error import HTTPError, URLError
+        match = await asyncio.to_thread(subtitle_media, media_id)
+        data = payload.model_dump() | {'path': str(match['path'].relative_to(settings.root))}
+        def submit():
+            request = Request('http://127.0.0.1:8082/api/admin/subtitles/generate', data=json.dumps(data).encode(), headers={'Content-Type': 'application/json'})
+            try:
+                with urlopen(request, timeout=15) as response: return json.load(response)
+            except HTTPError as error: raise HTTPException(error.code, json.loads(error.read()).get('detail', 'Falha ao solicitar legendas.'))
+            except URLError: raise HTTPException(503, 'Servidor de legendas indisponível.')
+        return await asyncio.to_thread(submit)
+
+    @app.get('/api/media/{media_id}/subtitles')
+    def media_subtitle_status(media_id: str):
+        match = subtitle_media(media_id)
+        with sync_database(settings.root) as db:
+            row = db.execute('SELECT state,error,task,target FROM subtitle_jobs WHERE path=?', (str(match['path'].relative_to(settings.root)),)).fetchone()
+        return {'state': row[0] if row else 'idle', 'error': row[1] if row else '', 'task': row[2] if row else '', 'target': row[3] if row else ''}
+
+    @app.get('/api/media/{media_id}/visual-subtitles/{language}')
+    def visual_subtitles(media_id: str, language: str):
+        from subtitles import visual_path
+        match = subtitle_media(media_id)
+        try: path = visual_path(match['path'], language)
+        except ValueError as error: raise HTTPException(422, str(error))
+        if not path.is_file(): raise HTTPException(404, 'Tradução visual ainda não disponível.')
+        if json.loads(path.read_text()).get('source_revision') != match['revision']:
+            raise HTTPException(409, 'O vídeo foi alterado; gere novamente a tradução da imagem.')
+        return FileResponse(path, media_type='application/json', headers={'Cache-Control': 'no-cache'})
 
     @app.get("/api/media/{media_id}")
     def media(media_id: str):

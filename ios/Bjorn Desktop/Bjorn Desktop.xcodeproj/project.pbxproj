@@ -13,6 +13,7 @@
 		B10000000000000000000007 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Bjorn Client/Bjorn Client/AirPlaySpeedAsset.swift"; sourceTree = SOURCE_ROOT; };
 
 /* Begin PBXBuildFile section */
+        D10000000000000000000001 = {isa = PBXBuildFile; fileRef = D10000000000000000000002; };
 		C9A200000000000000000003 = {isa = PBXBuildFile; productRef = C9A200000000000000000002; };
 		A10000000000000000000011 /* BjornDesktopApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000001 /* BjornDesktopApp.swift */; };
 		A10000000000000000000012 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* ContentView.swift */; };
@@ -22,6 +23,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+        D10000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Bjorn Client/Bjorn Client/SubtitleSupport.swift"; sourceTree = SOURCE_ROOT; };
 		A10000000000000000000001 /* BjornDesktopApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Bjorn Desktop/BjornDesktopApp.swift"; sourceTree = SOURCE_ROOT; };
 		A10000000000000000000002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Bjorn Client/Bjorn Client/ContentView.swift"; sourceTree = SOURCE_ROOT; };
 		A10000000000000000000003 /* DesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Bjorn Client/Bjorn Client/DesignSystem.swift"; sourceTree = SOURCE_ROOT; };
@@ -36,7 +38,7 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		A10000000000000000000031 = {isa = PBXGroup; children = (A10000000000000000000001 /* BjornDesktopApp.swift */, A10000000000000000000002 /* ContentView.swift */, A10000000000000000000003 /* DesignSystem.swift */, A10000000000000000000004 /* MediaCache.swift */, A10000000000000000000005 /* Info.plist */, A10000000000000000000007 /* Assets.xcassets */, A10000000000000000000032 /* Products */); sourceTree = "<group>"; };
+        A10000000000000000000031 = {isa = PBXGroup; children = (D10000000000000000000002, A10000000000000000000001 /* BjornDesktopApp.swift */, A10000000000000000000002 /* ContentView.swift */, A10000000000000000000003 /* DesignSystem.swift */, A10000000000000000000004 /* MediaCache.swift */, A10000000000000000000005 /* Info.plist */, A10000000000000000000007 /* Assets.xcassets */, A10000000000000000000032 /* Products */); sourceTree = "<group>"; };
 		A10000000000000000000032 /* Products */ = {isa = PBXGroup; children = (A10000000000000000000006 /* Bjorn Desktop.app */); name = Products; sourceTree = "<group>"; };
 /* End PBXGroup section */
 
@@ -53,7 +55,7 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		A10000000000000000000022 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (B10000000000000000000004, B10000000000000000000006, A10000000000000000000011 /* BjornDesktopApp.swift in Sources */, A10000000000000000000012 /* ContentView.swift in Sources */, A10000000000000000000013 /* DesignSystem.swift in Sources */, A10000000000000000000014 /* MediaCache.swift in Sources */); runOnlyForDeploymentPostprocessing = 0; };
+        A10000000000000000000022 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (D10000000000000000000001, B10000000000000000000004, B10000000000000000000006, A10000000000000000000011 /* BjornDesktopApp.swift in Sources */, A10000000000000000000012 /* ContentView.swift in Sources */, A10000000000000000000013 /* DesignSystem.swift in Sources */, A10000000000000000000014 /* MediaCache.swift in Sources */); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */

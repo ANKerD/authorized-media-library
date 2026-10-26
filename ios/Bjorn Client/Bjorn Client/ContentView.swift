@@ -218,6 +218,12 @@ struct ContentView: View {
     @State private var newServerURL = ""
     @State private var serverInputError = ""
     @State private var selectedTab = 0
+    @State private var subtitleRequest: MediaItem?
+    @State private var showVisualText = true
+    private var visualTrack: VisualSubtitleTrack? {
+        guard let item = playingItem else { return nil }
+        return cache.visualTracks[item.id + ":" + (preferredSubtitleLanguage.hasPrefix("en") ? "en" : "pt")]
+    }
     @State private var confirmsCellularSync = false
     @State private var showsQuotaPicker = false
     @State private var selectedQuotaGB = 0
@@ -265,9 +271,11 @@ struct ContentView: View {
                         library
                             .safeAreaInset(edge: .bottom, spacing: 0) { downloadQueueBar }
                             .tabItem { Label("Biblioteca", systemImage: "folder") }.tag(0)
+                        playerTab
+                            .tabItem { Label("Player", systemImage: "play.rectangle") }.tag(1)
                         settings
                             .safeAreaInset(edge: .bottom, spacing: 0) { downloadQueueBar }
-                            .tabItem { Label("Configurações", systemImage: "gearshape") }.tag(1)
+                            .tabItem { Label("Configurações", systemImage: "gearshape") }.tag(2)
                     }
                     .sheet(isPresented: $showsPlaylist) { playlistPicker }
                     .sheet(isPresented: $showsSpeedPicker) { if let player { speedPicker(player) } }
@@ -276,6 +284,20 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .tint(BjornDesign.accent)
+        .sheet(item: $subtitleRequest) { item in SubtitleRequestView(cache: cache, item: item) }
+        .task(id: "\(playingItem?.id ?? "")|\(preferredSubtitleLanguage)|\(cache.connection)") {
+            if let item = playingItem { _ = await cache.visualSubtitles(for: item, language: preferredSubtitleLanguage.hasPrefix("en") ? "en" : "pt") }
+        }
+        .task(id: "\(apiBase)|\(privateURLs)|\(importServerID)") {
+            while !Task.isCancelled {
+                await cache.load(base: apiBase, privateURLs: privateURLs, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular)
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+            }
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase != .active { savePosition() }
+            else { Task { await cache.load(base: apiBase, privateURLs: privateURLs, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular) } }
+        }
         #if os(iOS)
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { notification in
             if let player {
@@ -419,14 +441,7 @@ struct ContentView: View {
     private var library: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if let player, playingItem != nil {
-                    pinnedPlayer(player)
-                        .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
-                }
                 List {
-                    if let player, let item = playingItem {
-                        playerSection(player, item)
-                    }
                     if cache.serverIDs.count > 1 {
                         Picker("Servidor", selection: $selectedServerID) {
                             Text("Todos os servidores").tag("")
@@ -473,21 +488,14 @@ struct ContentView: View {
             .accessibilityAction(.escape) { if !folderPath.isEmpty { folderPath.removeLast() } }
             #endif
             .toolbar {
+                if playingItem != nil {
+                    ToolbarItem(placement: .primaryAction) { Button { selectedTab = 1 } label: { Label("Player", systemImage: "play.rectangle") } }
+                }
                 #if os(macOS)
                 ToolbarItem { connectionStatusIcon }
                 #else
                 ToolbarItem(placement: .topBarTrailing) { connectionStatusIcon }
                 #endif
-            }
-            .task(id: "\(apiBase)|\(privateURLs)|\(importServerID)") {
-                while !Task.isCancelled {
-                    await cache.load(base: apiBase, privateURLs: privateURLs, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular)
-                    try? await Task.sleep(nanoseconds: 15_000_000_000)
-                }
-            }
-            .onChange(of: scenePhase) { phase in
-                if phase != .active { savePosition() }
-                else { Task { await cache.load(base: apiBase, privateURLs: privateURLs, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular) } }
             }
             .onChange(of: syncOnWiFi) { enabled in if enabled { cache.syncDesiredDownloads(allowsCellular: syncOnCellular) } }
             .onChange(of: syncOnCellular) { enabled in if enabled { cache.syncDesiredDownloads(allowsCellular: true) } }
@@ -645,6 +653,7 @@ struct ContentView: View {
     }
 
     private func pinnedPlayer(_ player: AVPlayer) -> some View {
+        VStack(spacing: 0) {
         Group {
             if airPlayRouteActive {
                 VideoSurface(player: player, nativeControls: true)
@@ -661,6 +670,11 @@ struct ContentView: View {
         .aspectRatio(16 / 9, contentMode: .fit)
         .background(.black)
         .clipped()
+        if showVisualText && visualTrack != nil && !airPlayRouteActive {
+            Color.black.frame(height: 64)
+        }
+        }
+        .overlay { if showVisualText, let visualTrack, !airPlayRouteActive { VisualSubtitleOverlay(track: visualTrack, time: playbackPosition).allowsHitTesting(false) } }
     }
 
     private func playerSection(_ player: AVPlayer, _ item: MediaItem) -> some View {
@@ -671,25 +685,41 @@ struct ContentView: View {
                     Text(item.title).font(.title3.weight(.semibold)).lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     mediaTracksButton(player)
+                    if item.content_type.hasPrefix("video/") {
+                        subtitleButton(item).labelStyle(.iconOnly)
+                    }
                 }
             }
             speedControls(player)
         }
     }
 
+    private func subtitleButton(_ item: MediaItem) -> some View {
+        Button { subtitleRequest = item } label: { Label("Gerar legendas", systemImage: "captions.bubble") }
+            .accessibilityLabel("Gerar legendas para \(item.title)")
+    }
+
     private func landscapePlayer(_ player: AVPlayer) -> some View {
         ZStack {
             Color.black.ignoresSafeArea()
             if airPlayRouteActive || playingItem?.content_type.hasPrefix("audio/") != true {
-                VideoSurface(player: player, nativeControls: airPlayRouteActive).ignoresSafeArea()
+                VideoSurface(player: player, nativeControls: airPlayRouteActive)
+                    .padding(.bottom, showVisualText && visualTrack != nil && !airPlayRouteActive ? 64 : 0)
             }
             if !airPlayRouteActive { Color.clear
                 .contentShape(Rectangle())
                 .onTapGesture { toggleLandscapeControls() } }
+            if showVisualText, let visualTrack, !airPlayRouteActive {
+                VisualSubtitleOverlay(track: visualTrack, time: playbackPosition).allowsHitTesting(false)
+            }
             if isBuffering { ProgressView().controlSize(.large).tint(.white) }
             if showsLandscapeControls && !airPlayRouteActive {
                 VStack(spacing: 16) {
-                    HStack(spacing: 12) { Spacer(); mediaTracksButton(player); airPlayButton(player).environment(\.colorScheme, .dark); playlistButton(); speedButton() }
+                    HStack(spacing: 12) {
+                        Spacer()
+                        if let item = playingItem, item.content_type.hasPrefix("video/") { subtitleButton(item).labelStyle(.iconOnly) }
+                        mediaTracksButton(player); airPlayButton(player).environment(\.colorScheme, .dark); playlistButton(); speedButton()
+                    }
                     Spacer()
                     Button { togglePlayback(); showLandscapeControls() } label: {
                         Image(systemName: player.timeControlStatus == .playing ? "pause.fill" : "play.fill")
@@ -880,33 +910,49 @@ struct ContentView: View {
 
     private var playlistPicker: some View {
         NavigationStack {
-            List {
-                if isMusicQueue {
-                    Button { toggleShuffle() } label: {
-                        Label(shuffleMusic ? "Ordem aleatória ativada" : "Ordem aleatória", systemImage: shuffleMusic ? "shuffle.circle.fill" : "shuffle")
-                    }
-                }
-                if playbackQueue.isEmpty {
-                    ContentUnavailableView("Fila vazia", systemImage: "list.bullet", description: Text("Abra uma mídia para começar a reprodução."))
-                } else {
-                    ForEach(Array(playbackQueue.enumerated()), id: \.element.id) { index, item in
-                        Button {
-                            playbackQueueIndex = index
-                            Task { await playOrStream(item) }
-                        } label: {
-                            HStack {
-                                Text("\(index + 1)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                                Text(item.title).lineLimit(2)
-                                Spacer()
-                                if playingItem?.id == item.id { Image(systemName: "speaker.wave.2.fill").foregroundStyle(BjornDesign.accent) }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
+            List { queueRows }
                 .navigationTitle("Fila de reprodução")
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("OK") { showsPlaylist = false } } }
+        }
+    }
+
+    private var playerTab: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                if let player, playingItem != nil { pinnedPlayer(player) }
+                List {
+                    if let player, let item = playingItem { playerSection(player, item) }
+                    if visualTrack != nil { Toggle("Traduções dos textos na imagem", isOn: $showVisualText) }
+                    Section("Fila atual") { queueRows }
+                }.listStyle(.inset)
+            }
+            .navigationTitle("Player")
+        }
+    }
+
+    @ViewBuilder private var queueRows: some View {
+        if isMusicQueue {
+            Button { toggleShuffle() } label: {
+                Label(shuffleMusic ? "Ordem aleatória ativada" : "Ordem aleatória", systemImage: shuffleMusic ? "shuffle.circle.fill" : "shuffle")
+            }
+        }
+        if playbackQueue.isEmpty {
+            ContentUnavailableView("Fila vazia", systemImage: "list.bullet", description: Text("Abra uma mídia para começar a reprodução."))
+        } else {
+            ForEach(Array(playbackQueue.enumerated()), id: \.element.id) { index, item in
+                Button {
+                    playbackQueueIndex = index
+                    Task { await playOrStream(item) }
+                } label: {
+                    HStack {
+                        Text("\(index + 1)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        Text(item.title).lineLimit(2)
+                        Spacer()
+                        if playingItem?.id == item.id { Image(systemName: "speaker.wave.2.fill").foregroundStyle(BjornDesign.accent) }
+                    }
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
 
@@ -1203,7 +1249,7 @@ struct ContentView: View {
                 Color.clear.contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(isUnavailable || !item.isReady)
+            .disabled(isUnavailable || (!item.isReady && !isDownloaded))
             .accessibilityLabel(isPlaying ? "Pausar ou retomar \(item.title)" : isReaderDocument(item) ? "Abrir \(item.title)" : "Reproduzir \(item.title)")
         }
         .listRowInsets(EdgeInsets())
@@ -1211,7 +1257,10 @@ struct ContentView: View {
         .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
         .contextMenu {
             Button { open(item) } label: { Label(isReaderDocument(item) ? "Abrir no leitor" : "Abrir", systemImage: isReaderDocument(item) ? "doc" : "play.fill") }
-                .disabled(!item.isReady)
+                .disabled(!item.isReady && !isDownloaded)
+            if item.content_type.hasPrefix("video/") {
+                subtitleButton(item)
+            }
             if !isReaderDocument(item) { Button { addToPlaybackQueue([item]) } label: { Label("Adicionar à fila", systemImage: "text.badge.plus") }.disabled(!item.isReady) }
             if download.state == .queued || download.state == .downloading {
                 Button { cache.prioritize(item) } label: { Label("Priorizar download", systemImage: "arrow.up.to.line") }
@@ -1266,7 +1315,7 @@ struct ContentView: View {
     }
 
     private func open(_ item: MediaItem) {
-        guard item.isReady else { cache.status = "Arquivo ainda não está pronto para iPhone"; return }
+        guard item.isReady || cache.localURL(for: item) != nil else { cache.status = "Arquivo ainda não está pronto para iPhone"; return }
         if isReaderDocument(item) {
             if let url = cache.localURL(for: item) { openInReader(url) }
             else {
@@ -1275,6 +1324,7 @@ struct ContentView: View {
             }
             return
         }
+        selectedTab = 1
         if playingItem?.id == item.id { togglePlayback() }
         else { Task { await startPlaybackQueue(with: item) } }
     }
@@ -1406,7 +1456,7 @@ struct ContentView: View {
     }
 
     private func playOrStream(_ item: MediaItem) async {
-        guard item.isReady else { cache.status = "Arquivo ainda não está pronto para iPhone"; return }
+        guard item.isReady || cache.localURL(for: item) != nil else { cache.status = "Arquivo ainda não está pronto para iPhone"; return }
         if cache.localURL(for: item) == nil { await stream(item) }
         else { await play(item) }
     }

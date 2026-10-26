@@ -70,6 +70,14 @@ O daemon prepara MP4/M4A com `faststart` e converte codecs incompatíveis, prese
 
 ## Instalação e atualização no iPhone
 
+As abas são Biblioteca, Player e Configurações. Player reúne o vídeo/áudio em reprodução e a fila atual; abrir uma mídia leva a essa aba. A mesma fila é usada pelos controles de reprodução e pela lista em tela cheia.
+
+No menu de um vídeo ou no botão de legendas do Player, escolha Gerar legendas. É possível solicitar falas, textos presentes na imagem ou ambos, em português ou inglês, e acompanhar fila, processamento e erro. A tarefa continua no Bjorn Server ao fechar a tela. Para vídeos com dublagens e sem marcação de trilha original, escolha o idioma original; o servidor recusa adivinhar entre idiomas diferentes. As falas usam Whisper e a tradução usa Ollama.
+
+A tradução da imagem usa Apple Vision, fornecido por PyObjC no servidor Mac, e um modelo visual instalado no Ollama. A análise amostra dois quadros por segundo, reconhece textos e protege regiões de textos, rostos e pessoas. O modelo retorna somente dados validados: tradução e aproximações de fonte, cor, peso e inclinação. Uma camada HTML local no WKWebView posiciona os textos acima, abaixo, ao lado ou na diagonal, sem sobrepor as regiões detectadas nem outras traduções. Na falta de espaço, usa a faixa externa reservada sob o vídeo. A fonte original não é reconstruída: há aproximação com fontes do sistema; aparições inferiores a meio segundo podem escapar da amostragem. Essa função é Beta.
+
+As faixas visuais ficam em `.bjorn-visual/` ao lado do vídeo, sem alterar sua imagem. São baixadas para Application Support do cliente e acompanham a reprodução offline, com botão para ocultá-las. O HTML usa `textContent`, estilos limitados e CSP sem conexões externas; texto do vídeo/modelo nunca vira HTML executável. A revisão da mídia impede reaproveitar uma tradução em um vídeo substituído. No AirPlay, as legendas nativas das falas continuam disponíveis, mas a camada HTML visual aparece somente no player local do iPhone/Mac.
+
 Para receber atualizações pelo TestFlight, use somente o grupo interno Equipe, com atualizações automáticas ativadas no TestFlight do iPhone. Gere novas builds com `python3 distribution/testflight.py --upload`, confirme o processamento e a disponibilidade no grupo. Atualize por cima da instalação existente, preservando bundle ID, equipe e downloads; não desinstale o app.
 
 Cada build do TestFlight expira 90 dias após o upload. O job local publica outra build a cada sete dias, usando o último upload aceito como referência. O iPhone precisa se conectar à internet para receber essa atualização antes do vencimento; não há instalação TestFlight com validade ilimitada offline.

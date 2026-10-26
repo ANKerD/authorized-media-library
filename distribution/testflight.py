@@ -27,6 +27,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--upload', action='store_true', help='Upload the signed build to TestFlight')
     parser.add_argument('--scheduled', action='store_true', help='Publish when seven days have elapsed; renew the registered iPhone when needed')
+    parser.add_argument('--refresh-device', action='store_true', help='Build and update the registered iPhone with a long-lived distribution profile')
     options = parser.parse_args()
     STATE.parent.mkdir(parents=True, exist_ok=True)
     with STATE.with_suffix('.lock').open('a') as lock:
@@ -42,8 +43,10 @@ def main():
                 publish(options.upload or options.scheduled, state)
             else:
                 print(f'Next TestFlight upload: {next_upload(state).isoformat()}')
-            if options.scheduled:
-                subprocess.run(['/usr/bin/python3', str(ROOT / 'distribution/renew-registered-iphone.py')], check=True)
+            if options.scheduled or options.refresh_device:
+                command = ['/usr/bin/python3', str(ROOT / 'distribution/renew-registered-iphone.py')]
+                if options.refresh_device: command.append('--force')
+                subprocess.run(command, check=True)
             save_state(state)
         except Exception as error:
             state['lastError'] = {'at': now.isoformat(), 'message': str(error)}

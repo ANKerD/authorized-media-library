@@ -71,6 +71,7 @@ class LibraryPathInput(BaseModel):
 class SubtitleGenerationInput(LibraryPathInput):
     target: Literal['pt', 'en'] = 'pt'
     source: Literal['auto', 'en', 'pt', 'fr', 'ja', 'zh', 'ko'] = 'auto'
+    mode: Literal['dialogue', 'visual', 'both'] = 'dialogue'
 
 
 class LibraryDeleteInput(BaseModel):
@@ -153,7 +154,7 @@ class BjornDaemon:
             models = subtitles.ollama_models()
             dependencies = subtitles.dependencies_available()
             self.subtitle_runtime = {'available': bool(models) and dependencies, 'models': models, 'dependencies': dependencies,
-                                     'generation_available': subtitles.generation_available()}
+                                     'generation_available': subtitles.generation_available(), 'visual_available': bool(subtitles.vision_model())}
             self.subtitle_checked_at = time.monotonic()
         return self.subtitle_runtime | {'status': self.subtitle_status}
 
@@ -170,8 +171,8 @@ class BjornDaemon:
             capabilities = self.subtitle_capabilities()
             for relative, task, target, source in requests:
                 if stopped.is_set(): return
-                if task == 'generate':
-                    available = capabilities.get('generation_available', False)
+                if task in {'generate', 'visual', 'generate_visual'}:
+                    available = (task == 'visual' or capabilities.get('generation_available', False)) and (task == 'generate' or capabilities.get('visual_available', False))
                 else: available = capabilities['available'] and model in capabilities['models']
                 if not available:
                     self.subtitle_status = 'Indisponível: verifique modelo e dependências locais para ' + ('geração Beta.' if task == 'generate' else 'busca de legendas.')
@@ -187,9 +188,15 @@ class BjornDaemon:
                     with sync_database(root) as db:
                         db.execute("UPDATE subtitle_jobs SET signature=?,state='processing',error='' WHERE path=?", (signature, relative))
                     try:
-                        media_processing(root, video, 'processing')
+                        if task != 'visual': media_processing(root, video, 'processing')
                         update = lambda message: setattr(self, 'subtitle_status', message)
-                        result = subtitles.generate(video, target, source, model, self.ffmpeg_path(), stopped, update) if task == 'generate' else subtitles.process(video, model, self.ffmpeg_path(), stopped, update)
+                        results = []
+                        if task in {'generate', 'generate_visual'}:
+                            results.append(subtitles.generate(video, target, source, model, self.ffmpeg_path(), stopped, update))
+                        if task in {'visual', 'generate_visual'}:
+                            results.append(subtitles.generate_visual(video, target, self.ffmpeg_path(), stopped, update))
+                        if task == 'search': results.append(subtitles.process(video, model, self.ffmpeg_path(), stopped, update))
+                        result = ' '.join(results)
                         state, error = 'completed', ''
                         self.subtitle_status = video.name + ': ' + result
                     except InterruptedError:
@@ -218,8 +225,10 @@ class BjornDaemon:
         if video.suffix.lower() not in {'.mp4', '.mov', '.m4v'} or not video.is_file(): raise ValueError('Selecione um vídeo MP4 pronto para reprodução.')
         if media_processing(root, video) != 'ready': raise ValueError('Aguarde o processamento do vídeo antes de solicitar legendas.')
         capabilities = self.subtitle_capabilities()
-        if task == 'generate' and not capabilities.get('generation_available', False):
+        if task in {'generate', 'generate_visual'} and not capabilities.get('generation_available', False):
             raise ValueError('Instale requirements-subtitles.txt no runtime para habilitar geração Beta.')
+        if task in {'visual', 'generate_visual'} and not capabilities.get('visual_available', False):
+            raise ValueError('Tradução da imagem requer Apple Vision e um modelo visual no Ollama.')
         needs_ollama = task == 'search'
         if (task == 'search' and not capabilities['available']) or (needs_ollama and self.settings().get('ollama_model', 'qwen2.5:7b') not in capabilities['models']):
             raise ValueError('Inicie o Ollama com o modelo selecionado e instale as dependências de legendas.')
@@ -1114,7 +1123,7 @@ def search_subtitles(payload: LibraryPathInput):
 
 @app.post('/api/admin/subtitles/generate', status_code=202)
 def generate_subtitles(payload: SubtitleGenerationInput):
-    try: return daemon.request_subtitles(payload.path, task='generate', target=payload.target, source=payload.source)
+    try: return daemon.request_subtitles(payload.path, task={'dialogue': 'generate', 'visual': 'visual', 'both': 'generate_visual'}[payload.mode], target=payload.target, source=payload.source)
     except ValueError as error: raise HTTPException(422, str(error))
 
 

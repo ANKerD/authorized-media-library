@@ -16,6 +16,7 @@ struct MediaItem: Codable, Identifiable {
     var isAvailable: Bool?
     var processing_state: String? = nil
     var revision: String? = nil
+    var visual_languages: [String]? = nil
     var isReady: Bool { processing_state == nil || processing_state == "ready" }
 }
 
@@ -169,6 +170,8 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     @Published private(set) var queuedDownloads: [MediaItem] = []
     @Published private(set) var serverNames: [String: String] = UserDefaults.standard.dictionary(forKey: "bjorn-server-names") as? [String: String] ?? [:]
     @Published private(set) var connectedServerIDs: Set<String> = []
+    @Published private(set) var visualTracks: [String: VisualSubtitleTrack] = [:]
+    private var visualChecked: [String: Date] = [:]
     var serverIDs: [String] { Set(items.map(\.server_id)).union(serverNames.keys).sorted() }
     private var apiBase = ""
     private var homeBase = ""
@@ -283,6 +286,11 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             let library = LibraryResponse(server_id: "", media: catalogues.flatMap(\.media), folders: catalogues.flatMap(\.folders))
             mergeServerLibrary(library, connectedServerIDs: Set(nextRoutes.keys))
             saveLibrary()
+            Task {
+                for item in items where localURL(for: item) != nil {
+                    for language in item.visual_languages ?? [] { _ = await visualSubtitles(for: item, language: language) }
+                }
+            }
             syncSubtitleUpdates(allowsCellular: syncOnCellular)
             connection = usingPrivateServer ? .web : .local
             status = "\(library.media.count) itens disponíveis"
@@ -400,6 +408,53 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         return try streamingURL(for: item)
     }
     func playbackURL(for item: MediaItem) -> URL? { localURL(for: item) ?? (try? streamingURL(for: item)) }
+
+    func requestSubtitles(for item: MediaItem, target: String, source: String, mode: String) async throws {
+        guard let url = endpointURL("/api/media/\(item.id)/subtitles", serverID: item.server_id) else { throw URLError(.notConnectedToInternet) }
+        var request = URLRequest(url: url, timeoutInterval: 30)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(["target": target, "source": source, "mode": mode])
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 202 else {
+            let detail = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["detail"] as? String
+            throw NSError(domain: "Bjorn", code: 1, userInfo: [NSLocalizedDescriptionKey: detail ?? "O servidor não aceitou o pedido de legendas."])
+        }
+    }
+
+    func subtitleStatus(for item: MediaItem) async throws -> SubtitleJobStatus {
+        guard let url = endpointURL("/api/media/\(item.id)/subtitles", serverID: item.server_id) else { throw URLError(.notConnectedToInternet) }
+        let (data, response) = try await URLSession.shared.data(from: url)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        return try JSONDecoder().decode(SubtitleJobStatus.self, from: data)
+    }
+
+    func visualSubtitles(for item: MediaItem, language: String, refresh: Bool = false) async -> VisualSubtitleTrack? {
+        guard ["pt", "en"].contains(language), let local = try? cacheDirectory().appendingPathComponent(item.id + ".visual." + language + ".json") else { return nil }
+        let key = item.id + ":" + language
+        let current = items.first(where: { $0.id == item.id }) ?? item
+        let revision = localURL(for: current) == nil ? current.revision : files.first(where: { $0.id == current.id })?.revision ?? current.revision
+        if let track = visualTracks[key], track.source_revision != revision { visualTracks.removeValue(forKey: key) }
+        if visualTracks[key] == nil, let data = try? Data(contentsOf: local), let saved = try? JSONDecoder().decode(VisualSubtitleTrack.self, from: data), saved.source_revision == revision { visualTracks[key] = saved }
+        guard refresh || Date().timeIntervalSince(visualChecked[key] ?? .distantPast) > 60,
+              let url = endpointURL("/api/media/\(item.id)/visual-subtitles/\(language)", serverID: item.server_id), connection != .offline else { return visualTracks[key] }
+        visualChecked[key] = .now
+        do {
+            var request = URLRequest(url: url, timeoutInterval: 15)
+            request.allowsCellularAccess = UserDefaults.standard.bool(forKey: "sync-on-cellular")
+            request.allowsExpensiveNetworkAccess = false
+            request.allowsConstrainedNetworkAccess = false
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 16 * 1024 * 1024 else { return visualTracks[key] }
+            let track = try JSONDecoder().decode(VisualSubtitleTrack.self, from: data)
+            guard track.version == 1, track.language == language, track.source_revision == revision, track.width > 0, track.height > 0,
+                  track.width <= 32768, track.height <= 32768,
+                  track.cues.allSatisfy({ $0.start >= 0 && $0.end > $0.start && $0.box.count == 4 && $0.box.allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= 1 }) }) else { return visualTracks[key] }
+            try data.write(to: local, options: .atomic)
+            visualTracks[key] = track
+        } catch { return visualTracks[key] }
+        return visualTracks[key]
+    }
 
     func thumbnailURL(for item: MediaItem) -> URL? { item.thumbnail_id.flatMap { endpointURL("/api/media/\($0)", serverID: item.server_id) } }
     func previewURL(for item: MediaItem) -> URL? { item.isReady ? localURL(for: item) ?? endpointURL("/api/media/\(item.id)", serverID: item.server_id) : nil }
@@ -785,6 +840,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
                     files[index].size = plan.size; files[index].revision = plan.revision; files[index].pendingRevision = nil
                     saveMetadata()
                     downloads[item.id] = DownloadStatus(state: .downloaded, downloaded: plan.size, expected: plan.size)
+                    for language in item.visual_languages ?? [] { _ = await visualSubtitles(for: item, language: language, refresh: true) }
                 } catch { status = "Não foi possível atualizar as legendas de \(item.title). O vídeo local foi preservado." }
             }
         }
