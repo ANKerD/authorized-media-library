@@ -75,7 +75,6 @@ def main():
         apps = device(['info', 'apps', '--include-default-apps', '--bundle-id', state['bundleID']], 'apps.json')['apps']
         state.update(bundleURL=apps[0]['url'], build=info['CFBundleVersion'], version=info['CFBundleShortVersionString'], profileExpiresAt=expires.isoformat(), certificateExpiresAt=expires.isoformat())
         save()
-        device(['process', 'launch', state['bundleID']], 'launch.json')
         after = inventory()
         if any(after.get(path) != size for path, size in before.items()):
             raise RuntimeError('Offline media inventory changed; inspect the iPhone before further updates')
