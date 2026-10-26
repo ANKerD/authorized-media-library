@@ -12,6 +12,15 @@ Adicionar novos usuários ao App Store Connect concede acesso ao projeto e exige
 que Anderson informe os destinatários e autorize os privilégios necessários.
 
 NOVAS VERSÕES
-Peça ao Codex: “Publique uma nova versão interna do Bjorn no TestFlight”.
+Neste Mac, instale o job local com:
+bash distribution/install-testflight-cron.sh
+
+O macOS verifica o prazo a cada hora e publica a cada sete dias, sem Codex.
+Mantenha o Mac ligado, com sessão iniciada, internet e login válido no Xcode.
+Ative as atualizações automáticas no TestFlight do iPhone.
+Logs: ~/Library/Logs/Bjorn Releases/testflight.log
+
+Para publicar manualmente:
+python3 distribution/testflight.py --upload
 O envio usa testFlightInternalTestingOnly=true. Não habilite testes externos.
 O processamento e as verificações automatizadas da Apple continuam ocorrendo.
