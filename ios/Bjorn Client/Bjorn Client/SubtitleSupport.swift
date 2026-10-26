@@ -187,18 +187,18 @@ private enum VisualSubtitleHTML {
     static let html = #"""
     <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'">
-    <style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}#stage{position:absolute;inset:0;pointer-events:none}.caption{position:absolute;box-sizing:border-box;white-space:pre-wrap;line-height:1.12;text-align:center;text-shadow:0 1px 2px #000,0 -1px 2px #000;overflow-wrap:anywhere}#fallback{position:absolute;bottom:0;left:0;width:100%;display:flex;flex-wrap:wrap;justify-content:center;align-content:center;gap:4px;box-sizing:border-box;padding:4px;transform-origin:bottom center}.note{position:relative;padding:2px 4px;border-radius:3px}</style></head>
-    <body><div id="stage"></div><div id="fallback"></div><script>
+    <style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}#stage{position:absolute;inset:0;pointer-events:none}.caption{position:absolute;box-sizing:border-box;white-space:pre-wrap;line-height:1.12;text-align:center;text-shadow:0 1px 2px #000,0 -1px 2px #000;overflow-wrap:anywhere}#fallback{position:absolute;bottom:0;left:0;width:100%;overflow:hidden}#notes{position:absolute;bottom:0;left:0;width:100%;display:flex;flex-wrap:wrap;justify-content:center;align-content:center;gap:4px;box-sizing:border-box;padding:4px;transform-origin:bottom center}.note{position:relative;padding:2px 4px;border-radius:3px}</style></head>
+    <body><div id="stage"></div><div id="fallback"><div id="notes"></div></div><script>
     let track=null,lastTime=0,lastFooter=64;
     window.setTrack=value=>{track=value};
     const overlap=(a,b)=>a.x<b.x+b.w+4&&a.x+a.w+4>b.x&&a.y<b.y+b.h+4&&a.y+a.h+4>b.y;
     window.render=(time,footer=64)=>{
-      lastTime=time;lastFooter=footer;const stage=document.getElementById('stage'),band=document.getElementById('fallback');stage.replaceChildren();band.replaceChildren();window.bjornLayout=[];
+      lastTime=time;lastFooter=footer;const stage=document.getElementById('stage'),band=document.getElementById('notes'),footerBox=document.getElementById('fallback');stage.replaceChildren();band.replaceChildren();window.bjornLayout=[];
       if(!track)return;const W=innerWidth,H=innerHeight,area=H-footer,scale=Math.min(W/track.width,area/track.height);
       const R={x:(W-track.width*scale)/2,y:(area-track.height*scale)/2,w:track.width*scale,h:track.height*scale};
       const rect=b=>({x:R.x+b[0]*R.w,y:R.y+b[1]*R.h,w:b[2]*R.w,h:b[3]*R.h});
       const frame=track.frames.find(f=>f.start<=time&&f.end>time),avoid=(frame?.avoid||[]).map(rect);
-      avoid.push(rect([.15,.78,.7,.22]));const occupied=[];band.style.height=footer+'px';band.style.transform='';
+      avoid.push(rect([.15,.78,.7,.22]));const occupied=[];footerBox.style.height=footer+'px';band.style.transform='';
       for(const cue of track.cues.filter(c=>c.start<=time&&c.end>time)){
         const source=rect(cue.box),node=document.createElement('span');node.className='caption';node.textContent=cue.text;node.title=cue.original;
         node.style.fontFamily=['Arial','Georgia','Courier New','Trebuchet MS','Impact'].includes(cue.font)?cue.font:'Arial';
@@ -211,7 +211,7 @@ private enum VisualSubtitleHTML {
         if(chosen){node.style.left=(chosen.x+(w-measured.width)/2)+'px';node.style.top=(chosen.y+(h-measured.height)/2)+'px';node.style.transform='rotate('+angle+'deg)';occupied.push(chosen);window.bjornLayout.push({text:cue.text,box:chosen,source,fallback:false});}
         else{node.classList.add('note');node.style.width='auto';node.style.maxWidth='100%';node.style.fontSize='14px';const rgb=cue.color.match(/[0-9a-f]{2}/gi)?.map(v=>parseInt(v,16))||[255,255,255];node.style.backgroundColor=rgb.reduce((a,b)=>a+b,0)>380?'#222222':'#eeeeee';node.style.textShadow='none';band.append(node);window.bjornLayout.push({text:cue.text,source,fallback:true});}
       }
-      if(band.scrollHeight>footer)band.style.transform='scale('+Math.min(1,footer/band.scrollHeight)+')';
+      if(band.offsetHeight>footer)band.style.transform='scale('+(footer/band.offsetHeight)+')';
     };
     addEventListener('resize',()=>window.render(lastTime,lastFooter));
     </script></body></html>

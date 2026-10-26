@@ -365,7 +365,8 @@ def generate(video, target, source, model, ffmpeg, stopped, update):
     original_audio = next((stream for stream in audio_streams if stream.get('disposition', {}).get('original')), None)
     if len(audio_streams) > 1:
         if source != 'auto' and audio_stream is None: raise ValueError('Nenhuma trilha identificada com o idioma selecionado. Confira os idiomas das trilhas no vídeo.')
-        if source == 'auto' and original_audio is None and len({s.get('tags', {}).get('language') for s in audio_streams}) > 1:
+        languages = {(s.get('tags', {}).get('language') or 'und').lower() for s in audio_streams}
+        if source == 'auto' and original_audio is None and (len(languages) > 1 or 'und' in languages):
             raise ValueError('O vídeo tem dublagens e não identifica a trilha original. Selecione o idioma original antes de gerar legendas.')
     audio_stream = audio_stream or original_audio or next(iter(audio_streams), None)
     if audio_stream is None: raise ValueError('Vídeo sem áudio.')
