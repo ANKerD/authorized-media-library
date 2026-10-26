@@ -42,7 +42,7 @@ O export exige `testFlightInternalTestingOnly=true`. O fluxo não cria grupos ex
 
 [testflight_auth.py](../../distribution/testflight_auth.py) carrega uma chave de API fora do repositório e passa as credenciais ao `xcodebuild`, tanto no archive quanto no envio. O arquivo local de configuração fica em `Application Support/Bjorn Releases/app-store-connect.json`. A chave privada deve ter permissão `600`.
 
-**Configuração pendente:** o código suporta chave de API, mas a conta ainda depende de habilitação da API e instalação da chave. O upload sem Xcode não foi validado. Atualize este registro após concluir a configuração e comprovar o envio pelo LaunchAgent.
+A autenticação sem interface exige acesso à API na conta Apple e uma chave válida instalada neste Mac. A validação precisa comprovar um envio no contexto do LaunchAgent com o Xcode fechado. Uma compilação concluída não comprova autenticação.
 
 O script registra `UPLOAD_ACCEPTED` após sucesso do envio. Ainda não confirma automaticamente todo o processamento, a disponibilidade no grupo e a instalação no aparelho. A distribuição precisa do Mac disponível, sessão iniciada, internet e credenciais válidas.
 
