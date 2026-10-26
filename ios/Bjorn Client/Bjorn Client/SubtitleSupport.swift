@@ -34,8 +34,7 @@ struct SubtitleJobStatus: Decodable {
         switch (task, state) {
         case ("search", "queued"): "Busca de legendas na fila do servidor"
         case ("search", "processing"): "Buscando legendas no servidor…"
-        case ("search", "failed"): "Uma busca anterior falhou. Você pode gerar legendas com IA."
-        case ("search", "completed"): "Busca de legendas concluída"
+        case ("search", "failed"), ("search", "completed"): "Nenhuma geração em andamento"
         case (_, "queued"): "Na fila do servidor"
         case (_, "processing"): "Gerando no servidor…"
         case (_, "completed"): "Geração concluída"
@@ -159,6 +158,7 @@ struct SubtitleRequestView: View {
                 }
             }
         }
+        .tint(BjornDesign.accent)
         #if os(macOS)
         .formStyle(.grouped)
         .frame(minWidth: 560, minHeight: 540)
