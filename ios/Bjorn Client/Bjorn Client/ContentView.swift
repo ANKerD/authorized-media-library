@@ -489,6 +489,7 @@ struct ContentView: View {
             #if os(iOS)
             .toolbarBackground(Color(uiColor: .systemBackground), for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
+            .toolbar(showsConnectionStatusIcon || playingItem != nil ? .visible : .hidden, for: .navigationBar)
             .overlay(alignment: .leading) {
                 if !folderPath.isEmpty {
                     Color.clear
