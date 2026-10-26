@@ -1,0 +1,47 @@
+# Clientes iPhone e Mac Desktop
+
+[Visão geral](README.md)
+
+Os dois projetos compartilham SwiftUI, catálogo, downloads e reprodução. O Desktop tem um entry point próprio para Sparkle. AVPlayer executa a reprodução; a interface organiza Biblioteca, Player e Configurações.
+
+```mermaid
+flowchart LR
+    Discovery["Bonjour e servidores lembrados"] --> Cache["MediaCache"]
+    API["APIs dos servidores"] <--> Cache
+    Cache --> Metadata["Catálogo e índices em UserDefaults"]
+    Cache --> Files["Arquivos em AuthorizedMedia"]
+    UI["ContentView e fila"] <--> Cache
+    UI --> Player["AVPlayer"]
+    Files --> Player
+    API --> Player
+    Player --> AirPlay["HTTP local e HLS para AirPlay"]
+```
+
+## Responsabilidades
+
+- [ContentView.swift](../../ios/Bjorn%20Client/Bjorn%20Client/ContentView.swift) reúne navegação, pesquisa, configurações, fila e controles de reprodução.
+- [MediaCache.swift](../../ios/Bjorn%20Client/Bjorn%20Client/MediaCache.swift) reúne descoberta, rotas, catálogos, downloads, progresso e patches de legendas.
+- [SubtitleSupport.swift](../../ios/Bjorn%20Client/Bjorn%20Client/SubtitleSupport.swift) contém o formulário de geração e o HTML de tradução visual.
+- [BjornDesktopApp.swift](../../ios/Bjorn%20Desktop/Bjorn%20Desktop/BjornDesktopApp.swift) inicializa o cliente macOS e Sparkle.
+
+`ContentView` e `MediaCache` concentram responsabilidades de vários fluxos. A implementação ainda não separa completamente interface, reprodução e sincronização.
+
+## Sincronização e armazenamento
+
+O cliente reúne catálogos por identidade de servidor e guarda endereços para reconexão. Consulta mudanças enquanto está ativo e ao voltar ao foreground. A pesquisa usa o catálogo local.
+
+Os arquivos ficam em Application Support, no diretório `AuthorizedMedia`. Índices e preferências ficam em UserDefaults. A restauração reconstrói caminhos quando o container muda após uma atualização do iOS. Os downloads ficam excluídos do backup do sistema.
+
+URLSession usa sessões distintas para Wi-Fi e dados móveis, com transferências em background no dispositivo e até seis downloads simultâneos. O cliente valida resposta e tamanho antes de registrar o arquivo. A cota não provoca remoção automática.
+
+## Reprodução e integrações
+
+O player prefere um arquivo local válido e usa streaming quando necessário. Progresso local pendente é enviado depois da reconexão. A fila fica em memória; anterior e próximo percorrem mídias, inclusive pelos comandos da tela bloqueada.
+
+O menu de legenda contém a solicitação de geração. Áudio usa um menu separado. [Legendas](subtitles.md) descreve os trabalhos no servidor e a camada HTML.
+
+No iOS, [SharedImports.swift](../../ios/Bjorn%20Client/Bjorn%20Client/SharedImports.swift) e a [Share Extension](../../ios/Bjorn%20Share/ShareViewController.swift) guardam links pendentes no Keychain compartilhado. O app principal remove o pedido após o servidor confirmar o recebimento.
+
+[AirPlayFileServer.swift](../../ios/Bjorn%20Client/Bjorn%20Client/AirPlayFileServer.swift) serve arquivos locais por FlyingFox. [AirPlaySpeedAsset.swift](../../ios/Bjorn%20Client/Bjorn%20Client/AirPlaySpeedAsset.swift) gera HLS retimado sob demanda com AVFoundation. A TV precisa alcançar o aparelho pela LAN. A seleção de rede pressupõe IPv4 em `en0`; o overlay HTML não acompanha AirPlay.
+
+As sessões background não garantem, por si só, retomada em toda situação de encerramento pelo sistema. O funcionamento físico e a recuperação precisam ser verificados no dispositivo. Veja o [guia iOS](../../ios/README.md).

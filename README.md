@@ -6,9 +6,14 @@ Os arquivos ficam no computador que executa o Bjorn Server. Na mesma rede, o cli
 
 ## Arquitetura
 
-```text
-mesma rede: iPhone ── Bonjour/mDNS ──> Bjorn Server ──> pasta de mídia
-outra rede: iPhone ── Tailscale ──> Bjorn Server ──> pasta de mídia
+Veja a [visão geral e a documentação de cada componente](docs/architecture/README.md).
+A documentação acompanha as mudanças de arquitetura no mesmo commit.
+
+```mermaid
+flowchart LR
+    Clients["Clientes Bjorn"] <-->|"HTTP por rede local ou Tailscale"| Server["Bjorn Server"]
+    Server --> Library["Biblioteca no disco e SQLite"]
+    Clients --> Offline["Arquivos locais para uso offline"]
 ```
 
 O Bjorn Server pausa transferências em conexões que o macOS classifica como caras (como Personal Hotspot), em Modo de Economia de Dados ou sem conexão disponível. Downloads ativos aguardam uma rede liberada; pedidos pendentes permanecem na fila. Isso também bloqueia o envio de mídia aos clientes e novas atualizações do servidor. A detecção depende da classificação do macOS: para hotspots não reconhecidos, ative o Modo de Economia de Dados nessa rede. Use o app nativo para iniciar o daemon; sem o monitor de rede ativo, o daemon macOS mantém as transferências bloqueadas.
@@ -43,7 +48,7 @@ Use o [guia Tailscale](bjorn-server/TAILSCALE.md). Não há relay permanente nem
 
 ## Bjorn Client (iOS)
 
-Na rede local o app encontra os servidores por Bonjour. Em **Configurações → Acesso remoto**, informe seus endereços Tailscale, um por linha. Mobile e Desktop compartilham a camada de rede; ambos preservam catálogo e downloads offline. O diretório [`ios/`](ios/README.md) descreve as limitações de tarefas em background.
+Na rede local o app encontra os servidores por Bonjour. Em **Configurações → Servidores**, adicione o endereço Tailscale de cada servidor remoto. Mobile e Desktop compartilham a camada de rede; ambos preservam catálogo e downloads offline. O diretório [`ios/`](ios/README.md) descreve as limitações de tarefas em background.
 
 ## TV e Steam Deck
 

@@ -1,0 +1,49 @@
+# Bjorn Server
+
+[Visão geral](README.md)
+
+O servidor macOS combina um aplicativo SwiftUI com processos Python. O aplicativo mantém a autorização da biblioteca, instala o runtime e monitora a rede. O daemon administra trabalhos e supervisiona a API de mídia com reinício após falhas.
+
+```mermaid
+flowchart LR
+    Launch["LaunchAgent do usuário"] --> Native["Processo nativo e bookmark"]
+    Native --> Daemon["Daemon Python: localhost 8082"]
+    Native --> Network["NWPathMonitor"]
+    Network --> Guard["Bloqueio de transferências"]
+    Daemon --> API["API de mídia: 8081"]
+    API --> Guard
+    API --> Library["Pasta de mídia e SQLite"]
+    Daemon --> Workers["yt-dlp, aria2c e FFmpeg"]
+    Workers --> Library
+```
+
+## Processos e dados
+
+| Parte | Código | Estado |
+|---|---|---|
+| Aplicativo e wrapper nativo | [BjornServerApp.swift](../../bjorn-server/Bjorn%20Server/Bjorn%20Server/BjornServerApp.swift), [ContentView.swift](../../bjorn-server/Bjorn%20Server/Bjorn%20Server/ContentView.swift) | Configuração, bookmark e monitor de rede |
+| Daemon administrativo | [daemon.py](../../bjorn-server/daemon.py) | Filas, processos e normalização |
+| API e catálogo | [core.py](../../bjorn-server/core.py) | Arquivos, revisões, sincronização e HLS |
+| Inicialização | [install-daemon.sh](../../bjorn-server/install-daemon.sh) | LaunchAgent na sessão do usuário |
+
+O runtime pode ser substituído na atualização. `settings.json` e `library.bookmark` ficam em Application Support, fora dele. O checkout de desenvolvimento pode usar um runtime em `dist`; o app distribuído usa Application Support.
+
+Na raiz da biblioteca, `.bjorn-sync.sqlite3` usa WAL e guarda `media_identity`, `playback_progress`, `device_downloads`, `shared_imports` e `subtitle_jobs`. Arquivos JSON guardam ordenação e tipos das pastas. Diretórios ocultos preservam originais e caches de processamento, HLS e tradução visual. A varredura recursiva monta o catálogo e ignora caminhos ocultos.
+
+## Entrada e preparação de mídia
+
+`POST /api/import` encaminha o pedido ao daemon. Importações compartilhadas persistem em SQLite, com deduplicação, tentativas limitadas e espera entre falhas. O trabalhador baixa para a biblioteca e propaga mudanças pelo catálogo.
+
+`yt-dlp` tenta URLs HTTP e HTTPS, com tratamento específico para YouTube e extratores genéricos. Google Drive depende do acesso ao link e do extrator; não há integração OAuth dedicada. Cookies de um perfil Chrome configurado podem fornecer uma sessão. Torrents usam `aria2c` em um fluxo separado.
+
+Quando o download falha, Ollama pode escolher entre URLs de mídia extraídas de uma quantidade limitada do HTML. O fallback não executa código proposto pelo modelo e não garante suporte a qualquer site.
+
+FFprobe identifica as faixas. FFmpeg reaproveita codecs compatíveis e converte quando necessário. A saída temporária fica na mesma unidade; validações de duração, faixas e decodificação antecedem a publicação atômica. O original permanece em `.bjorn-originals`. Faixas incompatíveis que seriam descartadas exigem tratamento manual.
+
+## Disponibilidade e rede
+
+O LaunchAgent depende da sessão do usuário. Importações compartilhadas e trabalhos de legenda sobrevivem a reinícios; nem todo estado administrativo ou tarefa temporária é persistido.
+
+O monitor nativo sinaliza conexões caras, restritas ou indisponíveis. Sem sinal recente, o daemon macOS bloqueia transferências por precaução. A política depende da classificação do macOS e também bloqueia entregas na LAN. Não há coleta geral de todos os caches e originais.
+
+Guias operacionais: [README principal](../../README.md), [acesso por Tailscale](../../bjorn-server/TAILSCALE.md) e [legendas](subtitles.md).

@@ -1,0 +1,62 @@
+# Arquitetura do Bjorn
+
+O Bjorn reúne bibliotecas de servidores independentes e mantém downloads nos clientes para reprodução offline. Cada servidor controla seus próprios arquivos. Os servidores não replicam bibliotecas entre si.
+
+Os clientes acessam o servidor diretamente pela rede local ou pelo Tailscale. O GCP hospeda a distribuição dos aplicativos e não participa do streaming. O antigo backend Cloud Run e Firebase não fazem parte do runtime atual.
+
+```mermaid
+flowchart TB
+    Apple["iPhone e Mac Desktop"] <-->|"Catálogo, mídia e sincronização"| API["API de cada Bjorn Server"]
+    Deck["Steam Deck"] <--> API
+    TV["Fire TV"] <--> API
+    Chrome["Extensão Chrome"] -->|"Importação de URLs"| API
+    API --> Disk["Biblioteca e SQLite"]
+    API --> Jobs["Downloads, conversão e legendas"]
+    Jobs --> Disk
+    Apple --> Cache["Arquivos locais em cada cliente"]
+    Deck --> Cache
+    TV --> Cache
+    Release["Scripts de publicação neste Mac"] --> GCP["GCP Storage: instaladores e feeds"]
+    Release --> TF["TestFlight interno"]
+    GCP -.-> Apple
+    GCP -.-> Deck
+    GCP -.-> TV
+    GCP -.-> Chrome
+    TF -.-> Apple
+```
+
+## Componentes
+
+| Componente | Responsabilidade | Documentação |
+|---|---|---|
+| Bjorn Server | Biblioteca, API, trabalhos e controle da rede | [Servidor](server.md) |
+| Clientes Apple | Interface compartilhada, downloads e AVPlayer | [iPhone e Mac](apple-clients.md) |
+| Bjorn Deck | Cliente Electron para Linux e Steam Deck | [Deck](deck.md) |
+| Bjorn Fire TV | Cliente Android com controle remoto | [Fire TV](fire-tv.md) |
+| Extensão Chrome | Envio de links para importação | [Chrome](chrome-extension.md) |
+| Legendas | Busca, transcrição, tradução e apresentação visual | [Legendas](subtitles.md) |
+| Distribuição | Builds, instaladores, atualizações e agendamento | [Distribuição](distribution.md) |
+
+## Descoberta e comunicação
+
+Bonjour anuncia `_bjorn._tcp.local.` na rede local. Os clientes associam endereços à identidade retornada pelo servidor e lembram rotas para novas tentativas. Endereços manuais permitem acesso por Tailscale. A conexão persistente significa cadastro e reconexão, sem um socket permanente.
+
+A API de mídia usa TCP `8081`; a administração usa `127.0.0.1:8082`. Os contratos estão em [core.py](../../bjorn-server/core.py) e [daemon.py](../../bjorn-server/daemon.py). A busca da biblioteca nos clientes Apple opera sobre os catálogos já recebidos.
+
+## Persistência e offline
+
+Os arquivos do servidor definem o conteúdo da biblioteca. SQLite guarda identidades, progresso, downloads desejados por dispositivo, importações e trabalhos de legenda. Cada cliente preserva seu catálogo e os arquivos baixados.
+
+O cliente reproduz o arquivo local quando disponível e sincroniza progresso pendente ao reconectar. O progresso do servidor é compartilhado por mídia, sem perfis independentes de pessoas. As listas de downloads usam identificação por dispositivo.
+
+O filtro de servidores em Configurações controla a apresentação da biblioteca, sem desconectar servidores ou apagar downloads. A seleção desse filtro no cliente Apple ainda não persiste entre reinicializações.
+
+## Fronteiras e limitações
+
+- A API de mídia não tem autenticação por usuário, autorização por pasta ou TLS próprio. A rede e as regras externas do Tailscale delimitam o acesso.
+- URLs de importação podem apontar para destinos internos. O catálogo ainda não verifica completamente a contenção de arquivos apontados por links simbólicos.
+- Clientes Apple, Deck e Fire TV têm implementações e recursos parcialmente diferentes.
+- O runtime preserva dados fora dos bundles, mas a abertura no iOS também depende da validade da distribuição e da assinatura.
+- Código compilado, upload aceito, build disponível e atualização instalada são estados distintos. Esta documentação não certifica versões instaladas.
+
+As páginas descrevem o código atual. Os guias operacionais existentes continuam responsáveis pelos passos de instalação e configuração. A regra de manutenção está em [AGENTS.md](../../AGENTS.md).
