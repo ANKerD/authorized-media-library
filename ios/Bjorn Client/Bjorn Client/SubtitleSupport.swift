@@ -41,57 +41,75 @@ struct SubtitleJobStatus: Decodable {
     }
 }
 
+private enum SubtitleTargetLanguage: String, CaseIterable, Identifiable {
+    case portuguese = "pt", english = "en", french = "fr", german = "de", other
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .portuguese: "Português"
+        case .english: "Inglês"
+        case .french: "Francês"
+        case .german: "Alemão"
+        case .other: "Outro"
+        }
+    }
+}
+
 struct SubtitleRequestView: View {
     @ObservedObject var cache: MediaCache
     let item: MediaItem
     @Environment(\.dismiss) private var dismiss
-    @State private var target = "pt"
+    @State private var target = SubtitleTargetLanguage.portuguese
+    @State private var customTarget = ""
     @State private var source = "auto"
     @State private var mode = "both"
     @State private var job = SubtitleJobStatus()
     @State private var error: String?
     @State private var submitting = false
     @AppStorage("preferred-subtitle-language") private var preferredLanguage = "pt-BR"
+    private var requestedTarget: String {
+        target == .other ? customTarget.trimmingCharacters(in: .whitespacesAndNewlines) : target.rawValue
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section { Text(item.title).font(.headline) }
-                Section("Gerar") {
+                Section("Idioma da legenda") {
+                    Picker("Idioma", selection: $target) {
+                        ForEach(SubtitleTargetLanguage.allCases) { language in
+                            Text(language.title).tag(language)
+                        }
+                    }
+                    if target == .other {
+                        TextField("Outro idioma", text: $customTarget, prompt: Text("Ex.: espanhol ou japonês"))
+                            .autocorrectionDisabled()
+                    }
+                }
+                Section("Geração") {
                     Picker("Conteúdo", selection: $mode) {
                         Text("Falas e textos na imagem").tag("both")
                         Text("Somente falas").tag("dialogue")
                         Text("Somente textos na imagem").tag("visual")
                     }
-                    Picker("Traduzir para", selection: $target) {
-                        Text("Português").tag("pt")
-                        Text("English").tag("en")
-                    }
                     if mode != "visual" {
                         Picker("Idioma do áudio original", selection: $source) {
                             Text("Automático").tag("auto")
-                            Text("English").tag("en")
                             Text("Português").tag("pt")
-                            Text("Français").tag("fr")
-                            Text("日本語").tag("ja")
-                            Text("中文").tag("zh")
-                            Text("한국어").tag("ko")
+                            Text("Inglês").tag("en")
+                            Text("Francês").tag("fr")
+                            Text("Alemão").tag("de")
+                            Text("Espanhol").tag("es")
+                            Text("Tailandês").tag("th")
+                            Text("Japonês").tag("ja")
+                            Text("Chinês").tag("zh")
+                            Text("Coreano").tag("ko")
                         }
                         Text("Se o vídeo tiver várias dublagens, selecione o idioma original.").font(.footnote).foregroundStyle(.secondary)
                     }
                     if mode != "dialogue" {
                         Text("Os textos traduzidos aparecem próximos ao original, evitando textos e pessoas detectadas. Quando não há espaço, usam uma faixa fora da imagem.").font(.footnote).foregroundStyle(.secondary)
                     }
-                    Button(submitting ? "Enviando…" : "Solicitar geração") {
-                        submitting = true; error = nil
-                        Task {
-                            do {
-                                try await cache.requestSubtitles(for: item, target: target, source: source, mode: mode)
-                                job = try await cache.subtitleStatus(for: item)
-                            } catch { self.error = error.localizedDescription }
-                            submitting = false
-                        }
-                    }.disabled(submitting || ["queued", "processing"].contains(job.state) || cache.connection == .offline)
                 }
                 Section("Estado") {
                     if ["queued", "processing"].contains(job.state) { ProgressView() }
@@ -101,16 +119,33 @@ struct SubtitleRequestView: View {
                     Text("A geração continua no servidor ao fechar esta tela. Textos na imagem: Beta.").font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle("Gerar legendas")
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("OK") { dismiss() } } }
+            .navigationTitle("Gerar legenda com IA")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(["queued", "processing", "completed"].contains(job.state) ? "Fechar" : "Cancelar") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(submitting ? "Enviando…" : "Gerar") {
+                        submitting = true; error = nil
+                        Task {
+                            do {
+                                try await cache.requestSubtitles(for: item, target: requestedTarget, source: source, mode: mode)
+                                job = try await cache.subtitleStatus(for: item)
+                            } catch { self.error = error.localizedDescription }
+                            submitting = false
+                        }
+                    }
+                    .disabled(submitting || requestedTarget.isEmpty || ["queued", "processing"].contains(job.state) || cache.connection == .offline)
+                }
+            }
             .task {
                 while !Task.isCancelled {
                     do {
                         let previous = job.state
                         job = try await cache.subtitleStatus(for: item)
-                        if job.state == "completed", previous != "completed" {
-                            preferredLanguage = job.target == "en" ? "en" : "pt-BR"
-                            _ = await cache.visualSubtitles(for: item, language: job.target.isEmpty ? target : job.target, refresh: true)
+                        if job.state == "completed", previous != "completed", job.target.range(of: "^[a-z]{2,3}$", options: .regularExpression) != nil {
+                            preferredLanguage = job.target == "pt" ? "pt-BR" : job.target
+                            _ = await cache.visualSubtitles(for: item, language: job.target, refresh: true)
                         }
                     } catch { if cache.connection != .offline { self.error = error.localizedDescription } }
                     try? await Task.sleep(for: .seconds(3))

@@ -69,8 +69,8 @@ class LibraryPathInput(BaseModel):
 
 
 class SubtitleGenerationInput(LibraryPathInput):
-    target: Literal['pt', 'en'] = 'pt'
-    source: Literal['auto', 'en', 'pt', 'fr', 'ja', 'zh', 'ko'] = 'auto'
+    target: str = Field(default='pt', min_length=2, max_length=80)
+    source: Literal['auto', 'en', 'pt', 'fr', 'de', 'es', 'th', 'ja', 'zh', 'ko'] = 'auto'
     mode: Literal['dialogue', 'visual', 'both'] = 'dialogue'
 
 
@@ -218,6 +218,7 @@ class BjornDaemon:
                         db.execute("UPDATE subtitle_jobs SET state='failed',error=?,requested=0 WHERE path=?", (str(failure), relative))
 
     def request_subtitles(self, raw, task='search', target='pt', source='auto'):
+        if task != 'search': target = subtitles.resolve_language(target).language
         root = self.root_path()
         relative = self.relative_path(raw)
         video = (root / relative).resolve()

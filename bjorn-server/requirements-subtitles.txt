@@ -3,4 +3,5 @@ ffsubsync==0.5.1
 pysubs2==1.8.1
 srt==3.5.3
 faster-whisper==1.2.1
+langcodes[data]==3.5.1
 pyobjc-framework-Vision==12.2.2; sys_platform == 'darwin'

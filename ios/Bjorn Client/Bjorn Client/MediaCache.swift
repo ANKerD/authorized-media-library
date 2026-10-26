@@ -430,7 +430,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     func visualSubtitles(for item: MediaItem, language: String, refresh: Bool = false) async -> VisualSubtitleTrack? {
-        guard ["pt", "en"].contains(language), let local = try? cacheDirectory().appendingPathComponent(item.id + ".visual." + language + ".json") else { return nil }
+        guard language.range(of: "^[a-z]{2,3}$", options: .regularExpression) != nil, let local = try? cacheDirectory().appendingPathComponent(item.id + ".visual." + language + ".json") else { return nil }
         let key = item.id + ":" + language
         let current = items.first(where: { $0.id == item.id }) ?? item
         let revision = localURL(for: current) == nil ? current.revision : files.first(where: { $0.id == current.id })?.revision ?? current.revision

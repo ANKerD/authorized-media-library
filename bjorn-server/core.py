@@ -432,10 +432,11 @@ def create_app(settings: Settings) -> FastAPI:
             content_type = {".epub": "application/epub+zip", ".cbz": "application/vnd.comicbook+zip", ".cbr": "application/x-cbr"}.get(path.suffix.lower(), mimetypes.guess_type(path.name)[0] or "application/octet-stream")
             stat = path.stat()
             media.append({"id": identities[path], "server_id": node_id, "title": path.stem, "content_type": content_type, "folder_id": folder_id, "folder": str(folder), "sort_key": str(relative), "size": stat.st_size, "revision": f'{stat.st_ino}:{stat.st_size}:{stat.st_mtime_ns}', "path": path, "hidden": path.stem == "__thumb__" and content_type.startswith("image/")})
+        from subtitles import visual_languages
         for item in media:
             item["processing_state"] = media_processing(settings.root, item["path"])
             if item['content_type'].startswith('video/'):
-                item['visual_languages'] = [language for language in ('pt', 'en') if (item['path'].parent / '.bjorn-visual' / (item['path'].name + '.' + language + '.json')).is_file()]
+                item['visual_languages'] = visual_languages(item['path'])
         thumbnails = {item["folder"]: item["id"] for item in media if item["hidden"]}
         for item in media:
             if item["content_type"].startswith(("audio/", "video/")): item["thumbnail_id"] = thumbnails.get(item["folder"])
@@ -507,8 +508,8 @@ def create_app(settings: Settings) -> FastAPI:
         return FileResponse(patch, media_type='application/json', headers={'Content-Encoding': 'gzip', 'Cache-Control': 'no-store'})
 
     class SubtitleRequest(BaseModel):
-        target: str = Field(default='pt', pattern=r'^(pt|en)$')
-        source: str = Field(default='auto', pattern=r'^(auto|en|pt|fr|ja|zh|ko)$')
+        target: str = Field(default='pt', min_length=2, max_length=80)
+        source: str = Field(default='auto', pattern=r'^(auto|en|pt|fr|de|es|th|ja|zh|ko)$')
         mode: str = Field(default='both', pattern=r'^(dialogue|visual|both)$')
 
     def subtitle_media(media_id):

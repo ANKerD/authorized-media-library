@@ -224,9 +224,12 @@ struct ContentView: View {
     @State private var selectedTab = 0
     @State private var subtitleRequest: MediaItem?
     @State private var showVisualText = true
+    private var visualSubtitleLanguage: String {
+        preferredSubtitleLanguage.split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map { $0.lowercased() } ?? ""
+    }
     private var visualTrack: VisualSubtitleTrack? {
         guard let item = playingItem else { return nil }
-        return cache.visualTracks[item.id + ":" + (preferredSubtitleLanguage.hasPrefix("en") ? "en" : "pt")]
+        return cache.visualTracks[item.id + ":" + visualSubtitleLanguage]
     }
     @State private var confirmsCellularSync = false
     @State private var showsQuotaPicker = false
@@ -301,7 +304,7 @@ struct ContentView: View {
         }
         .sheet(item: $subtitleRequest) { item in SubtitleRequestView(cache: cache, item: item) }
         .task(id: "\(playingItem?.id ?? "")|\(preferredSubtitleLanguage)|\(cache.connection)") {
-            if let item = playingItem { _ = await cache.visualSubtitles(for: item, language: preferredSubtitleLanguage.hasPrefix("en") ? "en" : "pt") }
+            if let item = playingItem { _ = await cache.visualSubtitles(for: item, language: visualSubtitleLanguage) }
         }
         .task(id: "\(apiBase)|\(privateURLs)|\(importServerID)") {
             while !Task.isCancelled {
@@ -333,6 +336,10 @@ struct ContentView: View {
             guard let changed = notification.object as? AVPlayer, changed === player else { return }
             tracePlayback("rate changed", player: changed)
             if isAirPlaySpeedLimited, changed.rate > 2 { setSpeed(2, changed) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.mediaSelectionDidChangeNotification)) { notification in
+            guard let item = notification.object as? AVPlayerItem, player?.currentItem === item else { return }
+            updateMediaTrackSelection(item)
         }
         .onChange(of: cache.downloads) { _ in
             useDownloadedPlaybackIfAvailable()
@@ -813,10 +820,8 @@ struct ContentView: View {
                 HStack(alignment: .top) {
                     Text(item.title).font(.title3.weight(.semibold)).lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    mediaTracksButton(player)
-                    if item.content_type.hasPrefix("video/") {
-                        subtitleButton(item).labelStyle(.iconOnly)
-                    }
+                    audioTracksButton(player)
+                    if item.content_type.hasPrefix("video/") { subtitlesButton(player, item) }
                 }
             }
             speedControls(player)
@@ -824,8 +829,8 @@ struct ContentView: View {
     }
 
     private func subtitleButton(_ item: MediaItem) -> some View {
-        Button { subtitleRequest = item } label: { Label("Gerar legendas", systemImage: "captions.bubble") }
-            .accessibilityLabel("Gerar legendas para \(item.title)")
+        Button { subtitleRequest = item } label: { Label("Gerar legenda com IA", systemImage: "sparkles") }
+            .accessibilityLabel("Gerar legenda com IA para \(item.title)")
     }
 
     private func landscapePlayer(_ player: AVPlayer) -> some View {
@@ -854,8 +859,9 @@ struct ContentView: View {
                     if searchQuery.isEmpty {
                         HStack(spacing: 12) {
                             Spacer()
-                            if let item = playingItem, item.content_type.hasPrefix("video/") { subtitleButton(item).labelStyle(.iconOnly) }
-                            mediaTracksButton(player); airPlayButton(player).environment(\.colorScheme, .dark); playlistButton(); speedButton()
+                            audioTracksButton(player)
+                            if let item = playingItem, item.content_type.hasPrefix("video/") { subtitlesButton(player, item) }
+                            airPlayButton(player).environment(\.colorScheme, .dark); playlistButton(); speedButton()
                         }
                         Spacer()
                         Button { togglePlayback(); showLandscapeControls() } label: {
@@ -895,7 +901,12 @@ struct ContentView: View {
                 VStack(spacing: 16) {
                     searchBar
                     if searchQuery.isEmpty {
-                        HStack { Spacer(); playlistButton(); speedButton() }
+                        HStack {
+                            Spacer()
+                            audioTracksButton(player)
+                            if let item = playingItem, item.content_type.hasPrefix("video/") { subtitlesButton(player, item) }
+                            playlistButton(); speedButton()
+                        }
                     } else {
                         List { searchResults }
                             .listStyle(.plain)
@@ -967,53 +978,61 @@ struct ContentView: View {
         }
     }
 
-    @ViewBuilder private func mediaTracksButton(_ player: AVPlayer) -> some View {
-        if let item = player.currentItem, audioTrackGroup != nil || subtitleTrackGroup != nil {
-            Menu {
-                if let group = audioTrackGroup {
-                    Section("Áudio") {
-                    Picker("Áudio", selection: Binding(get: { audioTrackIndex }, set: { index in
-                        guard player.currentItem === item, group.options.indices.contains(index) else { return }
-                        let option = group.options[index]
-                        item.select(option, in: group)
-                        audioTrackIndex = index
-                        preferredAudioLanguage = mediaTrackLabels[option]?.language ?? ""
-                        showLandscapeControls()
-                    })) {
-                        ForEach(group.options.indices, id: \.self) { index in
-                            Text(mediaTrackLabels[group.options[index]]?.name ?? group.options[index].displayName).tag(index)
-                        }
-                    }
-                    .pickerStyle(.inline)
+    private func audioTracksButton(_ player: AVPlayer) -> some View {
+        Menu {
+            if let item = player.currentItem, let group = audioTrackGroup, !group.options.isEmpty {
+                Picker("Trilha de áudio", selection: Binding(get: { audioTrackIndex }, set: { index in
+                    guard player.currentItem === item, group.options.indices.contains(index) else { return }
+                    let option = group.options[index]
+                    item.select(option, in: group)
+                    audioTrackIndex = index
+                    preferredAudioLanguage = mediaTrackLabels[option]?.language ?? ""
+                    showLandscapeControls()
+                })) {
+                    ForEach(group.options.indices, id: \.self) { index in
+                        Text(mediaTrackLabels[group.options[index]]?.name ?? group.options[index].displayName).tag(index)
                     }
                 }
-                if let group = subtitleTrackGroup {
-                    Section("Legendas") {
-                    Picker("Legendas", selection: Binding(get: { subtitleTrackIndex }, set: { index in
-                        guard player.currentItem === item else { return }
-                        let option = group.options.indices.contains(index) ? group.options[index] : nil
-                        item.select(option, in: group)
-                        subtitleTrackIndex = index
-                        preferredSubtitleLanguage = option.flatMap { mediaTrackLabels[$0]?.language } ?? ""
-                        showLandscapeControls()
-                    })) {
-                        Text("Desativadas").tag(-1)
-                        ForEach(group.options.indices, id: \.self) { index in
-                            Text(mediaTrackLabels[group.options[index]]?.name ?? group.options[index].displayName).tag(index)
-                        }
-                    }
-                    .pickerStyle(.inline)
-                    }
-                }
-            } label: {
-                Image(systemName: "captions.bubble").frame(width: 44, height: 44)
+                .pickerStyle(.inline)
+            } else {
+                Text("Nenhuma trilha de áudio disponível")
             }
-            .accessibilityLabel("Áudio e legendas")
-            .simultaneousGesture(TapGesture().onEnded { keepLandscapeControlsVisible() })
-            .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.mediaSelectionDidChangeNotification, object: item)) { _ in
-                updateMediaTrackSelection(item)
-            }
+        } label: {
+            Image(systemName: "speaker.wave.2").frame(width: BjornDesign.actionSize, height: BjornDesign.actionSize)
         }
+        .accessibilityLabel("Trilha de áudio")
+        .disabled(audioTrackGroup?.options.isEmpty ?? true)
+        .simultaneousGesture(TapGesture().onEnded { keepLandscapeControlsVisible() })
+    }
+
+    private func subtitlesButton(_ player: AVPlayer, _ media: MediaItem) -> some View {
+        Menu {
+            if let item = player.currentItem, let group = subtitleTrackGroup, !group.options.isEmpty {
+                Picker("Legendas", selection: Binding(get: { subtitleTrackIndex }, set: { index in
+                    guard player.currentItem === item else { return }
+                    let option = group.options.indices.contains(index) ? group.options[index] : nil
+                    item.select(option, in: group)
+                    subtitleTrackIndex = index
+                    preferredSubtitleLanguage = option.flatMap { mediaTrackLabels[$0]?.language } ?? ""
+                    showLandscapeControls()
+                })) {
+                    Text("Desativadas").tag(-1)
+                    ForEach(group.options.indices, id: \.self) { index in
+                        Text(mediaTrackLabels[group.options[index]]?.name ?? group.options[index].displayName).tag(index)
+                    }
+                }
+                .pickerStyle(.inline)
+            } else {
+                Text("Sem legendas embutidas")
+            }
+            if visualTrack != nil { Toggle("Textos traduzidos na imagem", isOn: $showVisualText) }
+            Divider()
+            subtitleButton(media)
+        } label: {
+            Image(systemName: "captions.bubble").frame(width: BjornDesign.actionSize, height: BjornDesign.actionSize)
+        }
+        .accessibilityLabel("Legendas")
+        .simultaneousGesture(TapGesture().onEnded { keepLandscapeControlsVisible() })
     }
 
     private func loadMediaTracks(_ item: AVPlayerItem) async {
@@ -1080,7 +1099,6 @@ struct ContentView: View {
                     if !searchQuery.isEmpty { searchResults }
                     else {
                         if let player, let item = playingItem { playerSection(player, item) }
-                        if visualTrack != nil { Toggle("Traduções dos textos na imagem", isOn: $showVisualText) }
                         Text("Fila atual").font(.headline)
                         queueRows
                     }
