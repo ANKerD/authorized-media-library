@@ -469,15 +469,6 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 searchBar.padding(.horizontal).padding(.vertical, 8)
                 List {
-                    if cache.serverIDs.count > 1 {
-                        Picker("Servidor", selection: $selectedServerID) {
-                            Text("Todos os servidores").tag("")
-                            ForEach(cache.serverIDs, id: \.self) { id in
-                                Text(cache.serverNames[id] ?? id).tag(id)
-                            }
-                        }
-                        .onChange(of: selectedServerID) { _, _ in folderPath.removeAll() }
-                    }
                     if searchQuery.isEmpty && !folderPath.isEmpty { breadcrumb }
                     let folderID = folderPath.last?.id
                     let folders = searchQuery.isEmpty ? cache.folders.filter { $0.parent_id == folderID && (selectedServerID.isEmpty || $0.server_id == selectedServerID) } : matchingSearchFolders
@@ -620,6 +611,15 @@ struct ContentView: View {
                     #endif
                 }
                 Section("Servidores") {
+                    if cache.serverIDs.count > 1 {
+                        Picker("Exibir na biblioteca", selection: $selectedServerID) {
+                            Text("Todos os servidores").tag("")
+                            ForEach(cache.serverIDs, id: \.self) { id in
+                                Text(cache.serverNames[id] ?? id).tag(id)
+                            }
+                        }
+                        .onChange(of: selectedServerID) { _, _ in folderPath.removeAll() }
+                    }
                     Text("Servidores da rede são descobertos e salvos automaticamente. O app tenta reconectar ao abrir novamente.").font(.footnote).foregroundStyle(.secondary)
                     ForEach(serverEndpoints, id: \.self) { endpoint in
                         Text(endpoint).font(.footnote).textSelection(.enabled)
