@@ -65,3 +65,8 @@ O fallback não executa código ou comandos sugeridos pelo modelo, não instala 
 e preserva arquivos existentes. Só marca como concluído se todas as mídias selecionadas
 forem baixadas; falhas continuam visíveis na fila. Sem Ollama disponível, mantém o erro
 original. Páginas que exigem JavaScript ou autenticação podem continuar sem download.
+
+## Licença
+
+O código do Bjorn está sob a [licença MIT](LICENSE). Componentes de terceiros
+mantêm suas próprias licenças; veja [distribution/THIRD-PARTY.txt](distribution/THIRD-PARTY.txt).

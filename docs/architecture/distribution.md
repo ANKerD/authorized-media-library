@@ -22,7 +22,9 @@ flowchart LR
 
 ## Artefatos e identidade
 
-[release.py](../../distribution/release.py) compila DMGs Mac, AppImage Deck, APK Fire TV, ZIP Chrome e um archive iOS sem assinatura de distribuição. Publica binários versionados antes dos feeds e da página. Arquivos publicados em caminhos imutáveis só podem ser reutilizados com bytes idênticos.
+[release.py](../../distribution/release.py) compila DMGs Mac, AppImage Deck, APK Fire TV, ZIP Chrome, snapshot do código-fonte e um archive iOS sem assinatura de distribuição. Publica artefatos versionados antes dos feeds e da página. O snapshot é um `git archive` sem metadados Git; `source.json` aponta para o ZIP sob licença MIT. Arquivos publicados em caminhos imutáveis só podem ser reutilizados com bytes idênticos.
+
+O projeto e o bucket de releases estão definidos no script. A conta GCP e o ID de faturamento ficam no arquivo local `~/Library/Application Support/Bjorn Releases/release-config.json`; o modelo versionado não contém dados de conta.
 
 [package-mac.sh](../../distribution/package-mac.sh) embute o runtime do servidor e assina com Developer ID estável. Configurações, bookmarks e mídias ficam fora do bundle. Preservar bundle IDs, equipe, grupos de Keychain e chaves de atualização é necessário para manter a identidade das instalações.
 

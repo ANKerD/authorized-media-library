@@ -5,7 +5,7 @@ Bonjour atende a rede local. Fora dela, os clientes tentam os endereços privado
 ## Configurar
 
 1. Instale Tailscale no Mac, iPhone/iPad e Deck e faça login. No Deck, siga a instalação Linux oficial e habilite `tailscaled` no boot. O daemon Bjorn inicia no login do macOS; o Mac precisa permanecer ligado e sem suspensão para servir mídia.
-2. Habilite MagicDNS no Tailscale e consulte o nome do servidor em `tailscale status`. Use o nome curto, por exemplo `http://nome-do-mac:8081`, em **Configurações → Acesso remoto** no Mobile/Desktop ou **Bjorn Servers no Tailscale** no Deck. É possível informar vários servidores, um por linha. No Mac de Anderson o endereço é `http://macbook-air-de-andiso:8081`. Não grave esse endereço como padrão de outros usuários.
+2. Habilite MagicDNS no Tailscale e consulte o nome do servidor em `tailscale status`. Use o nome curto, por exemplo `http://bjorn-server:8081`, em **Configurações → Acesso remoto** no Mobile/Desktop ou **Bjorn Servers no Tailscale** no Deck. É possível informar vários servidores, um por linha. Não grave o endereço de um servidor como padrão de outros usuários.
 
    No iPhone, use o nome curto, não o IP nem o domínio completo `*.ts.net` com HTTP: a configuração ATS atual permite nomes locais/não qualificados, mas bloqueia esses outros endereços com erro `-1022`. O tráfego remoto continua protegido pelo Tailscale. Se o nome não resolver, confira MagicDNS e a conexão VPN no cliente. Bonjour continua sendo a primeira opção na LAN.
 3. Na política Tailscale, permita somente `tcp:8081` para o IP do servidor a partir dos dispositivos autorizados. Regras são aditivas: uma regra global permitindo `*:*` precisa ser restringida, não basta acrescentar outra específica. Preserve as regras de outros equipamentos antes de salvar. Não habilite Tailscale SSH, exit node ou subnet routing para o Bjorn. A administração do daemon permanece em `127.0.0.1:8082`.
@@ -31,14 +31,14 @@ Com `gcloud` autenticado, usando o Python do runtime:
 
 ```sh
 dist/bjorn-server/runtime/.venv/bin/python bjorn-server/migrate-google-sync.py \
-  --project media-library-1791402954 \
-  --root '/Users/andiso/Downloads/Bjorn Content' \
+  --project ID_DO_PROJETO_ANTIGO \
+  --root '/caminho/para/a/biblioteca' \
   --backup dist/migration/google-sync-backup.json
 ```
 
 O backup é privado e não versionado. O script recusa sobrescrever um backup, mantém as chaves existentes, importa progresso pelo máximo e não sobrescreve configurações SQLite existentes. Repetir exige outro nome de backup. Descoberta antiga fica arquivada, não é usada para Tailscale.
 
-Antes de encerrar recursos: atualizar os clientes, validar acesso celular, sincronização entre dispositivos, reinício/offline e AirPlay. Depois inventariar **somente** `media-library-1791402954`: Cloud Run, Firestore, Artifact Registry, buckets, segredos e triggers. Não alterar Caatinga. Preservar arquivos antigos antes de excluir buckets. Conferir faturamento posteriormente, pois o painel tem atraso.
+Antes de encerrar recursos: atualize os clientes e valide acesso celular, sincronização entre dispositivos, reinício/offline e AirPlay. Inventarie somente o projeto antigo que você pretende desativar. Preserve arquivos antes de excluir recursos e confira o faturamento depois, pois o painel pode ter atraso.
 
 Teste curto: `python bjorn-server/check-local-sync.py`. Usa uma biblioteca temporária e verifica progresso concorrente, isolamento de owner, intenção por dispositivo e persistência após reiniciar.
 

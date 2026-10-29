@@ -3,10 +3,12 @@
 import argparse,datetime,hashlib,json,os,pathlib,subprocess,zipfile,xml.etree.ElementTree as ET
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 os.chdir(ROOT)
-ACCOUNT='a.kleber.d@gmail.com'
 PROJECT='bjorn-app-ankerd'
 BUCKET='gs://bjorn-app-ankerd-downloads'
 BASE='https://storage.googleapis.com/bjorn-app-ankerd-downloads'
+CONFIG=pathlib.Path.home()/'Library/Application Support/Bjorn Releases/release-config.json'
+ACCOUNT=None
+BILLING_ACCOUNT=None
 OUT=ROOT/'dist/release'
 OUT.mkdir(parents=True,exist_ok=True)
 def run(args,log=None,**kwargs):
@@ -14,23 +16,29 @@ def run(args,log=None,**kwargs):
         with (OUT/log).open('w') as stream: return subprocess.run(args,check=True,stdout=stream,stderr=subprocess.STDOUT,**kwargs)
     return subprocess.run(args,check=True,**kwargs)
 def capture(args): return subprocess.check_output(args,text=True).strip()
+def load_release_config():
+    try: config=json.loads(CONFIG.read_text())
+    except (OSError,json.JSONDecodeError) as error: raise SystemExit(f'Configure {CONFIG} using distribution/release-config.example.json') from error
+    account=config.get('gcpAccount'); billing=config.get('billingAccountId')
+    if not account or not billing: raise SystemExit(f'Incomplete release configuration: {CONFIG}')
+    return account,billing
 def upload(path,dest,immutable=False):
     args=['gcloud','storage','cp',str(path),f'{BUCKET}/{dest}',f'--account={ACCOUNT}','--quiet','--cache-control='+('public,max-age=31536000,immutable' if immutable else 'public,max-age=300')]
     if immutable: args+=['--if-generation-match=0']
     run(args)
 def main():
+    global ACCOUNT,BILLING_ACCOUNT
     parser=argparse.ArgumentParser();parser.add_argument('--publish',action='store_true');parser.add_argument('--skip-build',action='store_true',help='Only use to retry publication of the current, verified build')
     options=parser.parse_args()
     version=(ROOT/'distribution/version.txt').read_text().strip()
     build=int(capture(['git','rev-list','--count','HEAD']))
     commit=capture(['git','rev-parse','HEAD'])
     if options.publish:
-        # Only the personal billing account is permitted for Bjorn publication.
+        ACCOUNT,BILLING_ACCOUNT=load_release_config()
         billing=json.loads(capture(['gcloud','billing','projects','describe',PROJECT,f'--account={ACCOUNT}','--format=json']))
-        if not billing.get('billingEnabled') or not billing['billingAccountName'].endswith('/01E6E5-BAEC36-F43DA3'): raise SystemExit('Unexpected billing account; publication stopped')
+        if not billing.get('billingEnabled') or not billing['billingAccountName'].endswith('/'+BILLING_ACCOUNT): raise SystemExit('Unexpected billing account; publication stopped')
         dirty=capture(['git','status','--porcelain','--untracked-files=normal'])
-        # This checkout has a separately owned, pre-existing Mobile project edit.
-        if any(line[3:].strip('"')!='ios/Bjorn Client/Bjorn Client.xcodeproj/project.pbxproj' for line in dirty.splitlines()): raise SystemExit('Commit release sources before publishing')
+        if dirty: raise SystemExit('Commit release sources before publishing')
     tools=ROOT/'dist/sparkle'
     if not (tools/'bin/sign_update').exists():
         tools.mkdir(parents=True,exist_ok=True)
@@ -52,6 +60,7 @@ def main():
         with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED) as z:
             for path in sorted((ROOT/'chrome-extension').rglob('*')):
                 if path.is_file() and not path.name.startswith('.'): z.write(path,path.relative_to(ROOT/'chrome-extension'))
+        run(['git','archive','--format=zip',f'--output={OUT/"Bjorn-Source.zip"}',commit])
         (OUT/'build.json').write_text(json.dumps({'version':version,'build':build,'commit':commit}))
     stamp=json.loads((OUT/'build.json').read_text())
     if stamp!={'version':version,'build':build,'commit':commit}: raise SystemExit('Artifacts do not match HEAD/version; rebuild')
@@ -60,7 +69,8 @@ def main():
         'client':ROOT/'dist/installers/Bjorn Desktop-Apple-Silicon.dmg',
         'deck':ROOT/f'steamdeck/dist/Bjorn-Deck-{version}-x86_64.AppImage',
         'firetv':ROOT/'dist/firetv/app/outputs/apk/debug/app-debug.apk',
-        'chrome':OUT/'Bjorn-Chrome.zip'}
+        'chrome':OUT/'Bjorn-Chrome.zip',
+        'source':OUT/'Bjorn-Source.zip'}
     prefix=f'releases/{version}/{build}'
     manifest={'version':version,'build':build,'commit':commit[:7],'publishedAt':datetime.datetime.now(datetime.timezone.utc).isoformat(),'ios':{'status':'Internal TestFlight only'},'artifacts':{}}
     for key,path in candidates.items():
@@ -74,6 +84,8 @@ def main():
             if existing.returncode==0:
                 if hashlib.sha256(existing.stdout).hexdigest()!=manifest['artifacts'][key]['sha256']: raise SystemExit('Immutable artifact differs: '+dest)
             else: upload(path,dest,True)
+    source=manifest['artifacts'].pop('source')
+    source_manifest={'commit':commit[:7],'license':'MIT','url':source['url'],'size':source['size'],'sha256':source['sha256']}
     for key in ['server','client']:
         signature=capture([str(ROOT/'dist/sparkle/bin/sign_update'),'--account','Bjorn-releases','-p',str(candidates[key])])
         run([str(ROOT/'dist/sparkle/bin/sign_update'),'--account','Bjorn-releases','--verify',str(candidates[key]),signature])
@@ -91,6 +103,8 @@ def main():
         # electron-updater resolves relative URLs from this directory.
         upload(candidates['deck'],f'updates/deck/{candidates["deck"].name}')
         upload(ROOT/'steamdeck/dist/latest-linux.yml','updates/deck/latest-linux.yml')
+        source_json=OUT/'source.json';source_json.write_text(json.dumps(source_manifest,ensure_ascii=False,indent=2)+'\n')
+        upload(source_json,'source.json')
         upload(latest,'latest.json')
         upload(ROOT/'distribution/LEIA-ME.txt','LEIA-ME.txt')
         for path in (ROOT/'distribution/site').iterdir():
