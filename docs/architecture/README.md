@@ -47,7 +47,7 @@ A API de mídia usa TCP `8081`; a administração usa `127.0.0.1:8082`. Os contr
 
 Os arquivos do servidor definem o conteúdo da biblioteca. SQLite guarda identidades, progresso, downloads desejados por dispositivo, importações e trabalhos de legenda. Cada cliente preserva seu catálogo e os arquivos baixados.
 
-O cliente reproduz o arquivo local quando disponível e sincroniza progresso pendente ao reconectar. O progresso do servidor é compartilhado por mídia, sem perfis independentes de pessoas. As listas de downloads usam identificação por dispositivo.
+O cliente reproduz o arquivo local quando disponível ou usa streaming sem iniciar um download; ele sincroniza progresso pendente ao reconectar. O progresso do servidor é compartilhado por mídia, sem perfis independentes de pessoas. As listas de downloads usam identificação por dispositivo.
 
 O filtro de servidores em Configurações controla a apresentação da biblioteca, sem desconectar servidores ou apagar downloads. A seleção desse filtro no cliente Apple ainda não persiste entre reinicializações.
 
