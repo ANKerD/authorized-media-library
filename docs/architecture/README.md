@@ -2,6 +2,8 @@
 
 O Bjorn reúne bibliotecas de servidores independentes e mantém downloads nos clientes para reprodução offline. Cada servidor controla seus próprios arquivos. Os servidores não replicam bibliotecas entre si.
 
+No macOS, fechar a janela do Bjorn Server encerra a interface; o daemon iniciado pelo LaunchAgent continua em segundo plano. Abrir o aplicativo inicia novamente a janela.
+
 Os clientes acessam o servidor diretamente pela rede local ou pelo Tailscale. O GCP hospeda a distribuição dos aplicativos e não participa do streaming. O antigo backend Cloud Run e Firebase não fazem parte do runtime atual.
 
 ```mermaid

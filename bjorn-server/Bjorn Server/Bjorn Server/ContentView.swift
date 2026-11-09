@@ -122,13 +122,17 @@ private struct DiskAccess: Decodable { let granted: Bool }
 @MainActor
 private final class ServerModel: ObservableObject {
     @Published var configuration = Configuration()
-    @Published var youtubeURL = ""
+    @Published var youtubeURL = UserDefaults.standard.string(forKey: "download-draft-url") ?? "" {
+        didSet { UserDefaults.standard.set(youtubeURL, forKey: "download-draft-url") }
+    }
     @Published var importPreview: ImportPreview?
     @Published var isLoadingPreview = false
     @Published var previewError: String?
     private var previewRequest = UUID()
     @Published var selectedHeight: Int?
-    @Published var mediaKind = "video"
+    @Published var mediaKind = UserDefaults.standard.string(forKey: "download-draft-media-kind") ?? "video" {
+        didSet { UserDefaults.standard.set(mediaKind, forKey: "download-draft-media-kind") }
+    }
     @Published var includeVideo = false
     @Published var status = "Procurando o daemon local…"
     @Published var download: DownloadState?
@@ -279,7 +283,11 @@ private final class ServerModel: ObservableObject {
             if needsResolution { previewError = "Informe uma URL para baixar." }
             return
         }
-        await work("Enviando para a fila…") { let _: Status = try await request("download", method: "POST", body: try JSONEncoder().encode(DownloadRequest(url: youtubeURL.trimmingCharacters(in: .whitespacesAndNewlines), media_kind: mediaKind, include_video: false, max_height: selectedHeight))) }
+        let url = youtubeURL, kind = mediaKind, height = selectedHeight
+        await work("Enviando para a fila…") {
+            let _: Status = try await request("download", method: "POST", body: try JSONEncoder().encode(DownloadRequest(url: url.trimmingCharacters(in: .whitespacesAndNewlines), media_kind: kind, include_video: false, max_height: height)))
+            if youtubeURL == url && mediaKind == kind { youtubeURL = "" }
+        }
     }
 
     func retryShared(_ id: String) async {
