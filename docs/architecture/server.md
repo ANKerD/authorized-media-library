@@ -30,6 +30,8 @@ O runtime pode ser substituído na atualização. `settings.json` e `library.boo
 
 Na raiz da biblioteca, `.bjorn-sync.sqlite3` usa WAL e guarda `media_identity`, `playback_progress`, `device_downloads`, `shared_imports` e `subtitle_jobs`. Arquivos JSON guardam ordenação e tipos das pastas. Diretórios ocultos preservam originais e caches de processamento, HLS e tradução visual. A varredura recursiva monta o catálogo e ignora caminhos ocultos.
 
+O cache HLS de AirPlay em `.bjorn-airplay` tem limite flexível de 5 GiB. Na inicialização e a cada hora, o servidor remove primeiro as entradas menos recentes até atingir o limite, protegendo gerações em andamento e entradas acessadas nas últimas 24 horas. Entradas anteriores a essa política recebem 24 horas de proteção na primeira verificação. O servidor não recebe sinal de pausa do AirPlay; uma reprodução pausada por mais de 24 horas pode precisar regenerar o cache. A limpeza não percorre `.bjorn-originals` nem apaga a mídia da biblioteca.
+
 ## Entrada e preparação de mídia
 
 `POST /api/import` encaminha o pedido ao daemon. Importações compartilhadas persistem em SQLite, com deduplicação, tentativas limitadas e espera entre falhas. O trabalhador baixa para a biblioteca e propaga mudanças pelo catálogo.
