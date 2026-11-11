@@ -236,7 +236,6 @@ struct ContentView: View {
     @State private var showsQuotaPicker = false
     @State private var selectedQuotaGB = 0
     @State private var showsDownloadQueue = false
-    @State private var playWhenReadyID: String?
     @State private var openWhenReadyID: String?
     @State private var externalPlaybackObserver: NSKeyValueObservation?
     @State private var preparingAirPlay = false
@@ -344,15 +343,6 @@ struct ContentView: View {
         }
         .onChange(of: cache.downloads) { _ in
             useDownloadedPlaybackIfAvailable()
-            if let id = playWhenReadyID, let item = cache.items.first(where: { $0.id == id }) {
-                switch cache.downloadStatus(for: item).state {
-                case .downloaded:
-                    playWhenReadyID = nil
-                    Task { await play(item) }
-                case .failed: playWhenReadyID = nil
-                default: break
-                }
-            }
             if let id = openWhenReadyID, let item = cache.items.first(where: { $0.id == id }) {
                 switch cache.downloadStatus(for: item).state {
                 case .downloaded:
@@ -1597,7 +1587,6 @@ struct ContentView: View {
                         .tint(.secondary)
                         .accessibilityLabel("Assistido \(Int(cache.watchedProgress(for: item) * 100))%")
                 }
-                if playWhenReadyID == item.id { Text("Reproduzir assim que baixar").font(.caption).foregroundStyle(.secondary) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -1638,11 +1627,9 @@ struct ContentView: View {
     private func stream(_ item: MediaItem) async {
         requestedPlaybackID = item.id
         guard let url = try? cache.streamingURL(for: item) else {
-            playWhenReadyID = item.id
-            await cache.download(item, allowsCellular: true, overrideManualRemoval: true, priority: true)
+            playbackError = "Streaming indisponível. Verifique a conexão com o servidor."
             return
         }
-        Task { await cache.download(item, allowsCellular: true, overrideManualRemoval: true, priority: true) }
         await play(item, url: url)
     }
 
@@ -1731,8 +1718,7 @@ struct ContentView: View {
         playbackSource = local
         loadedLocalRevision = cache.localRevision(for: item)
         let position = pendingSeek ?? player?.currentTime().seconds ?? playbackPosition
-        let paused = player?.timeControlStatus == .paused && !isBuffering && playWhenReadyID != item.id
-        playWhenReadyID = nil
+        let paused = player?.timeControlStatus == .paused && !isBuffering
         Task { await play(item, url: local, resumeAt: position.isFinite ? position : playbackPosition, paused: paused) }
     }
 
@@ -1914,9 +1900,7 @@ struct ContentView: View {
                         await play(item, url: local, resumeAt: playbackPosition)
                         return
                     }
-                    playWhenReadyID = item.id
-                    cache.status = "Streaming indisponível — reproduziremos ao concluir o download"
-                    await cache.download(item, allowsCellular: true, overrideManualRemoval: true, priority: true)
+                    playbackError = "Streaming indisponível. Verifique a conexão com o servidor."
                 } else { cache.status = "Não foi possível reproduzir: \(observed.error?.localizedDescription ?? item.title)" }
             }
         }

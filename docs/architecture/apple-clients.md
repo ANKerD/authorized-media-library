@@ -36,7 +36,7 @@ URLSession usa sessões distintas para Wi-Fi e dados móveis, com transferência
 
 ## Reprodução e integrações
 
-O player prefere um arquivo local válido e usa streaming quando necessário. Progresso local pendente é enviado depois da reconexão. A fila fica em memória; anterior e próximo percorrem mídias, inclusive pelos comandos da tela bloqueada.
+O player prefere um arquivo local válido e usa streaming quando necessário, sem iniciar download durante a reprodução. Downloads solicitados pelo usuário podem ser retomados ou sincronizados conforme a configuração. Progresso local pendente é enviado depois da reconexão. A fila fica em memória; anterior e próximo percorrem mídias, inclusive pelos comandos da tela bloqueada.
 
 O menu de legenda contém a solicitação de geração. Áudio usa um menu separado. [Legendas](subtitles.md) descreve os trabalhos no servidor e a camada HTML.
 
