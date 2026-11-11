@@ -1943,7 +1943,7 @@ struct ContentView: View {
     }
 
     private func play(_ item: MediaItem, url: URL? = nil, resumeAt: Double? = nil, paused: Bool = false, resetPlayer: Bool = false, preparedRate: Double? = nil) async {
-        guard item.isReady else { cache.status = "Arquivo ainda não está pronto para iPhone"; return }
+        guard item.isReady || cache.localURL(for: item) != nil else { cache.status = "Arquivo ainda não está pronto para iPhone"; return }
         if preparedRate == nil { airPlaySpeedTask?.cancel(); preparingSpeed = false }
         if playingItem?.id != item.id { preparingAirPlay = false }
         requestedPlaybackID = item.id
