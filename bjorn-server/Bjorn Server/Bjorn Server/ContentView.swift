@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-private struct Configuration: Codable {
+private struct Configuration: Codable, Equatable {
     var root_path = ""
     var library_name = "Bjorn"
     var server_id = UUID().uuidString.lowercased()
@@ -21,7 +21,7 @@ private struct Status: Decodable {
     let config: SavedConfiguration
 }
 
-private struct SubtitleRuntime: Decodable {
+private struct SubtitleRuntime: Decodable, Equatable {
     var available = false
     var generation_available: Bool? = false
     var dependencies = false
@@ -29,7 +29,7 @@ private struct SubtitleRuntime: Decodable {
     var status = "Desativado"
 }
 
-private struct SharedImportJob: Decodable, Identifiable {
+private struct SharedImportJob: Decodable, Identifiable, Equatable {
     let id: String
     let url: String
     let state: String
@@ -45,7 +45,7 @@ private struct SavedConfiguration: Decodable {
     let chrome_profile: String?
 }
 
-private struct DownloadState: Decodable {
+private struct DownloadState: Decodable, Equatable {
     let state: String
     let url: String
     let message: String
@@ -82,7 +82,7 @@ private struct ImportPreview: Decodable {
     }
 }
 
-private struct DownloadQueueItem: Decodable, Identifiable {
+private struct DownloadQueueItem: Decodable, Identifiable, Equatable {
     let index: Int
     let title: String
     let state: String
@@ -90,7 +90,7 @@ private struct DownloadQueueItem: Decodable, Identifiable {
     var id: Int { index }
 }
 
-private struct ChromeProfile: Decodable, Identifiable {
+private struct ChromeProfile: Decodable, Identifiable, Equatable {
     let id: String
     let name: String
 }
@@ -98,7 +98,7 @@ private struct ChromeProfile: Decodable, Identifiable {
 private struct ChromeProfiles: Decodable { let profiles: [ChromeProfile] }
 private struct OperationResult: Decodable { let path: String }
 private struct TrashResult: Decodable { let paths: [String] }
-private struct LibraryItem: Decodable, Identifiable {
+private struct LibraryItem: Decodable, Identifiable, Equatable {
     let name: String
     let path: String
     let kind: String
@@ -107,7 +107,7 @@ private struct LibraryItem: Decodable, Identifiable {
     var id: String { path }
     var isFolder: Bool { kind == "folder" }
 }
-private struct FolderNode: Decodable, Identifiable {
+private struct FolderNode: Decodable, Identifiable, Equatable {
     let name: String
     let path: String
     let children: [FolderNode]?
@@ -122,13 +122,17 @@ private struct DiskAccess: Decodable { let granted: Bool }
 @MainActor
 private final class ServerModel: ObservableObject {
     @Published var configuration = Configuration()
-    @Published var youtubeURL = ""
+    @Published var youtubeURL = UserDefaults.standard.string(forKey: "download-draft-url") ?? "" {
+        didSet { UserDefaults.standard.set(youtubeURL, forKey: "download-draft-url") }
+    }
     @Published var importPreview: ImportPreview?
     @Published var isLoadingPreview = false
     @Published var previewError: String?
     private var previewRequest = UUID()
     @Published var selectedHeight: Int?
-    @Published var mediaKind = "video"
+    @Published var mediaKind = UserDefaults.standard.string(forKey: "download-draft-media-kind") ?? "video" {
+        didSet { UserDefaults.standard.set(mediaKind, forKey: "download-draft-media-kind") }
+    }
     @Published var includeVideo = false
     @Published var status = "Procurando o daemon local…"
     @Published var download: DownloadState?
@@ -175,24 +179,28 @@ private final class ServerModel: ObservableObject {
     func refresh() async {
         do {
             let state: Status = try await request("status")
-            isRunning = state.running
+            if isRunning != state.running { isRunning = state.running }
+            var updatedConfiguration = configuration
             if !state.config.root_path.isEmpty {
-                configuration.root_path = state.config.root_path
-                configuration.library_name = state.config.library_name
-                configuration.server_id = state.config.server_id
-                configuration.chrome_profile = state.config.chrome_profile ?? ""
+                updatedConfiguration.root_path = state.config.root_path
+                updatedConfiguration.library_name = state.config.library_name
+                updatedConfiguration.server_id = state.config.server_id
+                updatedConfiguration.chrome_profile = state.config.chrome_profile ?? ""
             }
-            download = state.download
-            sharedImports = state.imports ?? []
-            conversionStatus = state.conversion_status ?? ""
-            subtitles = state.subtitles ?? SubtitleRuntime()
-            configuration.ollama_model = state.config.ollama_model ?? "qwen2.5:7b"
-            status = state.network_paused == true ? "Transferências pausadas: rede tarifada, economia de dados ou conexão indisponível." : state.download_status.isEmpty ? (state.running ? "Biblioteca online" : "Biblioteca parada") : state.download_status
+            updatedConfiguration.ollama_model = state.config.ollama_model ?? "qwen2.5:7b"
+            if configuration != updatedConfiguration { configuration = updatedConfiguration }
+            if download != state.download { download = state.download }
+            if sharedImports != (state.imports ?? []) { sharedImports = state.imports ?? [] }
+            if conversionStatus != (state.conversion_status ?? "") { conversionStatus = state.conversion_status ?? "" }
+            if subtitles != (state.subtitles ?? SubtitleRuntime()) { subtitles = state.subtitles ?? SubtitleRuntime() }
+            let updatedStatus = state.network_paused == true ? "Transferências pausadas: rede tarifada, economia de dados ou conexão indisponível." : state.download_status.isEmpty ? (state.running ? "Biblioteca online" : "Biblioteca parada") : state.download_status
+            if status != updatedStatus { status = updatedStatus }
             let profiles: ChromeProfiles = try await request("chrome-profiles")
-            chromeProfiles = profiles.profiles
+            if chromeProfiles != profiles.profiles { chromeProfiles = profiles.profiles }
             await refreshLibrary()
         } catch {
-            status = "Daemon não instalado ou iniciando"
+            guard !Task.isCancelled else { return }
+            if status != "Daemon não instalado ou iniciando" { status = "Daemon não instalado ou iniciando" }
         }
     }
 
@@ -275,7 +283,11 @@ private final class ServerModel: ObservableObject {
             if needsResolution { previewError = "Informe uma URL para baixar." }
             return
         }
-        await work("Enviando para a fila…") { let _: Status = try await request("download", method: "POST", body: try JSONEncoder().encode(DownloadRequest(url: youtubeURL.trimmingCharacters(in: .whitespacesAndNewlines), media_kind: mediaKind, include_video: false, max_height: selectedHeight))) }
+        let url = youtubeURL, kind = mediaKind, height = selectedHeight
+        await work("Enviando para a fila…") {
+            let _: Status = try await request("download", method: "POST", body: try JSONEncoder().encode(DownloadRequest(url: url.trimmingCharacters(in: .whitespacesAndNewlines), media_kind: kind, include_video: false, max_height: height)))
+            if youtubeURL == url && mediaKind == kind { youtubeURL = "" }
+        }
     }
 
     func retryShared(_ id: String) async {
@@ -314,10 +326,13 @@ private final class ServerModel: ObservableObject {
     func refreshLibrary() async {
         do {
             let library: LibraryState = try await request("library", method: "POST", body: try JSONEncoder().encode(["path": selectedFolder]))
-            libraryItems = library.items
-            folderTree = library.tree
-            libraryError = nil
-        } catch { libraryError = error.localizedDescription }
+            if libraryItems != library.items { libraryItems = library.items }
+            if folderTree != library.tree { folderTree = library.tree }
+            if libraryError != nil { libraryError = nil }
+        } catch {
+            guard !Task.isCancelled else { return }
+            if libraryError != error.localizedDescription { libraryError = error.localizedDescription }
+        }
     }
 
     func checkDiskAccess() async {
@@ -678,10 +693,11 @@ struct ContentView: View {
                 Button("Tentar novamente") { model.youtubeURL = download.url; model.mediaKind = download.media_kind ?? "video"; model.includeVideo = download.include_video ?? false; Task { await model.download() } }
             }
         }
-        .task {
+        .task(id: model.download?.state) {
             while !Task.isCancelled {
                 await model.refresh()
-                try? await Task.sleep(for: .seconds(2))
+                let active = model.download?.state == "prefetching" || model.download?.state == "downloading"
+                try? await Task.sleep(for: .seconds(active ? 2 : 30))
             }
         }
     }

@@ -53,6 +53,7 @@ enum LibraryAuthorization {
 
 @main
 struct BjornServerApp: App {
+    @NSApplicationDelegateAdaptor(ServerAppDelegate.self) private var appDelegate
     private let networkPolicy = ServerNetworkPolicy()
     private let updater: SPUStandardUpdaterController
     init() {
@@ -71,6 +72,10 @@ struct BjornServerApp: App {
                 }
             }
     }
+}
+
+private final class ServerAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
 
 private final class ServerNetworkPolicy: NSObject, SPUUpdaterDelegate {

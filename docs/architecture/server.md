@@ -26,6 +26,8 @@ flowchart LR
 | API e catálogo | [core.py](../../bjorn-server/core.py) | Arquivos, revisões, sincronização e HLS |
 | Inicialização | [install-daemon.sh](../../bjorn-server/install-daemon.sh) | LaunchAgent na sessão do usuário |
 
+Fechar a última janela encerra o processo da interface. O wrapper do LaunchAgent, o daemon e a API continuam em execução; abrir o aplicativo inicia outra interface. O link e o tipo de mídia ainda não enviados ficam nos ajustes da conta local do macOS.
+
 O runtime pode ser substituído na atualização. `settings.json` e `library.bookmark` ficam em Application Support, fora dele. O checkout de desenvolvimento pode usar um runtime em `dist`; o app distribuído usa Application Support.
 
 Na raiz da biblioteca, `.bjorn-sync.sqlite3` usa WAL e guarda `media_identity`, `playback_progress`, `device_downloads`, `shared_imports` e `subtitle_jobs`. Arquivos JSON guardam ordenação e tipos das pastas. Diretórios ocultos preservam originais e caches de processamento, HLS e tradução visual. A varredura recursiva monta o catálogo e ignora caminhos ocultos.
