@@ -28,7 +28,7 @@ flowchart LR
 
 ## Sincronização e armazenamento
 
-O cliente reúne catálogos por identidade de servidor e guarda endereços para reconexão. Consulta mudanças enquanto está ativo e ao voltar ao foreground. A pesquisa usa o catálogo local.
+O cliente reúne catálogos por identidade de servidor e guarda endereços para reconexão. Consulta mudanças enquanto está ativo e ao voltar ao foreground. A pesquisa e os filtros usam o catálogo local. A biblioteca mostra vídeos com progresso salvo em “Continuar assistindo” e mantém um miniplayer durante a navegação. No Mac, uma barra lateral dá acesso à biblioteca, aos downloads e aos ajustes.
 
 Os arquivos ficam em Application Support, no diretório `AuthorizedMedia`. Índices e preferências ficam em UserDefaults. A restauração reconstrói caminhos quando o container muda após uma atualização do iOS. Os downloads ficam excluídos do backup do sistema.
 
