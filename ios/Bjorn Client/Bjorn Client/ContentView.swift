@@ -160,6 +160,10 @@ private struct VideoSurface: UIViewControllerRepresentable {
 #endif
 
 
+private enum LibraryFilter: String, CaseIterable {
+    case all = "Tudo", music = "Música", video = "Vídeos", podcast = "Podcasts", downloaded = "Baixados"
+}
+
 private struct PendingBulkDownload: Identifiable {
     let id = UUID()
     let items: [MediaItem]
@@ -223,6 +227,8 @@ struct ContentView: View {
     @State private var newServerURL = ""
     @State private var serverInputError = ""
     @State private var selectedTab = 0
+    @State private var libraryFilter: LibraryFilter = .all
+    @State private var isPlaying = false
     @State private var subtitleRequest: MediaItem?
     @State private var showVisualText = true
     private var visualSubtitleLanguage: String {
@@ -250,46 +256,7 @@ struct ContentView: View {
 #if TRUST_ANCHOR
         ContentUnavailableView("Pronto", systemImage: "checkmark.shield", description: Text("Este app mantém o perfil de desenvolvedor ativo neste iPhone."))
 #else
-        GeometryReader { geometry in
-            Group {
-                if selectedTab == 1, geometry.size.width > geometry.size.height, let player, playingItem?.content_type.hasPrefix("video/") == true {
-                    HStack(spacing: 0) {
-                        landscapePlayer(player)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .clipped()
-                        if showsSpeedPicker {
-                            speedPicker(player)
-                                .frame(width: min(360, geometry.size.width * 0.4))
-                                .transition(.move(edge: .trailing).combined(with: .opacity))
-                        } else if showsPlaylist {
-                            playlistPicker
-                                .frame(width: min(360, geometry.size.width * 0.4))
-                                .transition(.move(edge: .trailing).combined(with: .opacity))
-                        }
-                    }
-                    .background(.black)
-                    .animation(.easeInOut(duration: 0.25), value: showsPlaylist)
-                    .animation(.easeInOut(duration: 0.25), value: showsSpeedPicker)
-                } else {
-                    TabView(selection: Binding(get: { selectedTab }, set: { tab in
-                        selectedTab = tab
-                        if tab == 0 { folderPath.removeAll() }
-                    })) {
-                        library
-                            .safeAreaInset(edge: .bottom, spacing: 0) { downloadQueueBar }
-                            .tabItem { Label("Biblioteca", systemImage: "folder") }.tag(0)
-                        playerTab
-                            .tabItem { Label("Player", systemImage: "play.rectangle") }.tag(1)
-                        settings
-                            .safeAreaInset(edge: .bottom, spacing: 0) { downloadQueueBar }
-                            .tabItem { Label("Configurações", systemImage: "gearshape") }.tag(2)
-                    }
-                    .sheet(isPresented: $showsPlaylist) { playlistPicker }
-                    .sheet(isPresented: $showsSpeedPicker) { if let player { speedPicker(player) } }
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
+        mainLayout
         .tint(BjornDesign.accent)
         .onAppear {
             let bundle = Bundle.main
@@ -375,6 +342,146 @@ struct ContentView: View {
 #endif
     }
 
+    private var mainLayout: some View {
+        GeometryReader { geometry in
+            #if os(macOS)
+            let landscapeVideo = false
+            #else
+            let landscapeVideo = selectedTab == 1 && geometry.size.width > geometry.size.height && playingItem?.content_type.hasPrefix("video/") == true
+            #endif
+            Group {
+                if landscapeVideo, let player {
+                    HStack(spacing: 0) {
+                        landscapePlayer(player)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .clipped()
+                        if showsSpeedPicker {
+                            speedPicker(player)
+                                .frame(width: min(360, geometry.size.width * 0.4))
+                                .transition(.move(edge: .trailing).combined(with: .opacity))
+                        } else if showsPlaylist {
+                            playlistPicker
+                                .frame(width: min(360, geometry.size.width * 0.4))
+                                .transition(.move(edge: .trailing).combined(with: .opacity))
+                        }
+                    }
+                    .background(.black)
+                    .animation(.easeInOut(duration: 0.25), value: showsPlaylist)
+                    .animation(.easeInOut(duration: 0.25), value: showsSpeedPicker)
+                } else {
+                    Group {
+                    #if os(macOS)
+                    HStack(spacing: 0) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Bjorn").font(.title2.bold()).padding(.horizontal, 12).padding(.bottom, 16)
+                            sidebarButton("Biblioteca", icon: "books.vertical", selected: selectedTab == 0 && libraryFilter != .downloaded) {
+                                selectedTab = 0; folderPath.removeAll(); libraryFilter = .all
+                            }
+                            sidebarButton("Downloads", icon: "arrow.down.to.line", selected: selectedTab == 0 && libraryFilter == .downloaded) {
+                                selectedTab = 0; folderPath.removeAll(); searchText = ""; libraryFilter = .downloaded
+                            }
+                            sidebarButton("Servidores e ajustes", icon: "server.rack", selected: selectedTab == 2) { selectedTab = 2 }
+                            Spacer()
+                        }
+                        .padding(12)
+                        .frame(width: 200, alignment: .topLeading)
+                        .background(.quaternary.opacity(0.35))
+                        Divider()
+                        Group {
+                            if selectedTab == 0 { library.safeAreaInset(edge: .bottom, spacing: 0) { bottomBars } }
+                            else if selectedTab == 1 { playerTab }
+                            else { settings.safeAreaInset(edge: .bottom, spacing: 0) { bottomBars } }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    #else
+                    TabView(selection: Binding(get: { selectedTab }, set: { tab in
+                        selectedTab = tab
+                        if tab == 0 { folderPath.removeAll() }
+                    })) {
+                        library
+                            .safeAreaInset(edge: .bottom, spacing: 0) { bottomBars }
+                            .tabItem { Label("Biblioteca", systemImage: "folder") }.tag(0)
+                        playerTab
+                            .tabItem { Label("Player", systemImage: "play.rectangle") }.tag(1)
+                        settings
+                            .safeAreaInset(edge: .bottom, spacing: 0) { bottomBars }
+                            .tabItem { Label("Configurações", systemImage: "gearshape") }.tag(2)
+                    }
+                    #endif
+                    }
+                    .sheet(isPresented: $showsPlaylist) { playlistPicker }
+                    .sheet(isPresented: $showsSpeedPicker) { if let player { speedPicker(player) } }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    #if os(macOS)
+    private func sidebarButton(_ title: String, icon: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                .padding(.horizontal, 10)
+                .background(selected ? BjornDesign.accent.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+    #endif
+
+    @ViewBuilder
+    private var bottomBars: some View {
+        VStack(spacing: 0) {
+            downloadQueueBar
+            if let item = playingItem, let player {
+                HStack(spacing: 10) {
+                    Button { selectedTab = 1 } label: {
+                        HStack(spacing: 10) {
+                            mediaArtwork(item, size: 42)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                Text(isBuffering ? "Carregando…" : isPlaying ? "Em reprodução" : "Pausado").font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Abrir player: \(item.title)")
+                    Button { togglePlayback() } label: {
+                        Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isPlaying ? "Pausar" : "Reproduzir")
+                    if let next = adjacentQueueItem(to: item, offset: 1) {
+                        Button { Task { await playOrStream(next) } } label: {
+                            Image(systemName: "forward.end.fill").frame(width: 44, height: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Próxima mídia")
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+                .background(.regularMaterial)
+                .overlay(alignment: .bottom) {
+                    if playbackDuration > 0 {
+                        GeometryReader { geometry in
+                            Rectangle().fill(BjornDesign.accent)
+                                .frame(width: geometry.size.width * min(1, max(0, playbackPosition / playbackDuration)))
+                        }
+                        .frame(height: 2)
+                        .accessibilityHidden(true)
+                    }
+                }
+            }
+        }
+    }
+
     @ViewBuilder
     private var downloadQueueBar: some View {
         let active = cache.activeDownloads
@@ -456,17 +563,38 @@ struct ContentView: View {
 
     private var library: some View {
         NavigationStack {
-            VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(folderPath.last?.name ?? "Biblioteca").font(.largeTitle.bold()).padding(.horizontal).padding(.top, 8)
                 searchBar.padding(.horizontal).padding(.vertical, 8)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(LibraryFilter.allCases, id: \.self) { filter in
+                            Button(filter.rawValue) { libraryFilter = filter }
+                                .buttonStyle(.plain)
+                                .font(.subheadline.weight(.medium))
+                                .padding(.horizontal, 14).padding(.vertical, 8)
+                                .foregroundStyle(libraryFilter == filter ? Color.white : Color.primary)
+                                .background(libraryFilter == filter ? BjornDesign.accent : Color.secondary.opacity(0.15), in: Capsule())
+                                .accessibilityAddTraits(libraryFilter == filter ? .isSelected : [])
+                        }
+                    }.padding(.horizontal)
+                }.padding(.bottom, 8)
                 List {
                     if searchQuery.isEmpty && !folderPath.isEmpty { breadcrumb }
                     let folderID = folderPath.last?.id
-                    let folders = searchQuery.isEmpty ? cache.folders.filter { $0.parent_id == folderID && (selectedServerID.isEmpty || $0.server_id == selectedServerID) } : matchingSearchFolders
-                    let contents = searchQuery.isEmpty ? cache.visibleItems.filter { $0.folder_id == folderID && (selectedServerID.isEmpty || $0.server_id == selectedServerID) } : matchingSearchMedia
+                    let folders = (searchQuery.isEmpty ? cache.folders.filter { $0.parent_id == folderID && (selectedServerID.isEmpty || $0.server_id == selectedServerID) } : matchingSearchFolders)
+                        .filter { libraryFilter == .all || folderContents(in: $0).contains(where: matchesLibraryFilter) }
+                    let contents = (searchQuery.isEmpty ? cache.visibleItems.filter { $0.folder_id == folderID && (selectedServerID.isEmpty || $0.server_id == selectedServerID) } : matchingSearchMedia)
+                        .filter(matchesLibraryFilter)
+                    if folderPath.isEmpty && searchQuery.isEmpty && (libraryFilter == .all || libraryFilter == .video) && !continueWatching.isEmpty {
+                        continueWatchingSection
+                    }
                     if cache.isLoading && cache.items.isEmpty {
                         ContentUnavailableView("Carregando biblioteca", systemImage: "arrow.triangle.2.circlepath", description: Text("Conectando ao Bjorn Server…"))
                     } else if !searchQuery.isEmpty && folders.isEmpty && contents.isEmpty {
                         ContentUnavailableView("Nenhum resultado", systemImage: "magnifyingglass", description: Text("Nenhum arquivo ou pasta corresponde a \(searchQuery)."))
+                    } else if libraryFilter != .all && folders.isEmpty && contents.isEmpty {
+                        ContentUnavailableView("Nenhum item", systemImage: "line.3.horizontal.decrease.circle", description: Text("Nenhum item corresponde ao filtro selecionado."))
                     } else if cache.connection == .offline && folders.isEmpty && contents.isEmpty {
                         ContentUnavailableView("Sem biblioteca", systemImage: "wifi.slash", description: Text("Não foi possível conectar ao Bjorn Server e não há uma biblioteca salva neste dispositivo."))
                     } else {
@@ -512,6 +640,71 @@ struct ContentView: View {
             }
             .onChange(of: syncOnWiFi) { enabled in if enabled { cache.syncDesiredDownloads(allowsCellular: syncOnCellular) } }
             .onChange(of: syncOnCellular) { enabled in if enabled { cache.syncDesiredDownloads(allowsCellular: true) } }
+        }
+    }
+
+    private func matchesLibraryFilter(_ item: MediaItem) -> Bool {
+        switch libraryFilter {
+        case .all: true
+        case .music: item.content_type.hasPrefix("audio/") && mediaKind(for: item) == "music"
+        case .video: item.content_type.hasPrefix("video/")
+        case .podcast: item.content_type.hasPrefix("audio/") && mediaKind(for: item) == "podcast"
+        case .downloaded: cache.localURL(for: item) != nil
+        }
+    }
+
+    private var continueWatching: [MediaItem] {
+        Array(cache.visibleItems.filter { item in
+            let progress = cache.watchedProgress(for: item)
+            return item.content_type.hasPrefix("video/") && progress > 0 && progress < 0.9 &&
+                (selectedServerID.isEmpty || item.server_id == selectedServerID) &&
+                (cache.localURL(for: item) != nil || (item.isReady && item.isAvailable != false && cache.connection != .offline))
+        }.prefix(12))
+    }
+
+    private var continueWatchingSection: some View {
+        Section {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(continueWatching) { item in
+                        Button { open(item) } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                mediaArtwork(item, size: 180)
+                                    .frame(width: 180, height: 100)
+                                    .clipped()
+                                    .clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius))
+                                Text(item.title).font(.subheadline.weight(.medium)).lineLimit(1)
+                                ProgressView(value: cache.watchedProgress(for: item)).tint(BjornDesign.accent)
+                            }
+                            .frame(width: 180, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Continuar assistindo \(item.title)")
+                        .accessibilityValue("Assistido \(Int(cache.watchedProgress(for: item) * 100))%")
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 8, trailing: 0))
+            .listRowSeparator(.hidden)
+        } header: {
+            Text("Continuar assistindo").font(.headline).textCase(nil)
+        }
+    }
+
+    @ViewBuilder private func mediaArtwork(_ item: MediaItem, size: CGFloat, preview: Bool = false) -> some View {
+        if let thumbnail = cache.thumbnailURL(for: item) {
+            AsyncImage(url: thumbnail) { image in image.resizable().scaledToFill() } placeholder: { Color.secondary.opacity(0.12) }
+                .frame(width: size, height: size).clipped()
+                .clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius))
+        } else if preview, item.content_type.hasPrefix("video/"), let url = cache.previewURL(for: item) {
+            VideoPreview(url: url).frame(width: size, height: size).clipped()
+                .clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius))
+        } else {
+            Image(systemName: isReaderDocument(item) ? "doc.text" : item.content_type.hasPrefix("audio/") ? "waveform" : "film")
+                .foregroundStyle(.secondary).frame(width: size, height: size)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius))
         }
     }
 
@@ -1431,6 +1624,7 @@ struct ContentView: View {
             .buttonStyle(.plain)
             .disabled(isUnavailable || (!item.isReady && !isDownloaded))
             .accessibilityLabel(isPlaying ? "Pausar ou retomar \(item.title)" : isReaderDocument(item) ? "Abrir \(item.title)" : "Reproduzir \(item.title)")
+            .accessibilityValue(isDownloaded ? "Baixado" : isUnavailable ? "Indisponível" : "Streaming")
         }
         .listRowInsets(EdgeInsets())
         .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
@@ -1545,21 +1739,21 @@ struct ContentView: View {
     private func mediaDetails(_ item: MediaItem, _ download: DownloadStatus) -> some View {
         let isDownloaded = cache.localURL(for: item) != nil
         HStack(alignment: .top, spacing: 8) {
-            if let thumbnail = cache.thumbnailURL(for: item) { AsyncImage(url: thumbnail) { $0.resizable().scaledToFill() } placeholder: { Color.secondary.opacity(0.1) }.frame(width: 32, height: 32).clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
-            else if isReaderDocument(item) { Image(systemName: "doc.text").foregroundStyle(.secondary).frame(width: 32, height: 32).background(.quaternary, in: RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
-            else if item.content_type.hasPrefix("video/"), let preview = cache.previewURL(for: item) { VideoPreview(url: preview).frame(width: 32, height: 32).clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
-            else { Image(systemName: item.content_type.hasPrefix("audio/") ? "waveform" : "film").foregroundStyle(.secondary).frame(width: 32, height: 32).background(.quaternary, in: RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius)) }
+            mediaArtwork(item, size: 44, preview: true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.title)
                     .font(.subheadline.weight(.medium))
                     .lineLimit(nil)
                     .fixedSize(horizontal: false, vertical: true)
-                if !item.isReady {
+                if isDownloaded {
+                    Label("Baixado", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.secondary)
+                }
+                if !item.isReady && !isDownloaded {
                     Label(item.processing_state == "failed" ? "Falha ao preparar para iPhone" : "Processando · ainda não disponível para iPhone", systemImage: "gearshape.2")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                } else if item.isAvailable == false {
-                    Text(isDownloaded ? "Indisponível no servidor" : "Indisponível")
+                } else if item.isAvailable == false && !isDownloaded {
+                    Text("Indisponível")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else if cache.connection == .offline && cache.localURL(for: item) == nil {
@@ -1586,6 +1780,8 @@ struct ContentView: View {
                         .progressViewStyle(.linear)
                         .tint(.secondary)
                         .accessibilityLabel("Assistido \(Int(cache.watchedProgress(for: item) * 100))%")
+                } else if !isDownloaded {
+                    Label("Streaming", systemImage: "wifi").font(.caption).foregroundStyle(.secondary)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1923,6 +2119,7 @@ struct ContentView: View {
                 guard player.currentItem === itemToPlay else { return }
                 tracePlayback("time control changed", player: player)
                 isBuffering = change.newValue == .waitingToPlayAtSpecifiedRate
+                isPlaying = change.newValue == .playing
                 if change.newValue == .paused { savePosition() }
                 updateNowPlaying(item, player: player)
             }
