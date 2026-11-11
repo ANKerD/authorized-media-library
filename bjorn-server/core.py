@@ -28,6 +28,61 @@ from zeroconf.asyncio import AsyncZeroconf
 
 
 NETWORK_PAUSED = "Transferências pausadas: rede tarifada, economia de dados ou conexão indisponível."
+AIRPLAY_CACHE_LIMIT = 5 * 1024**3
+AIRPLAY_CACHE_GRACE = 24 * 60 * 60
+
+
+def airplay_cache_entries(root):
+    cache = root / ".bjorn-airplay"
+    if cache.is_symlink() or not cache.is_dir(): return [], []
+    entries, trash = [], []
+    for folder in cache.iterdir():
+        if folder.is_symlink() or not folder.is_dir(): continue
+        if re.fullmatch(r"\.evict-[a-f0-9]{32}", folder.name):
+            trash.append(folder)
+            continue
+        if not re.fullmatch(r"[a-f0-9]{64}", folder.name): continue
+        try:
+            marker = folder / ".last-access"
+            if marker.is_symlink(): continue
+            if not marker.exists(): marker.touch(exist_ok=True)
+            last_access = marker.stat().st_mtime
+            size = 0
+            for path, _, files in os.walk(folder, followlinks=False):
+                for name in files:
+                    file = Path(path) / name
+                    if not file.is_symlink(): size += file.stat().st_size
+            entries.append((last_access, folder, size))
+        except OSError:
+            continue
+    return entries, trash
+
+
+async def clean_airplay_cache(root, tasks):
+    cache = root / ".bjorn-airplay"
+    try:
+        entries, trash = await asyncio.to_thread(airplay_cache_entries, root)
+        for folder in trash:
+            if not cache.is_symlink() and not folder.is_symlink():
+                await asyncio.to_thread(shutil.rmtree, folder, ignore_errors=True)
+        total = sum(size for _, _, size in entries)
+        for _, folder, size in sorted(entries):
+            if total <= AIRPLAY_CACHE_LIMIT: break
+            if cache.is_symlink() or folder.is_symlink(): continue
+            try:
+                marker = folder / ".last-access"
+                if marker.is_symlink() or time.time() - marker.stat().st_mtime < AIRPLAY_CACHE_GRACE: continue
+                task = tasks.get(folder.name)
+                if task is not None and not task.done(): continue
+                discarded = cache / (".evict-" + uuid4().hex)
+                folder.rename(discarded)
+                tasks.pop(folder.name, None)
+                total -= size
+                await asyncio.to_thread(shutil.rmtree, discarded, ignore_errors=True)
+            except OSError:
+                continue
+    except OSError as error:
+        print(f"AirPlay cache cleanup: {error}", file=sys.stderr, flush=True)
 
 
 def network_blocked():
@@ -278,9 +333,17 @@ def create_app(settings: Settings) -> FastAPI:
         source = match["path"]
         stat = source.stat()
         signature = sha256(f"tracks-v4:{media_id}:{stat.st_size}:{stat.st_mtime_ns}".encode()).hexdigest()
-        folder = settings.root / ".bjorn-airplay" / signature
+        cache = settings.root / ".bjorn-airplay"
+        folder = cache / signature
+        if cache.is_symlink() or folder.is_symlink(): raise HTTPException(500, "invalid AirPlay cache")
+        folder.mkdir(parents=True, exist_ok=True)
+        marker = folder / ".last-access"
+        if marker.is_symlink(): raise HTTPException(500, "invalid AirPlay cache marker")
+        if not marker.exists() or time.time() - marker.stat().st_mtime >= 60: marker.touch()
         playlist = folder / "index.m3u8"
         if not (folder / "complete").exists():
+            if signature in airplay_tasks and airplay_tasks[signature].done():
+                airplay_tasks.pop(signature)
             if signature not in airplay_tasks:
                 playlist.unlink(missing_ok=True)
                 async def generate():
@@ -461,6 +524,11 @@ def create_app(settings: Settings) -> FastAPI:
 
     @app.on_event("startup")
     async def advertise():
+        async def maintain_airplay_cache():
+            while True:
+                await clean_airplay_cache(settings.root, airplay_tasks)
+                await asyncio.sleep(60 * 60)
+        app.state.airplay_cleanup = asyncio.create_task(maintain_airplay_cache())
         service_type = "_bjorn._tcp.local."
         host = socket.gethostname().removesuffix(".local")
         service = ServiceInfo(service_type, f"{settings.library_name}.{service_type}", port=settings.port, properties={"name": settings.library_name, "node_id": node_id}, server=f"{host}.local.", parsed_addresses=addresses())
@@ -470,6 +538,9 @@ def create_app(settings: Settings) -> FastAPI:
 
     @app.on_event("shutdown")
     async def stop_advertising():
+        if cleanup := getattr(app.state, "airplay_cleanup", None):
+            cleanup.cancel()
+            await asyncio.gather(cleanup, return_exceptions=True)
         for task in airplay_tasks.values(): task.cancel()
         await asyncio.gather(*airplay_tasks.values(), return_exceptions=True)
         if register_task := getattr(app.state, "register_task", None):
