@@ -1,0 +1,60 @@
+name: Publish Bjorn Server and iOS
+
+on:
+  workflow_run:
+    workflows: [Bjorn build checks]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bjorn-publication
+  cancel-in-progress: false
+
+jobs:
+  server:
+    name: Publish Bjorn Server
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: [self-hosted, macOS, ARM64, bjorn-release]
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - name: Verify this is the current main commit
+        run: test "$(git rev-parse HEAD)" = "$(git ls-remote origin refs/heads/main | cut -f1)"
+      - name: Build and publish server
+        run: |
+          export PATH="/opt/homebrew/bin:$PATH"
+          python3 distribution/publish-server.py
+      - name: Show server build errors
+        if: failure()
+        run: |
+          for log in dist/release/mac-server-build.log dist/distribution-cache.noindex/server-build.log dist/distribution-cache.noindex/pip.log; do
+            if [ -f "$log" ]; then tail -80 "$log"; fi
+          done
+  ios:
+    name: Upload iOS to internal TestFlight
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: [self-hosted, macOS, ARM64, bjorn-release]
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - name: Verify this is the current main commit
+        run: test "$(git rev-parse HEAD)" = "$(git ls-remote origin refs/heads/main | cut -f1)"
+      - name: Archive and upload iOS
+        run: |
+          export PATH="/opt/homebrew/bin:$PATH"
+          python3 distribution/testflight.py --upload
+      - name: Show iOS build or upload errors
+        if: failure()
+        run: |
+          for log in dist/testflight/archive.log dist/testflight/upload.log; do
+            if [ -f "$log" ]; then tail -80 "$log"; fi
+          done
