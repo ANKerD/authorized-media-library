@@ -52,6 +52,13 @@ jobs:
         run: |
           export PATH="/opt/homebrew/bin:$PATH"
           python3 distribution/testflight.py --upload
+      - name: Disable the old weekly publisher
+        run: |
+          agent="$HOME/Library/LaunchAgents/com.andisodantas.bjorn-testflight-renewal.plist"
+          if [ -f "$agent" ]; then
+            launchctl bootout "gui/$(id -u)" "$agent" || true
+            launchctl disable "gui/$(id -u)/com.andisodantas.bjorn-testflight-renewal"
+          fi
       - name: Show iOS build or upload errors
         if: failure()
         run: |
