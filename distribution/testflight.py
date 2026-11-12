@@ -36,8 +36,7 @@ def main():
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            print('Another Bjorn iOS release is running; skipped.')
-            return
+            raise SystemExit('Another Bjorn iOS release is running; retry this upload.')
         state = json.loads(STATE.read_text()) if STATE.exists() else {}
         now = datetime.datetime.now(datetime.timezone.utc)
         try:

@@ -1,0 +1,32 @@
+name: Bjorn build checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    name: Build Bjorn Server
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build server
+        run: |
+          xcodebuild -project 'bjorn-server/Bjorn Server/Bjorn Server.xcodeproj' -scheme 'Bjorn Server' -configuration Release -destination 'generic/platform=macOS' CODE_SIGNING_ALLOWED=NO build
+          python3 -m compileall -q bjorn-server/core.py bjorn-server/daemon.py bjorn-server/subtitles.py
+  ios:
+    name: Build Bjorn iOS
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Archive iOS app and share extension
+        run: |
+          xcodebuild -project 'ios/Bjorn Client/Bjorn Client.xcodeproj' -scheme 'Bjorn Mobile' -configuration Release -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Bjorn.xcarchive" CODE_SIGNING_ALLOWED=NO archive
+          test -d "$RUNNER_TEMP/Bjorn.xcarchive/Products/Applications/Bjorn Mobile.app/PlugIns/Bjorn Share.appex"
+          test -f "$RUNNER_TEMP/Bjorn.xcarchive/Products/Applications/Bjorn Mobile.app/PrivacyInfo.xcprivacy"
