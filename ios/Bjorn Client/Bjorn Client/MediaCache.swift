@@ -169,7 +169,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     @Published private(set) var connection: LibraryConnection = .unknown
     @Published private(set) var queuedDownloads: [MediaItem] = []
     @Published private(set) var wifiOnlyDownloads: Set<String> = []
-    @Published private(set) var waitingForWiFi = false
+    @Published private(set) var waitingForWiFi = true
     @Published private(set) var serverNames: [String: String] = UserDefaults.standard.dictionary(forKey: "bjorn-server-names") as? [String: String] ?? [:]
     @Published private(set) var connectedServerIDs: Set<String> = []
     @Published private(set) var visualTracks: [String: VisualSubtitleTrack] = [:]

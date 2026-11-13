@@ -220,6 +220,8 @@ struct ContentView: View {
     @State private var lastSavedPosition = 0.0
     @State private var removalFolder: Folder?
     @State private var pendingBulkDownload: PendingBulkDownload?
+    @State private var pendingMeteredDownload: MediaItem?
+    @State private var pendingQueueMeteredDownload: MediaItem?
     @State private var folderPath: [Folder] = []
     @State private var selectedServerID = ""
     @State private var searchText = ""
@@ -328,9 +330,14 @@ struct ContentView: View {
         } message: { folder in Text("Os downloads em \(folder.name) e suas subpastas serão removidos deste dispositivo.") }
         .confirmationDialog("Quando baixar?", item: $pendingBulkDownload, titleVisibility: .visible) { request in
             Button("Aguardar Wi‑Fi") { Task { await cache.download(request.items, allowsCellular: false) } }
-            Button("Baixar agora") { Task { await cache.download(request.items, allowsCellular: true) } }
             Button("Cancelar", role: .cancel) { }
         } message: { request in Text("Este conjunto tem aproximadamente \(ByteCountFormatter.string(fromByteCount: request.bytes, countStyle: .file)).") }
+        .confirmationDialog("Baixar usando rede tarifada?", item: $pendingMeteredDownload, titleVisibility: .visible) { item in
+            Button("Baixar este arquivo") { Task { await cache.download(item, allowsCellular: true, overrideManualRemoval: true, priority: true) } }
+            Button("Cancelar", role: .cancel) { if openWhenReadyID == item.id { openWhenReadyID = nil } }
+        } message: { item in
+            Text("\(item.title)\(item.size.map { " · " + ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "") será baixado pela rede atual.")
+        }
         .confirmationDialog("Baixar automaticamente nos dados móveis?", isPresented: $confirmsCellularSync, titleVisibility: .visible) {
             Button("Ativar") { syncOnCellular = true }
             Button("Cancelar", role: .cancel) { }
@@ -532,7 +539,7 @@ struct ContentView: View {
                                         .tint(BjornDesign.accent)
                                 }.frame(maxWidth: .infinity, alignment: .leading)
                                 if cache.wifiOnlyDownloads.contains(item.id) {
-                                    Button("Baixar agora") { Task { await cache.download(item, allowsCellular: true, priority: true) } }
+                                    Button("Baixar agora") { requestSingleDownload(item, inQueue: true) }
                                         .buttonStyle(.bordered)
                                 }
                                 Button(role: .destructive) { cache.removeDownload(item) } label: { LibraryActionIcon(name: "xmark.circle") }
@@ -550,7 +557,7 @@ struct ContentView: View {
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                 LibraryRowActions {
                                 if cache.wifiOnlyDownloads.contains(item.id) {
-                                    Button("Baixar agora") { Task { await cache.download(item, allowsCellular: true, priority: true) } }
+                                    Button("Baixar agora") { requestSingleDownload(item, inQueue: true) }
                                         .buttonStyle(.bordered)
                                 } else {
                                     Button("Priorizar") { cache.prioritize(item) }
@@ -567,6 +574,12 @@ struct ContentView: View {
             }
             .navigationTitle("Downloads")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("OK") { showsDownloadQueue = false } } }
+        }
+        .confirmationDialog("Baixar usando rede tarifada?", item: $pendingQueueMeteredDownload, titleVisibility: .visible) { item in
+            Button("Baixar este arquivo") { Task { await cache.download(item, allowsCellular: true, overrideManualRemoval: true, priority: true) } }
+            Button("Cancelar", role: .cancel) { }
+        } message: { item in
+            Text("\(item.title)\(item.size.map { " · " + ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "") será baixado pela rede atual.")
         }
         .presentationDetents([.medium, .large])
     }
@@ -1649,7 +1662,7 @@ struct ContentView: View {
             if download.state == .queued || download.state == .downloading {
                 Button { cache.prioritize(item) } label: { Label("Priorizar download", systemImage: "arrow.up.to.line") }
             }
-            Button { Task { await cache.download(item, allowsCellular: true, overrideManualRemoval: true) } } label: { Label("Baixar arquivo", systemImage: "arrow.down.to.line") }
+            Button { requestSingleDownload(item) } label: { Label("Baixar arquivo", systemImage: "arrow.down.to.line") }
                 .disabled(!item.isReady)
             Button { requestBulkDownload(downloadsStarting(at: item)) } label: { Label("Baixar este e todos os arquivos adiante", systemImage: "arrow.down.to.line.compact") }
             if isDownloaded { Button(role: .destructive) { cache.removeDownload(item) } label: { Label("Remover download", systemImage: "trash") } }
@@ -1705,7 +1718,7 @@ struct ContentView: View {
             if let url = cache.localURL(for: item) { openInReader(url) }
             else {
                 openWhenReadyID = item.id
-                Task { await cache.download(item, allowsCellular: true, overrideManualRemoval: true, priority: true) }
+                requestSingleDownload(item)
             }
             return
         }
@@ -1728,6 +1741,12 @@ struct ContentView: View {
         let siblings = cache.items.filter { $0.folder_id == item.folder_id }
         guard let index = siblings.firstIndex(where: { $0.id == item.id }) else { return [item] }
         return Array(siblings[index...])
+    }
+
+    private func requestSingleDownload(_ item: MediaItem, inQueue: Bool = false) {
+        if cache.waitingForWiFi {
+            if inQueue { pendingQueueMeteredDownload = item } else { pendingMeteredDownload = item }
+        } else { Task { await cache.download(item, allowsCellular: false, overrideManualRemoval: true, priority: true) } }
     }
 
     private func requestBulkDownload(_ items: [MediaItem]) {
@@ -1811,7 +1830,7 @@ struct ContentView: View {
             case .notDownloaded:
                 downloadButton(item)
             case .failed:
-                Button { Task { await cache.download(item, allowsCellular: true, overrideManualRemoval: true) } } label: {
+                Button { requestSingleDownload(item) } label: {
                     LibraryActionIcon(name: "arrow.down.to.line").overlay { Image(systemName: "slash.forward").font(.caption.bold()).foregroundStyle(platformBackground) }
                 }
                     .accessibilityLabel("Tentar baixar \(item.title) novamente")
@@ -1823,7 +1842,7 @@ struct ContentView: View {
     }
 
     private func downloadButton(_ item: MediaItem) -> some View {
-        Button { Task { await cache.download(item, allowsCellular: true, overrideManualRemoval: true) } } label: { LibraryActionIcon(name: "arrow.down.to.line") }
+        Button { requestSingleDownload(item) } label: { LibraryActionIcon(name: "arrow.down.to.line") }
             .accessibilityLabel("Baixar \(item.title)")
     }
 
