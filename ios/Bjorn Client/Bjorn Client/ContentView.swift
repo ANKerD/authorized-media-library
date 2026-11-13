@@ -326,8 +326,9 @@ struct ContentView: View {
         .confirmationDialog("Remover downloads da pasta?", item: $removalFolder, titleVisibility: .visible) { folder in
             Button("Remover", role: .destructive) { folderContents(in: folder).forEach(cache.removeDownload) }
         } message: { folder in Text("Os downloads em \(folder.name) e suas subpastas serão removidos deste dispositivo.") }
-        .confirmationDialog("Download grande", item: $pendingBulkDownload, titleVisibility: .visible) { request in
-            Button("Baixar \(ByteCountFormatter.string(fromByteCount: request.bytes, countStyle: .file))") { Task { await cache.download(request.items, allowsCellular: true) } }
+        .confirmationDialog("Quando baixar?", item: $pendingBulkDownload, titleVisibility: .visible) { request in
+            Button("Aguardar Wi‑Fi") { Task { await cache.download(request.items, allowsCellular: false) } }
+            Button("Baixar agora") { Task { await cache.download(request.items, allowsCellular: true) } }
             Button("Cancelar", role: .cancel) { }
         } message: { request in Text("Este conjunto tem aproximadamente \(ByteCountFormatter.string(fromByteCount: request.bytes, countStyle: .file)).") }
         .confirmationDialog("Baixar automaticamente nos dados móveis?", isPresented: $confirmsCellularSync, titleVisibility: .visible) {
@@ -524,12 +525,16 @@ struct ContentView: View {
                             HStack(alignment: .top, spacing: 12) {
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text(item.title).font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
-                                    Text(status.expected > 0 ? "Download \(min(100, Int(Double(status.downloaded) / Double(status.expected) * 100)))%" : "Baixando…")
+                                    Text(cache.wifiOnlyDownloads.contains(item.id) && cache.waitingForWiFi ? "Aguardando Wi‑Fi" : status.expected > 0 ? "Download \(min(100, Int(Double(status.downloaded) / Double(status.expected) * 100)))%" : "Baixando…")
                                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                                     ProgressView(value: status.fractionCompleted)
                                         .progressViewStyle(.linear)
                                         .tint(BjornDesign.accent)
                                 }.frame(maxWidth: .infinity, alignment: .leading)
+                                if cache.wifiOnlyDownloads.contains(item.id) {
+                                    Button("Baixar agora") { Task { await cache.download(item, allowsCellular: true, priority: true) } }
+                                        .buttonStyle(.bordered)
+                                }
                                 Button(role: .destructive) { cache.removeDownload(item) } label: { LibraryActionIcon(name: "xmark.circle") }
                                     .buttonStyle(.borderless)
                                     .accessibilityLabel("Cancelar download de \(item.title)")
@@ -544,8 +549,13 @@ struct ContentView: View {
                                 Text(item.title).font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                 LibraryRowActions {
-                                Button("Priorizar") { cache.prioritize(item) }
-                                    .buttonStyle(.bordered)
+                                if cache.wifiOnlyDownloads.contains(item.id) {
+                                    Button("Baixar agora") { Task { await cache.download(item, allowsCellular: true, priority: true) } }
+                                        .buttonStyle(.bordered)
+                                } else {
+                                    Button("Priorizar") { cache.prioritize(item) }
+                                        .buttonStyle(.bordered)
+                                }
                                 Button(role: .destructive) { cache.removeDownload(item) } label: { LibraryActionIcon(name: "xmark.circle") }
                                     .buttonStyle(.borderless)
                                     .accessibilityLabel("Remover \(item.title) da fila")
@@ -1728,11 +1738,8 @@ struct ContentView: View {
             }
         }
         let bytes = pending.reduce(Int64(0)) { $0 + ($1.size ?? 0) }
-        guard pending.count > 1, bytes > 1_000_000_000 else {
-            Task { await cache.download(items, allowsCellular: true) }
-            return
-        }
-        pendingBulkDownload = .init(items: items, bytes: bytes)
+        guard !pending.isEmpty else { return }
+        pendingBulkDownload = .init(items: pending, bytes: bytes)
     }
 
     @ViewBuilder

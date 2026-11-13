@@ -168,6 +168,8 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     @Published private(set) var isLoading = true
     @Published private(set) var connection: LibraryConnection = .unknown
     @Published private(set) var queuedDownloads: [MediaItem] = []
+    @Published private(set) var wifiOnlyDownloads: Set<String> = []
+    @Published private(set) var waitingForWiFi = false
     @Published private(set) var serverNames: [String: String] = UserDefaults.standard.dictionary(forKey: "bjorn-server-names") as? [String: String] ?? [:]
     @Published private(set) var connectedServerIDs: Set<String> = []
     @Published private(set) var visualTracks: [String: VisualSubtitleTrack] = [:]
@@ -189,6 +191,8 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     private let progressKey = "authorized-media-progress"
     private let playbackDurationKey = "authorized-media-playback-durations"
     private let desiredDownloadsKey = "authorized-media-desired-downloads"
+    private let wifiOnlyDownloadsKey = "bjorn-wifi-only-downloads"
+    private let networkMonitor = NWPathMonitor()
     private let dirtyDownloadsKey = "bjorn-pending-download-sync"
     private let pendingProgressKey = "bjorn-pending-progress"
     private let deviceID: String
@@ -217,7 +221,10 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         wifi = URLSessionConfiguration.background(withIdentifier: "com.example.authorized-media-library.wifi")
         cellular = URLSessionConfiguration.background(withIdentifier: "com.example.authorized-media-library.cellular")
         #endif
+        wifi.waitsForConnectivity = true
         wifi.allowsCellularAccess = false
+        wifi.allowsExpensiveNetworkAccess = false
+        wifi.allowsConstrainedNetworkAccess = false
         wifiSession = URLSession(configuration: wifi, delegate: self, delegateQueue: nil)
         cellular.allowsCellularAccess = true
         cellularSession = URLSession(configuration: cellular, delegate: self, delegateQueue: nil)
@@ -233,6 +240,12 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         folders = (try? JSONDecoder().decode([Folder].self, from: UserDefaults.standard.data(forKey: foldersKey) ?? Data())) ?? []
         manuallyRemoved = Set(UserDefaults.standard.stringArray(forKey: manuallyRemovedKey) ?? [])
         desiredDownloads = Set(UserDefaults.standard.stringArray(forKey: desiredDownloadsKey) ?? [])
+        wifiOnlyDownloads = Set(UserDefaults.standard.stringArray(forKey: wifiOnlyDownloadsKey) ?? [])
+        networkMonitor.pathUpdateHandler = { [weak self] path in
+            let waiting = path.status != .satisfied || path.isExpensive || path.isConstrained || path.usesInterfaceType(.cellular)
+            Task { @MainActor [weak self] in self?.waitingForWiFi = waiting }
+        }
+        networkMonitor.start(queue: DispatchQueue(label: "bjorn.download-network"))
         dirtyDownloads = Set(UserDefaults.standard.stringArray(forKey: dirtyDownloadsKey) ?? [])
         let positions = UserDefaults.standard.dictionary(forKey: progressKey) ?? [:]
         let durations = UserDefaults.standard.dictionary(forKey: playbackDurationKey) ?? [:]
@@ -339,6 +352,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
                 await savePlaybackPosition(for: item, seconds: seconds)
             }
             if syncOnWiFi || syncOnCellular { syncDesiredDownloads(allowsCellular: syncOnCellular) }
+            else { enqueue(items.filter { wifiOnlyDownloads.contains($0.id) }, allowsCellular: false) }
             startNextDownloads()
             return true
         } catch { connectedServerIDs = []; connection = .offline; status = "Não foi possível carregar: \(error.localizedDescription)"; return false }
@@ -354,6 +368,17 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         guard !manuallyRemoved.contains(item.id) || overrideManualRemoval else { return }
         if overrideManualRemoval { manuallyRemoved.remove(item.id); saveManualRemovals() }
         desiredDownloads.insert(item.id); saveDesiredDownloads()
+        if allowsCellular {
+            wifiOnlyDownloads.remove(item.id)
+            UserDefaults.standard.set(Array(wifiOnlyDownloads), forKey: wifiOnlyDownloadsKey)
+            if let request = activeRequests[item.id], !request.allowsCellular {
+                activeRequests.removeValue(forKey: item.id); activeDownloadIDs.remove(item.id)
+                request.task?.cancel(); downloads[item.id] = DownloadStatus(state: .queued)
+            }
+            if let index = downloadQueue.firstIndex(where: { $0.item.id == item.id && !$0.allowsCellular }) {
+                downloadQueue.remove(at: index).task?.cancel()
+            }
+        }
         enqueue([item], allowsCellular: allowsCellular, priority: priority)
         await saveDesiredDownloadsToServer()
     }
@@ -379,12 +404,18 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         guard !available.isEmpty else { return }
         manuallyRemoved.subtract(available.map(\.id)); saveManualRemovals()
         desiredDownloads.formUnion(available.map(\.id)); saveDesiredDownloads()
+        if !allowsCellular {
+            wifiOnlyDownloads.formUnion(available.filter { localURL(for: $0) == nil && downloads[$0.id]?.state != .downloading }.map(\.id))
+            UserDefaults.standard.set(Array(wifiOnlyDownloads), forKey: wifiOnlyDownloadsKey)
+        }
         enqueue(available, allowsCellular: allowsCellular)
         await saveDesiredDownloadsToServer()
     }
 
     func syncDesiredDownloads(allowsCellular: Bool) {
-        enqueue(items.filter { $0.isAvailable != false && desiredDownloads.contains($0.id) }, allowsCellular: allowsCellular)
+        let desired = items.filter { $0.isAvailable != false && desiredDownloads.contains($0.id) }
+        enqueue(desired.filter { wifiOnlyDownloads.contains($0.id) }, allowsCellular: false)
+        enqueue(desired.filter { !wifiOnlyDownloads.contains($0.id) }, allowsCellular: allowsCellular)
     }
 
     func localURL(for item: MediaItem) -> URL? {
@@ -487,6 +518,8 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     func removeDownload(_ item: MediaItem) {
         manuallyRemoved.insert(item.id); saveManualRemovals()
         desiredDownloads.remove(item.id); saveDesiredDownloads()
+        wifiOnlyDownloads.remove(item.id)
+        UserDefaults.standard.set(Array(wifiOnlyDownloads), forKey: wifiOnlyDownloadsKey)
         Task { await saveDesiredDownloadsToServer() }
         downloadQueue.removeAll { $0.item.id == item.id }
         refreshQueuedDownloads()
@@ -583,6 +616,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         catch { Task { @MainActor in downloads[id] = DownloadStatus(state: .failed); status = "Não foi possível salvar o download" }; return }
         Task { @MainActor in
             defer { try? fm.removeItem(at: stagedURL) }
+            guard activeRequests[id]?.task === downloadTask else { return }
             do {
                 guard desiredDownloads.contains(id), !manuallyRemoved.contains(id) else { try? fm.removeItem(at: stagedURL); downloads[id] = DownloadStatus(state: .notDownloaded); return }
                 let size = try stagedURL.resourceValues(forKeys: [.fileSizeKey]).fileSize.map(Int64.init) ?? 0
@@ -599,6 +633,8 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
                 files.removeAll { $0.id == id }
                 files.append(CachedFile(id: id, server_id: items.first(where: { $0.id == id })?.server_id, path: destination.path, accessedAt: .now, completedAt: nil, size: size, revision: items.first(where: { $0.id == id })?.revision))
                 downloads[id] = DownloadStatus(state: .downloaded, downloaded: size, expected: size)
+                wifiOnlyDownloads.remove(id)
+                UserDefaults.standard.set(Array(wifiOnlyDownloads), forKey: wifiOnlyDownloadsKey)
                 saveMetadata(); status = "Arquivo salvo offline"
             } catch let error as CocoaError where error.code == .fileWriteOutOfSpace { downloads[id] = DownloadStatus(state: .failed); status = "Cota atingida — remova downloads antes de baixar outro arquivo" }
             catch { downloads[id] = DownloadStatus(state: .failed); status = "Download inválido: \(error.localizedDescription)" }
