@@ -342,6 +342,12 @@ private final class ServerModel: ObservableObject {
         }
     }
 
+    func resumePlaylist(_ jobID: String) async {
+        await work("Atualizando a fila…") {
+            let _: [String: Bool] = try await request("playlist-queue/\(jobID)/resume", method: "POST")
+        }
+    }
+
     func retryShared(_ id: String) async {
         await work("Reenfileirando link…") { let _: [String: Bool] = try await request("imports/\(id)/retry", method: "POST") }
     }
@@ -713,6 +719,10 @@ struct ContentView: View {
                                     HStack {
                                         Text(job.title.isEmpty ? (job.state == "failed" ? "Falha ao consultar link" : model.networkPaused && job.approved == 0 ? "Aguardando Wi‑Fi para consultar" : "Consultando link…") : job.title).font(.subheadline.weight(.semibold))
                                         Spacer()
+                                        if job.state == "paused" {
+                                            Button("Retomar downloads automáticos") { Task { await model.resumePlaylist(job.id) } }
+                                                .disabled(model.isWorking)
+                                        }
                                         if job.state == "failed" || (job.state == "listing" && model.networkPaused && job.approved == 0) {
                                             Button(model.networkPaused ? "Consultar agora" : "Tentar novamente") {
                                                 if model.networkPaused { pendingPlaylistListingID = job.id; confirmPlaylistListing = true }
@@ -720,6 +730,7 @@ struct ContentView: View {
                                             }.disabled(model.isWorking)
                                         }
                                     }
+                                    if job.state == "paused" { Text("Downloads automáticos pausados nesta playlist.").font(.caption).foregroundStyle(.secondary) }
                                     if !job.error.isEmpty { Text(job.error).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
                                     ForEach(job.items) { item in
                                         HStack(spacing: 8) {
@@ -731,10 +742,10 @@ struct ContentView: View {
                                                 if !item.error.isEmpty { Text(item.error).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
                                             }
                                             Spacer()
-                                            if item.retryable == 1 && (item.state == "failed" || (model.networkPaused && item.approved == 0 && ["queued", "downloading"].contains(item.state))) {
-                                                Button(model.networkPaused ? "Baixar agora" : "Tentar novamente") {
+                                            if item.retryable == 1 && (item.state == "failed" || ((model.networkPaused || job.state == "paused") && item.approved == 0 && ["queued", "downloading"].contains(item.state))) {
+                                                Button(model.networkPaused || job.state == "paused" ? "Baixar agora" : "Tentar novamente") {
                                                     let selection = PlaylistSelection(jobID: job.id, item: item)
-                                                    if model.networkPaused { pendingPlaylistItem = selection }
+                                                    if model.networkPaused || job.state == "paused" { pendingPlaylistItem = selection }
                                                     else { Task { await model.downloadPlaylistItem(selection, allowMetered: false) } }
                                                 }
                                                 .disabled(model.isWorking)

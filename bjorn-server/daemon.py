@@ -431,7 +431,7 @@ class BjornDaemon:
         if parsed.scheme not in {'http', 'https'} or not parsed.hostname or payload.media_kind not in {'video', 'music', 'podcast'}:
             raise ValueError('Informe um link HTTP ou HTTPS de áudio ou vídeo.')
         with self.lock, sync_database(self.root_path()) as db:
-            existing = db.execute("SELECT id FROM playlist_jobs WHERE url=? AND media_kind=? AND max_height IS ? AND state IN ('listing','ready')", (url, payload.media_kind, payload.max_height)).fetchone()
+            existing = db.execute("SELECT id FROM playlist_jobs WHERE url=? AND media_kind=? AND max_height IS ? AND state IN ('listing','ready','paused')", (url, payload.media_kind, payload.max_height)).fetchone()
             if existing:
                 if payload.allow_metered_metadata:
                     db.execute("UPDATE playlist_jobs SET approved=1 WHERE id=? AND state='listing'", (existing[0],))
@@ -464,6 +464,11 @@ class BjornDaemon:
             if not changed: raise ValueError('Esta playlist já foi consultada.')
             if self.playlist_current == (job_id, 0) and allow_metered:
                 self.playlist_allow_current = True
+
+    def resume_playlist(self, job_id):
+        with self.lock, sync_database(self.root_path()) as db:
+            if not db.execute("UPDATE playlist_jobs SET state='ready' WHERE id=? AND state='paused'", (job_id,)).rowcount:
+                raise ValueError('Esta fila não está pausada.')
 
     def list_playlist(self, root, job, stop):
         job_id, url, kind, height = job
@@ -565,7 +570,7 @@ class BjornDaemon:
             try:
                 with sync_database(root) as db:
                     listing = db.execute("SELECT id,url,media_kind,max_height FROM playlist_jobs WHERE state='listing' AND (?=0 OR approved=1) ORDER BY rowid LIMIT 1", (int(network_blocked()),)).fetchone()
-                    item = None if listing else db.execute("SELECT i.job_id,i.idx,i.title,i.url,j.folder,j.media_kind,j.max_height,i.approved FROM playlist_items i JOIN playlist_jobs j ON j.id=i.job_id WHERE i.state='queued' AND j.state='ready' AND (?=0 OR i.approved=1) ORDER BY i.approved DESC,j.rowid,i.idx LIMIT 1", (int(network_blocked()),)).fetchone()
+                    item = None if listing else db.execute("SELECT i.job_id,i.idx,i.title,i.url,j.folder,j.media_kind,j.max_height,i.approved FROM playlist_items i JOIN playlist_jobs j ON j.id=i.job_id WHERE i.state='queued' AND (j.state='ready' OR (j.state='paused' AND i.approved=1)) AND (?=0 OR i.approved=1) ORDER BY i.approved DESC,j.rowid,i.idx LIMIT 1", (int(network_blocked()),)).fetchone()
                 if listing: self.list_playlist(root, listing, stop)
                 elif item: self.download_playlist_item(root, item, stop)
             except Exception as error:
@@ -1260,6 +1265,14 @@ def enqueue_playlist(payload: DownloadInput):
 def approve_playlist_item(job_id: UUID, index: int, payload: PlaylistApproval):
     try:
         daemon.approve_playlist_item(str(job_id), index, payload.allow_metered)
+        return {'ok': True}
+    except ValueError as error: raise HTTPException(422, str(error))
+
+
+@app.post('/api/admin/playlist-queue/{job_id}/resume')
+def resume_playlist(job_id: UUID):
+    try:
+        daemon.resume_playlist(str(job_id))
         return {'ok': True}
     except ValueError as error: raise HTTPException(422, str(error))
 
