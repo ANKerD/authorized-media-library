@@ -25,7 +25,7 @@ import AVFoundation
 @main struct Check {
     @MainActor static func main() async throws {
         for scenario in ["fresh", "completed", "interrupted"] {
-        let item = AVPlayerItem(url: URL(fileURLWithPath: CommandLine.arguments[1]))
+        let item = AVPlayerItem(url: URL(string: CommandLine.arguments[1])!)
         let host = Host()
         let player = AVPlayer(playerItem: item)
         player.isMuted = true
@@ -55,10 +55,10 @@ with tempfile.TemporaryDirectory(prefix="bjorn-audio-check-") as directory:
     swift = pathlib.Path(directory) / "Check.swift"
     binary = pathlib.Path(directory) / "check"
     swift.write_text(harness)
-    subprocess.run(["swiftc", "-parse-as-library", str(swift), "-o", str(binary)], check=True)
-    audio = pathlib.Path(sys.argv[1]).resolve() if len(sys.argv) == 2 else pathlib.Path(directory) / "tone.wav"
+    subprocess.run(["xcrun", "swiftc", "-parse-as-library", str(swift), "-o", str(binary)], check=True)
+    audio = sys.argv[1] if len(sys.argv) == 2 and sys.argv[1].startswith(("http://", "https://")) else (pathlib.Path(sys.argv[1]).resolve() if len(sys.argv) == 2 else pathlib.Path(directory) / "tone.wav").as_uri()
     if len(sys.argv) == 1:
-        with wave.open(str(audio), "wb") as output:
+        with wave.open(str(pathlib.Path(directory) / "tone.wav"), "wb") as output:
             output.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
             output.writeframes(b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * n / 44100))) for n in range(44100 * 3)))
     subprocess.run([str(binary), str(audio)], check=True)

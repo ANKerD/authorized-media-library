@@ -381,7 +381,7 @@ struct ContentView: View {
                     #if os(macOS)
                     HStack(spacing: 0) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Bjorn").font(.title2.bold()).padding(.horizontal, 12).padding(.bottom, 16)
+                            Text("Bjorn").font(.title2.bold()).padding(.horizontal, 6).padding(.bottom, 16)
                             sidebarButton("Biblioteca", icon: "books.vertical", selected: selectedTab == 0 && libraryFilter != .downloaded) {
                                 selectedTab = 0; folderPath.removeAll(); libraryFilter = .all
                             }
@@ -391,17 +391,18 @@ struct ContentView: View {
                             sidebarButton("Servidores e ajustes", icon: "server.rack", selected: selectedTab == 2) { selectedTab = 2 }
                             Spacer()
                         }
-                        .padding(12)
+                        .padding(8)
                         .frame(width: 200, alignment: .topLeading)
                         .background(.quaternary.opacity(0.35))
                         Divider()
                         Group {
-                            if selectedTab == 0 { library.safeAreaInset(edge: .bottom, spacing: 0) { bottomBars } }
+                            if selectedTab == 0 { library }
                             else if selectedTab == 1 { playerTab }
-                            else { settings.safeAreaInset(edge: .bottom, spacing: 0) { bottomBars } }
+                            else { settings }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
+                    .safeAreaInset(edge: .bottom, spacing: 0) { bottomBars }
                     #else
                     TabView(selection: Binding(get: { selectedTab }, set: { tab in
                         selectedTab = tab
@@ -429,9 +430,12 @@ struct ContentView: View {
     #if os(macOS)
     private func sidebarButton(_ title: String, icon: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label(title, systemImage: icon)
+            HStack(spacing: 8) {
+                Image(systemName: icon).frame(width: 20)
+                Text(title)
+            }
                 .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 6)
                 .background(selected ? BjornDesign.accent.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 8))
                 .contentShape(Rectangle())
         }
@@ -445,6 +449,9 @@ struct ContentView: View {
         VStack(spacing: 0) {
             downloadQueueBar
             if let item = playingItem, let player {
+                #if os(macOS)
+                desktopMiniPlayer(player, item)
+                #else
                 HStack(spacing: 10) {
                     Button { selectedTab = 1 } label: {
                         HStack(spacing: 10) {
@@ -486,9 +493,60 @@ struct ContentView: View {
                         .accessibilityHidden(true)
                     }
                 }
+                #endif
             }
         }
     }
+
+    #if os(macOS)
+    private func desktopMiniPlayer(_ player: AVPlayer, _ item: MediaItem) -> some View {
+        let playing = isPlaying
+        return HStack(spacing: 12) {
+            Button { selectedTab = 1 } label: {
+                HStack(spacing: 10) {
+                    mediaArtwork(item, size: 40)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        Text(isBuffering ? "Carregando…" : playing ? "Em reprodução" : "Pausado")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Abrir reprodução: \(item.title)")
+            .frame(minWidth: 120, maxWidth: 240)
+
+            Button { if let previous = adjacentQueueItem(to: item, offset: -1) { Task { await playOrStream(previous) } } } label: {
+                Image(systemName: "backward.end.fill").frame(width: 36, height: 44)
+            }
+            .disabled(adjacentQueueItem(to: item, offset: -1) == nil)
+            .accessibilityLabel("Mídia anterior")
+            Button { togglePlayback() } label: {
+                Image(systemName: playing ? "pause.fill" : "play.fill").frame(width: 44, height: 44)
+            }
+            .accessibilityLabel(playing ? "Pausar" : "Reproduzir")
+            Button { if let next = adjacentQueueItem(to: item, offset: 1) { Task { await playOrStream(next) } } } label: {
+                Image(systemName: "forward.end.fill").frame(width: 36, height: 44)
+            }
+            .disabled(adjacentQueueItem(to: item, offset: 1) == nil)
+            .accessibilityLabel("Próxima mídia")
+
+            if playbackDuration > 0 {
+                Text(timeLabel(playbackPosition)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                playbackTimeline(player).frame(minWidth: 80, maxWidth: .infinity)
+                Text(timeLabel(playbackDuration)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            } else { Spacer(minLength: 0) }
+            airPlayButton(player)
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        .background(.regularMaterial)
+        .overlay(alignment: .top) { Divider() }
+    }
+    #endif
 
     @ViewBuilder
     private var downloadQueueBar: some View {
@@ -587,7 +645,11 @@ struct ContentView: View {
     private var library: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 0) {
+                #if os(macOS)
+                Text(folderPath.last?.name ?? "Biblioteca").font(.title2.bold()).padding(.horizontal).padding(.top, 8)
+                #else
                 Text(folderPath.last?.name ?? "Biblioteca").font(.largeTitle.bold()).padding(.horizontal).padding(.top, 8)
+                #endif
                 searchBar.padding(.horizontal).padding(.vertical, 8)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -1006,11 +1068,11 @@ struct ContentView: View {
             .accessibilityLabel("Mídia anterior")
             .disabled(previous == nil)
             Button { togglePlayback() } label: {
-                Image(systemName: player.timeControlStatus == .playing ? "pause.fill" : "play.fill")
+                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 30, weight: .medium))
                     .frame(width: 64, height: 64)
             }
-            .accessibilityLabel(player.timeControlStatus == .playing ? "Pausar" : "Reproduzir")
+            .accessibilityLabel(isPlaying ? "Pausar" : "Reproduzir")
             Button {
                 if let next { Task { await playOrStream(next) } }
             } label: {
@@ -1075,13 +1137,13 @@ struct ContentView: View {
                         }
                         Spacer()
                         Button { togglePlayback(); showLandscapeControls() } label: {
-                            Image(systemName: player.timeControlStatus == .playing ? "pause.fill" : "play.fill")
+                            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                                 .font(.system(size: 30, weight: .medium))
                                 .frame(width: 64, height: 64)
                                 .background(.black.opacity(0.45), in: Circle())
                         }
                         .foregroundStyle(.white)
-                        .accessibilityLabel(player.timeControlStatus == .playing ? "Pausar" : "Reproduzir")
+                        .accessibilityLabel(isPlaying ? "Pausar" : "Reproduzir")
                         Spacer()
                         if playbackDuration > 0 {
                             HStack(spacing: 8) {
@@ -1300,6 +1362,33 @@ struct ContentView: View {
     }
 
     private var playerTab: some View {
+        #if os(macOS)
+        NavigationStack {
+            GeometryReader { geometry in
+                ScrollView {
+                    if let player, let item = playingItem {
+                        if geometry.size.width >= 720 {
+                            HStack(alignment: .top, spacing: 24) {
+                                desktopNowPlaying(player, item).frame(maxWidth: .infinity)
+                                desktopQueue.frame(width: min(340, geometry.size.width * 0.36))
+                            }
+                            .padding(24)
+                        } else {
+                            VStack(alignment: .leading, spacing: 24) {
+                                desktopNowPlaying(player, item)
+                                desktopQueue
+                            }
+                            .padding(16)
+                        }
+                    } else {
+                        ContentUnavailableView("Nada em reprodução", systemImage: "play.rectangle", description: Text("Escolha uma mídia na biblioteca."))
+                            .frame(maxWidth: .infinity, minHeight: 300)
+                    }
+                }
+            }
+            .navigationTitle("Em reprodução")
+        }
+        #else
         NavigationStack {
             List {
                 searchBar
@@ -1324,7 +1413,54 @@ struct ContentView: View {
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Player")
         }
+        #endif
     }
+
+    #if os(macOS)
+    private func desktopNowPlaying(_ player: AVPlayer, _ item: MediaItem) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Em reprodução").font(.title2.weight(.semibold))
+            if item.content_type.hasPrefix("video/") {
+                pinnedPlayer(player)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+            } else {
+                mediaArtwork(item, size: 176)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, 8)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.title).font(.title2.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                if let folder = cache.folders.first(where: { $0.id == item.folder_id }) {
+                    Text(folder.name).font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+            HStack(spacing: 8) {
+                Button { showsSpeedPicker = true } label: {
+                    Label("\(speed, specifier: "%.2g")×", systemImage: "speedometer")
+                }
+                .accessibilityLabel("Velocidade de reprodução")
+                audioTracksButton(player)
+                if item.content_type.hasPrefix("video/") { subtitlesButton(player, item) }
+                if isBuffering { ProgressView().controlSize(.small) }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var desktopQueue: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Fila atual").font(.headline)
+                Spacer()
+                Text("\(playbackQueue.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            List { queueRows }
+                .listStyle(.plain)
+                .frame(height: 380)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    #endif
 
     @ViewBuilder private var queueRows: some View {
         if isMusicQueue {
@@ -1537,6 +1673,9 @@ struct ContentView: View {
                 }
             }
             .buttonStyle(.plain)
+            #if os(macOS)
+            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+            #endif
         }
     }
 
@@ -1580,8 +1719,13 @@ struct ContentView: View {
             }
         }
         .buttonStyle(.borderless)
+        #if os(macOS)
+        .padding(.leading, 16)
+        .frame(minHeight: 52)
+        #else
         .padding(.leading, 8)
         .frame(minHeight: 72)
+        #endif
         .background {
             Button { openFolder(folder) } label: {
                 Color.clear.contentShape(Rectangle())
@@ -1637,9 +1781,15 @@ struct ContentView: View {
         }
         .buttonStyle(.borderless)
         .opacity(isUnavailable ? 0.55 : 1)
+        #if os(macOS)
+        .padding(.leading, 16)
+        .padding(.vertical, 4)
+        .frame(minHeight: 52)
+        #else
         .padding(.leading, 8)
         .padding(.bottom, 4)
         .frame(minHeight: 76)
+        #endif
         .background {
             Button { open(item) } label: {
                 Color.clear.contentShape(Rectangle())
@@ -1765,7 +1915,11 @@ struct ContentView: View {
     private func mediaDetails(_ item: MediaItem, _ download: DownloadStatus) -> some View {
         let isDownloaded = cache.localURL(for: item) != nil
         HStack(alignment: .top, spacing: 8) {
+            #if os(macOS)
+            mediaArtwork(item, size: 36, preview: true)
+            #else
             mediaArtwork(item, size: 44, preview: true)
+            #endif
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.title)
                     .font(.subheadline.weight(.medium))
@@ -1910,8 +2064,8 @@ struct ContentView: View {
 
     private func togglePlayback() {
         guard let player else { return }
-        if player.timeControlStatus != .paused { player.pause(); savePosition() }
-        else { player.defaultRate = Float(airPlayRouteActive ? 1 : speed); player.play() }
+        if player.timeControlStatus != .paused { player.pause(); isPlaying = false; savePosition() }
+        else { player.defaultRate = Float(airPlayRouteActive ? 1 : speed); player.play(); isPlaying = true }
     }
 
     private func useDownloadedPlaybackIfAvailable() {
@@ -2068,7 +2222,7 @@ struct ContentView: View {
         player.isMuted = false; player.volume = 1
         player.defaultRate = Float(usingAirPlay ? 1 : speed)
         cache.markPlayed(item)
-        self.player = player; playingItem = item; playbackSource = url; loadedLocalRevision = url.isFileURL ? cache.localRevision(for: item) : nil; playbackPosition = position; pendingSeek = position; playbackDuration = 0; lastSavedPosition = position; isBuffering = true
+        self.player = player; playingItem = item; playbackSource = url; loadedLocalRevision = url.isFileURL ? cache.localRevision(for: item) : nil; playbackPosition = position; pendingSeek = position; playbackDuration = 0; lastSavedPosition = position; isBuffering = true; isPlaying = player.timeControlStatus == .playing
         tracePlayback("item replaced", player: player)
         externalPlaybackObserver = player.observe(\.isExternalPlaybackActive, options: [.old, .new]) { observed, change in
             let disconnected = change.oldValue == true && change.newValue == false

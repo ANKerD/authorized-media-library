@@ -16,7 +16,7 @@ flowchart LR
     Clients --> Offline["Arquivos locais para uso offline"]
 ```
 
-O Bjorn Server pausa transferências em conexões que o macOS classifica como caras (como Personal Hotspot), em Modo de Economia de Dados ou sem conexão disponível. Downloads ativos aguardam uma rede liberada; pedidos pendentes permanecem na fila. Isso também bloqueia o envio de mídia aos clientes e novas atualizações do servidor. A detecção depende da classificação do macOS: para hotspots não reconhecidos, ative o Modo de Economia de Dados nessa rede. Use o app nativo para iniciar o daemon; sem o monitor de rede ativo, o daemon macOS mantém as transferências bloqueadas.
+O Bjorn Server pausa transferências em conexões que o macOS classifica como caras (como Personal Hotspot), em Modo de Economia de Dados ou sem conexão disponível. Downloads ativos aguardam uma rede liberada; pedidos pendentes permanecem na fila. Para links de áudio e vídeo, é possível confirmar a consulta da playlist e autorizar cada item individualmente na rede atual; em rede não tarifada e sem restrições, a fila baixa automaticamente. O envio direto de mídia na rede local, inclusive entre Mac e iPhone no hotspot, continua disponível; conexões roteadas ou por VPN e atualizações do servidor permanecem bloqueadas. A reprodução no próprio Mac também continua disponível. A detecção depende da classificação do macOS: para hotspots não reconhecidos, ative o Modo de Economia de Dados nessa rede. Use o app nativo para iniciar o daemon; sem o monitor de rede ativo, o daemon macOS mantém as transferências bloqueadas.
 
 O app tenta Bonjour primeiro e depois os servidores privados configurados. Se o computador estiver desligado, a lista permanece e os arquivos já baixados continuam disponíveis.
 

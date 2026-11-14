@@ -1,5 +1,6 @@
 import asyncio
 import json
+import ipaddress
 import math
 import mimetypes
 import os
@@ -98,13 +99,22 @@ def require_network():
     if network_blocked(): raise ValueError(NETWORK_PAUSED)
 
 
-def network_process(*args, **kwargs):
-    while network_blocked(): time.sleep(.2)
+def network_process(*args, allow_metered=lambda: False, cancelled=lambda: False, **kwargs):
+    while network_blocked() and not allow_metered():
+        if cancelled(): raise InterruptedError("Transferência interrompida")
+        time.sleep(.2)
+    if cancelled(): raise InterruptedError("Transferência interrompida")
     process = subprocess.Popen(*args, start_new_session=True, **kwargs)
     def monitor():
         paused = False
         while process.poll() is None:
-            blocked = network_blocked()
+            if cancelled():
+                try:
+                    os.killpg(process.pid, signal.SIGCONT)
+                    os.killpg(process.pid, signal.SIGTERM)
+                except ProcessLookupError: pass
+                return
+            blocked = network_blocked() and not allow_metered()
             if blocked != paused:
                 try: os.killpg(process.pid, signal.SIGSTOP if blocked else signal.SIGCONT)
                 except ProcessLookupError: return
@@ -114,8 +124,8 @@ def network_process(*args, **kwargs):
     return process
 
 
-def network_run(command, timeout=None):
-    with network_process(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
+def network_run(command, timeout=None, allow_metered=lambda: False):
+    with network_process(command, allow_metered=allow_metered, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
         try: stdout, stderr = process.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
             os.killpg(process.pid, signal.SIGKILL)
@@ -124,17 +134,38 @@ def network_run(command, timeout=None):
         return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 
+def direct_peer(host):
+    try:
+        address = ipaddress.ip_address(host.split('%', 1)[0])
+        if address.is_loopback: return True
+        if sys.platform != 'darwin': return False
+        result = subprocess.run(['/sbin/route', '-n', 'get', '-inet6' if address.version == 6 else '-inet', str(address)], capture_output=True, text=True, timeout=2, check=True).stdout
+        interface = re.search(r'^\s*interface:\s*(\S+)', result, re.MULTILINE)
+        flags = re.search(r'^\s*flags:\s*<([^>]*)>', result, re.MULTILINE)
+        return bool(interface and flags and 'GATEWAY' not in flags.group(1).split(',') and (re.fullmatch(r'(?:en|bridge|ap|awdl|llw)\d+', interface.group(1)) or (interface.group(1) == 'lo0' and 'LOCAL' in flags.group(1).split(','))))
+    except (ValueError, OSError, subprocess.SubprocessError): return False
+
+
 class NetworkTransferGuard:
     def __init__(self, app): self.app = app
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http": return await self.app(scope, receive, send)
-        if network_blocked():
+        client = scope.get("client")
+        peer = client[0] if client else ''
+        # Only a directly attached peer may bypass the expensive-network block.
+        direct = await asyncio.to_thread(direct_peer, peer) if network_blocked() else False
+        if network_blocked() and not direct:
             return await Response(NETWORK_PAUSED, status_code=503, headers={"Retry-After": "30"})(scope, receive, send)
-        # FileResponse must send chunks so a network change can stop an active transfer.
         scope = dict(scope, extensions={k: v for k, v in scope.get("extensions", {}).items() if k != "http.response.pathsend"})
+        checked = time.monotonic()
         async def guarded_send(message):
-            if network_blocked(): raise ConnectionAbortedError(NETWORK_PAUSED)
+            nonlocal direct, checked
+            if network_blocked():
+                if not direct or time.monotonic() - checked > 5:
+                    direct = await asyncio.to_thread(direct_peer, peer)
+                    checked = time.monotonic()
+                if not direct: raise ConnectionAbortedError(NETWORK_PAUSED)
             await send(message)
         await self.app(scope, receive, guarded_send)
 
@@ -211,6 +242,10 @@ def sync_database(root: Path):
     connection.execute("CREATE TABLE IF NOT EXISTS device_downloads (id TEXT PRIMARY KEY, media_ids TEXT NOT NULL)")
     connection.execute("CREATE TABLE IF NOT EXISTS media_identity (server TEXT NOT NULL, path TEXT NOT NULL, identity TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(server, path))")
     connection.execute("CREATE INDEX IF NOT EXISTS media_identity_lookup ON media_identity(server, identity)")
+    connection.execute("CREATE TABLE IF NOT EXISTS playlist_jobs (id TEXT PRIMARY KEY, url TEXT NOT NULL, media_kind TEXT NOT NULL, max_height INTEGER, title TEXT NOT NULL DEFAULT '', folder TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT 'listing', error TEXT NOT NULL DEFAULT '', approved INTEGER NOT NULL DEFAULT 0)")
+    if 'approved' not in {row[1] for row in connection.execute('PRAGMA table_info(playlist_jobs)')}:
+        connection.execute('ALTER TABLE playlist_jobs ADD COLUMN approved INTEGER NOT NULL DEFAULT 0')
+    connection.execute("CREATE TABLE IF NOT EXISTS playlist_items (job_id TEXT NOT NULL, idx INTEGER NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'queued', progress REAL NOT NULL DEFAULT 0, approved INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '', PRIMARY KEY(job_id, idx))")
     connection.execute("CREATE TABLE IF NOT EXISTS shared_imports (id TEXT PRIMARY KEY, url TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'queued', attempts INTEGER NOT NULL DEFAULT 0, next_try REAL NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '')")
     columns = {row[1] for row in connection.execute('PRAGMA table_info(shared_imports)')}
     if 'media_kind' not in columns: connection.execute("ALTER TABLE shared_imports ADD COLUMN media_kind TEXT NOT NULL DEFAULT 'video'")
@@ -492,7 +527,7 @@ def create_app(settings: Settings) -> FastAPI:
             relative, folder = path.relative_to(settings.root), path.relative_to(settings.root).parent
             folder_id = None if folder == Path(".") else sha256(f"{node_id}:{folder}".encode()).hexdigest()
             add_folder(folder)
-            content_type = {".epub": "application/epub+zip", ".cbz": "application/vnd.comicbook+zip", ".cbr": "application/x-cbr"}.get(path.suffix.lower(), mimetypes.guess_type(path.name)[0] or "application/octet-stream")
+            content_type = {".m4a": "audio/mp4", ".epub": "application/epub+zip", ".cbz": "application/vnd.comicbook+zip", ".cbr": "application/x-cbr"}.get(path.suffix.lower(), mimetypes.guess_type(path.name)[0] or "application/octet-stream")
             stat = path.stat()
             media.append({"id": identities[path], "server_id": node_id, "title": path.stem, "content_type": content_type, "folder_id": folder_id, "folder": str(folder), "sort_key": str(relative), "size": stat.st_size, "revision": f'{stat.st_ino}:{stat.st_size}:{stat.st_mtime_ns}', "path": path, "hidden": path.stem == "__thumb__" and content_type.startswith("image/")})
         from subtitles import visual_languages
@@ -531,9 +566,24 @@ def create_app(settings: Settings) -> FastAPI:
         app.state.airplay_cleanup = asyncio.create_task(maintain_airplay_cache())
         service_type = "_bjorn._tcp.local."
         host = socket.gethostname().removesuffix(".local")
-        service = ServiceInfo(service_type, f"{settings.library_name}.{service_type}", port=settings.port, properties={"name": settings.library_name, "node_id": node_id}, server=f"{host}.local.", parsed_addresses=addresses())
+        initial_addresses = set(addresses())
+        service = ServiceInfo(service_type, f"{settings.library_name}.{service_type}", port=settings.port, properties={"name": settings.library_name, "node_id": node_id}, server=f"{host}.local.", parsed_addresses=list(initial_addresses))
         app.state.zeroconf, app.state.service = AsyncZeroconf(), service
-        app.state.register_task = asyncio.create_task(app.state.zeroconf.async_register_service(service, allow_name_change=True))
+        async def maintain_advertisement():
+            await app.state.zeroconf.async_register_service(service, allow_name_change=True)
+            current = initial_addresses
+            while True:
+                await asyncio.sleep(5)
+                try:
+                    updated = set(addresses())
+                    if updated != current:
+                        replacement = ServiceInfo(service_type, app.state.service.name, port=settings.port, properties={"name": settings.library_name, "node_id": node_id}, server=f"{host}.local.", parsed_addresses=list(updated))
+                        await app.state.zeroconf.async_update_service(replacement)
+                        app.state.service = replacement
+                        current = updated
+                except Exception as error:
+                    print(f'Bonjour update: {error}', file=sys.stderr, flush=True)
+        app.state.register_task = asyncio.create_task(maintain_advertisement())
         # Remote clients connect directly over Tailscale; never keep a cloud relay alive.
 
     @app.on_event("shutdown")
@@ -545,6 +595,7 @@ def create_app(settings: Settings) -> FastAPI:
         await asyncio.gather(*airplay_tasks.values(), return_exceptions=True)
         if register_task := getattr(app.state, "register_task", None):
             register_task.cancel()
+            await asyncio.gather(register_task, return_exceptions=True)
         await app.state.zeroconf.async_unregister_service(app.state.service)
         await app.state.zeroconf.async_close()
 
@@ -622,7 +673,7 @@ def create_app(settings: Settings) -> FastAPI:
             raise HTTPException(409, 'O vídeo foi alterado; gere novamente a tradução da imagem.')
         return FileResponse(path, media_type='application/json', headers={'Cache-Control': 'no-cache'})
 
-    @app.get("/api/media/{media_id}")
+    @app.api_route("/api/media/{media_id}", methods=["GET", "HEAD"])
     def media(media_id: str):
         items, _ = catalog()
         match = next((item for item in items if item["id"] == media_id), None)

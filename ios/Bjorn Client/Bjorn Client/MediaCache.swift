@@ -268,6 +268,13 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             var remembered = UserDefaults.standard.dictionary(forKey: "bjorn-local-servers") as? [String: String] ?? [:]
             let local = discovered + remembered.filter { id, _ in !discovered.contains { $0.id == id } }.map { DiscoveredServer(id: $0.key, endpoint: $0.value) }
             var catalogues: [LibraryResponse] = [], nextRoutes: [String: ServerRoute] = [:]
+            #if os(macOS) || targetEnvironment(macCatalyst)
+            let loopback = "http://127.0.0.1:8081"
+            if let library = try? await fetchLibrary(at: loopback, isRemote: false) {
+                catalogues.append(library)
+                nextRoutes[library.server_id] = .init(base: loopback, isRemote: false, controlBase: loopback, airPlayBase: library.airplay_base)
+            }
+            #endif
             for server in local {
                 if let library = try? await fetchLibrary(at: server.endpoint, isRemote: false), library.server_id == server.id, nextRoutes[library.server_id] == nil {
                     remembered[server.id] = server.endpoint

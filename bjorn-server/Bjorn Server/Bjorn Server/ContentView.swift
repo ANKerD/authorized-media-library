@@ -18,6 +18,7 @@ private struct Status: Decodable {
     let download_status: String
     let conversion_status: String?
     let download: DownloadState?
+    let playlist_queue: [PlaylistJob]?
     let config: SavedConfiguration
 }
 
@@ -68,6 +69,7 @@ private struct DownloadRequest: Encodable {
     let media_kind: String
     let include_video: Bool
     var max_height: Int? = nil
+    var allow_metered_metadata = false
 }
 
 private struct ImportPreview: Decodable {
@@ -88,6 +90,32 @@ private struct DownloadQueueItem: Decodable, Identifiable, Equatable {
     let state: String
     let progress: Double
     var id: Int { index }
+}
+
+private struct PlaylistJob: Decodable, Identifiable, Equatable {
+    let id: String
+    let title: String
+    let state: String
+    let error: String
+    let approved: Int
+    let items: [PlaylistItem]
+}
+
+private struct PlaylistItem: Decodable, Identifiable, Equatable {
+    let index: Int
+    let title: String
+    let state: String
+    let progress: Double
+    let approved: Int
+    let error: String
+    let retryable: Int
+    var id: Int { index }
+}
+
+private struct PlaylistSelection: Identifiable {
+    let jobID: String
+    let item: PlaylistItem
+    var id: String { "\(jobID):\(item.index)" }
 }
 
 private struct ChromeProfile: Decodable, Identifiable, Equatable {
@@ -136,6 +164,8 @@ private final class ServerModel: ObservableObject {
     @Published var includeVideo = false
     @Published var status = "Procurando o daemon local…"
     @Published var download: DownloadState?
+    @Published var playlistQueue: [PlaylistJob] = []
+    @Published var networkPaused = false
     @Published var sharedImports: [SharedImportJob] = []
     @Published var conversionStatus = ""
     @Published var subtitles = SubtitleRuntime()
@@ -179,6 +209,8 @@ private final class ServerModel: ObservableObject {
     func refresh() async {
         do {
             let state: Status = try await request("status")
+            networkPaused = state.network_paused == true
+            playlistQueue = state.playlist_queue ?? []
             if isRunning != state.running { isRunning = state.running }
             var updatedConfiguration = configuration
             if !state.config.root_path.isEmpty {
@@ -278,15 +310,35 @@ private final class ServerModel: ObservableObject {
             previewError = "Resoluções indisponíveis. O download pode ser tentado na melhor qualidade. \(error.localizedDescription)"
         }
     }
-    func download() async {
+    func download(allowMeteredMetadata: Bool = false) async {
         guard canDownload else {
             if needsResolution { previewError = "Informe uma URL para baixar." }
             return
         }
         let url = youtubeURL, kind = mediaKind, height = selectedHeight
         await work("Enviando para a fila…") {
-            let _: Status = try await request("download", method: "POST", body: try JSONEncoder().encode(DownloadRequest(url: url.trimmingCharacters(in: .whitespacesAndNewlines), media_kind: kind, include_video: false, max_height: height)))
+            let cleanURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
+            let parsed = URL(string: cleanURL)
+            let isTorrent = parsed?.scheme == "magnet" || parsed?.pathExtension.lowercased() == "torrent"
+            let payload = try JSONEncoder().encode(DownloadRequest(url: cleanURL, media_kind: kind, include_video: false, max_height: height, allow_metered_metadata: allowMeteredMetadata))
+            if kind == "document" || isTorrent {
+                let _: Status = try await request("download", method: "POST", body: payload)
+            } else {
+                let _: [String: String] = try await request("playlist-queue", method: "POST", body: payload)
+            }
             if youtubeURL == url && mediaKind == kind { youtubeURL = "" }
+        }
+    }
+
+    func downloadPlaylistItem(_ selection: PlaylistSelection, allowMetered: Bool) async {
+        await work("Atualizando a fila…") {
+            let _: [String: Bool] = try await request("playlist-queue/\(selection.jobID)/\(selection.item.index)/download", method: "POST", body: try JSONEncoder().encode(["allow_metered": allowMetered]))
+        }
+    }
+
+    func retryPlaylistListing(_ jobID: String, allowMetered: Bool) async {
+        await work("Atualizando a fila…") {
+            let _: [String: Bool] = try await request("playlist-queue/\(jobID)/inspect", method: "POST", body: try JSONEncoder().encode(["allow_metered": allowMetered]))
         }
     }
 
@@ -387,6 +439,9 @@ struct ContentView: View {
     @State private var subtitleVideo: LibraryItem?
     @State private var subtitleTarget = "pt"
     @State private var subtitleSource = "auto"
+    @State private var confirmPlaylistListing = false
+    @State private var pendingPlaylistListingID: String?
+    @State private var pendingPlaylistItem: PlaylistSelection?
     @FocusState private var editingConfiguration: Bool
 
     private var filteredLibraryItems: [LibraryItem] {
@@ -395,61 +450,23 @@ struct ContentView: View {
     }
 
     var body: some View {
-        HSplitView {
-            ScrollView {
-                libraryScreen
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
-                    .padding(20)
-            }
-            .frame(minWidth: 660, idealWidth: 880, maxWidth: .infinity)
-            ScrollView {
-                setupScreen
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
-                    .padding(20)
-            }
-            .frame(minWidth: 360, idealWidth: 400, maxWidth: 480)
-            .background(.quaternary.opacity(0.3))
-        }
-        .frame(minWidth: 1060, minHeight: 720)
-        .sheet(item: $subtitleVideo) { item in
-            VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    Text("Gerar legenda").font(.title2.weight(.semibold))
-                    Text("Beta").font(.caption.weight(.semibold)).padding(.horizontal, 8).padding(.vertical, 4).background(.orange.opacity(0.15), in: Capsule())
-                }
-                Text(item.name).lineLimit(2).foregroundStyle(.secondary)
-                Form {
-                    Picker("Idioma do áudio", selection: $subtitleSource) {
-                        Text("Detectar automaticamente").tag("auto")
-                        Text("Português").tag("pt")
-                        Text("Inglês").tag("en")
-                        Text("Francês").tag("fr")
-                        Text("Japonês").tag("ja")
-                        Text("Chinês").tag("zh")
-                        Text("Coreano").tag("ko")
-                    }
-                    Picker("Gerar legenda em", selection: $subtitleTarget) {
-                        Text("Português").tag("pt")
-                        Text("Inglês").tag("en")
-                    }
-                }
-                Text("Analisa a primeira trilha de áudio, não as imagens. Gera um arquivo SRT e embute uma nova faixa sem remover legendas existentes. Pode errar falas, tradução e tempos.")
-                    .font(.callout).foregroundStyle(.secondary)
-                Text("Transcreve o áudio no idioma original e traduz o texto para o idioma escolhido. Ollama é necessário apenas quando os idiomas forem diferentes. O primeiro uso baixa o modelo Whisper small (cerca de 500 MB).")
-                    .font(.caption).foregroundStyle(.secondary)
-                HStack {
-                    Spacer()
-                    Button("Cancelar", role: .cancel) { subtitleVideo = nil }.keyboardShortcut(.cancelAction)
-                    Button("Gerar legenda") {
-                        let target = subtitleTarget, source = subtitleSource
-                        subtitleVideo = nil
-                        Task { await model.generateSubtitles(item, target: target, source: source) }
-                    }
-                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-                }
-            }.padding(24).frame(width: 500)
-        }
+        layout
         .alert("Bjorn Server", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) { Button("OK", role: .cancel) {} } message: { Text(model.error ?? "") }
+        .confirmationDialog("Consultar playlist pela rede atual?", isPresented: $confirmPlaylistListing, titleVisibility: .visible) {
+            Button("Consultar e enfileirar") {
+                if let id = pendingPlaylistListingID { Task { await model.retryPlaylistListing(id, allowMetered: true) } }
+                else { Task { await model.download(allowMeteredMetadata: true) } }
+                pendingPlaylistListingID = nil
+            }
+            Button("Cancelar", role: .cancel) { pendingPlaylistListingID = nil }
+        } message: { Text("O Bjorn precisa acessar o link para listar os itens. Em rede tarifada, cada item só será baixado após sua confirmação.") }
+        .confirmationDialog("Baixar pela rede atual?", isPresented: Binding(get: { pendingPlaylistItem != nil }, set: { if !$0 { pendingPlaylistItem = nil } }), titleVisibility: .visible) {
+            Button("Baixar este item") {
+                if let selection = pendingPlaylistItem { Task { await model.downloadPlaylistItem(selection, allowMetered: true) } }
+                pendingPlaylistItem = nil
+            }
+            Button("Cancelar", role: .cancel) { pendingPlaylistItem = nil }
+        } message: { Text("\(pendingPlaylistItem?.item.title ?? "Este item") será baixado pela rede atual, que pode ser tarifada ou restrita.") }
         .alert("Nova pasta", isPresented: $isCreatingFolder) {
             TextField("Nome", text: $newFolderName)
             Button("Cancelar", role: .cancel) { newFolderName = "" }
@@ -489,12 +506,70 @@ struct ContentView: View {
         }
     }
 
-    private var setupScreen: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Servidor").font(.title2.bold())
+    private var layout: some View {
+        HSplitView {
+            ScrollView {
+                libraryScreen
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .padding(20)
+            }
+            .frame(minWidth: 660, idealWidth: 880, maxWidth: .infinity)
+            ScrollView {
+                setupScreen
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .padding(20)
+            }
+            .frame(minWidth: 360, idealWidth: 400, maxWidth: 480)
+            .background(.quaternary.opacity(0.3))
+        }
+        .frame(minWidth: 1060, minHeight: 720)
+        .tint(.red)
+        .sheet(item: $subtitleVideo) { item in subtitleSheet(item) }
+    }
+
+    private func subtitleSheet(_ item: LibraryItem) -> some View {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Text("Gerar legenda").font(.title2.weight(.semibold))
+                    Text("Beta").font(.caption.weight(.semibold)).padding(.horizontal, 8).padding(.vertical, 4).background(.orange.opacity(0.15), in: Capsule())
                 }
+                Text(item.name).lineLimit(2).foregroundStyle(.secondary)
+                Form {
+                    Picker("Idioma do áudio", selection: $subtitleSource) {
+                        Text("Detectar automaticamente").tag("auto")
+                        Text("Português").tag("pt")
+                        Text("Inglês").tag("en")
+                        Text("Francês").tag("fr")
+                        Text("Japonês").tag("ja")
+                        Text("Chinês").tag("zh")
+                        Text("Coreano").tag("ko")
+                    }
+                    Picker("Gerar legenda em", selection: $subtitleTarget) {
+                        Text("Português").tag("pt")
+                        Text("Inglês").tag("en")
+                    }
+                }
+                Text("Analisa a primeira trilha de áudio, não as imagens. Gera um arquivo SRT e embute uma nova faixa sem remover legendas existentes. Pode errar falas, tradução e tempos.")
+                    .font(.callout).foregroundStyle(.secondary)
+                Text("Transcreve o áudio no idioma original e traduz o texto para o idioma escolhido. Ollama é necessário apenas quando os idiomas forem diferentes. O primeiro uso baixa o modelo Whisper small (cerca de 500 MB).")
+                    .font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Spacer()
+                    Button("Cancelar", role: .cancel) { subtitleVideo = nil }.keyboardShortcut(.cancelAction)
+                    Button("Gerar legenda") {
+                        let target = subtitleTarget, source = subtitleSource
+                        subtitleVideo = nil
+                        Task { await model.generateSubtitles(item, target: target, source: source) }
+                    }
+                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                }
+            }.padding(24).frame(width: 500)
+    }
+
+    private var setupScreen: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Servidor").font(.title2.bold())
                 Spacer()
                 Label(model.isRunning ? "Online" : "Parado", systemImage: model.isRunning ? "checkmark.circle.fill" : "pause.circle")
                     .foregroundStyle(model.isRunning ? .green : .secondary)
@@ -529,7 +604,7 @@ struct ContentView: View {
             .textFieldStyle(.roundedBorder)
             .onSubmit { editingConfiguration = false }
 
-            GroupBox("Legendas locais · opcional") {
+            DisclosureGroup("Legendas locais · opcional") {
                 VStack(alignment: .leading, spacing: 10) {
                     Picker("Modelo Ollama", selection: Binding(get: { model.configuration.ollama_model }, set: { name in
                         model.configuration.ollama_model = name
@@ -550,7 +625,7 @@ struct ContentView: View {
                         .font(.caption).foregroundStyle(.secondary)
                     Text("Para buscar, clique com o botão direito em um vídeo e escolha Buscar legendas. Português e inglês são sincronizados e embutidos no arquivo; o original é preservado.")
                         .font(.caption).foregroundStyle(.secondary)
-                }.padding(4)
+                }.padding(.top, 8)
             }
 
             VStack(alignment: .leading, spacing: 10) {
@@ -566,16 +641,11 @@ struct ContentView: View {
     }
 
     private var libraryScreen: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Biblioteca").font(.system(size: 28, weight: .bold))
-                    Text("Baixe e organize conteúdos em \(model.configuration.library_name).").foregroundStyle(.secondary)
-                }
-                Spacer()
-            }
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Biblioteca").font(.title2.bold())
 
             VStack(alignment: .leading, spacing: 10) {
+                Text("Adicionar conteúdo").font(.headline)
                 Picker("Tipo de mídia", selection: $model.mediaKind) {
                     Text("Vídeo").tag("video")
                     Text("Música").tag("music")
@@ -583,6 +653,7 @@ struct ContentView: View {
                     Text("Arquivo / documento").tag("document")
                 }
                 .pickerStyle(.segmented)
+                .labelsHidden()
                 .help("Vídeo salva imagem e áudio. Música e podcast salvam apenas áudio. Documentos abrem no leitor externo.")
                 Text(model.mediaKind == "document" ? "Link do arquivo" : "Link para baixar")
                     .font(.subheadline.weight(.semibold))
@@ -590,12 +661,16 @@ struct ContentView: View {
                     TextField(model.mediaKind == "document" ? "URL direta do arquivo PDF, EPUB, CBZ, CBR ou TXT" : "URL HTTP/HTTPS, Google Drive ou magnet", text: $model.youtubeURL)
                         .textFieldStyle(.plain)
                         .font(.body)
-                        .padding(12)
+                        .padding(8)
                         .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.25)))
-                    Button("Baixar") { Task { await model.download() } }
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.12)))
+                    Button(model.mediaKind == "document" ? "Baixar" : "Enfileirar") {
+                        let url = URL(string: model.youtubeURL.trimmingCharacters(in: .whitespacesAndNewlines))
+                        let isTorrent = url?.scheme == "magnet" || url?.pathExtension.lowercased() == "torrent"
+                        if model.networkPaused && model.mediaKind != "document" && !isTorrent { pendingPlaylistListingID = nil; confirmPlaylistListing = true }
+                        else { Task { await model.download() } }
+                    }
                         .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
                         .disabled(!model.canDownload)
                 }
                 if model.needsResolution && !model.youtubeURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -625,7 +700,53 @@ struct ContentView: View {
             .task(id: model.previewKey) { await model.loadPreview() }
             .textFieldStyle(.roundedBorder)
 
+            Text("Arquivos").font(.headline)
             libraryBrowser
+
+            if !model.playlistQueue.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Fila de playlists").font(.headline)
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 12) {
+                            ForEach(model.playlistQueue) { job in
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack {
+                                        Text(job.title.isEmpty ? (job.state == "failed" ? "Falha ao consultar link" : model.networkPaused && job.approved == 0 ? "Aguardando Wi‑Fi para consultar" : "Consultando link…") : job.title).font(.subheadline.weight(.semibold))
+                                        Spacer()
+                                        if job.state == "failed" || (job.state == "listing" && model.networkPaused && job.approved == 0) {
+                                            Button(model.networkPaused ? "Consultar agora" : "Tentar novamente") {
+                                                if model.networkPaused { pendingPlaylistListingID = job.id; confirmPlaylistListing = true }
+                                                else { Task { await model.retryPlaylistListing(job.id, allowMetered: false) } }
+                                            }.disabled(model.isWorking)
+                                        }
+                                    }
+                                    if !job.error.isEmpty { Text(job.error).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
+                                    ForEach(job.items) { item in
+                                        HStack(spacing: 8) {
+                                            Text("\(item.index)").font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 24, alignment: .trailing)
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(item.title).lineLimit(2)
+                                                Text(item.state == "downloaded" ? "Baixado" : item.state == "failed" ? "Falhou" : model.networkPaused && item.approved == 0 ? "Aguardando Wi‑Fi" : item.state == "downloading" ? "Baixando \(Int(item.progress))%" : item.approved == 1 ? "Autorizado" : "Na fila")
+                                                    .font(.caption).foregroundStyle(.secondary)
+                                                if !item.error.isEmpty { Text(item.error).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
+                                            }
+                                            Spacer()
+                                            if item.retryable == 1 && (item.state == "failed" || (model.networkPaused && item.approved == 0 && ["queued", "downloading"].contains(item.state))) {
+                                                Button(model.networkPaused ? "Baixar agora" : "Tentar novamente") {
+                                                    let selection = PlaylistSelection(jobID: job.id, item: item)
+                                                    if model.networkPaused { pendingPlaylistItem = selection }
+                                                    else { Task { await model.downloadPlaylistItem(selection, allowMetered: false) } }
+                                                }
+                                                .disabled(model.isWorking)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }.frame(maxHeight: 280)
+                }
+            }
 
             if !model.sharedImports.isEmpty {
                 DisclosureGroup("Links compartilhados · \(model.sharedImports.filter { $0.state == "dlq" }.count) na DLQ") {
@@ -683,20 +804,27 @@ struct ContentView: View {
             }
 
             if !model.conversionStatus.isEmpty {
-                Text(model.conversionStatus)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
+                DisclosureGroup {
+                    Text(model.conversionStatus)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } label: {
+                    let failed = model.conversionStatus.localizedCaseInsensitiveContains("falhou")
+                    Label(failed ? "Falha no processamento" : "Detalhes do processamento", systemImage: failed ? "exclamationmark.triangle" : "info.circle")
+                        .foregroundStyle(failed ? .red : .secondary)
+                }
             }
             statusLine
             if let download = model.download, download.state == "failed" {
                 Button("Tentar novamente") { model.youtubeURL = download.url; model.mediaKind = download.media_kind ?? "video"; model.includeVideo = download.include_video ?? false; Task { await model.download() } }
             }
         }
-        .task(id: model.download?.state) {
+        .task(id: "\(model.download?.state ?? "")|\(model.playlistQueue.contains { $0.state == "listing" || $0.items.contains { ["queued", "downloading"].contains($0.state) } })") {
             while !Task.isCancelled {
                 await model.refresh()
-                let active = model.download?.state == "prefetching" || model.download?.state == "downloading"
+                let active = model.download?.state == "prefetching" || model.download?.state == "downloading" || model.playlistQueue.contains { $0.state == "listing" || $0.items.contains { ["queued", "downloading"].contains($0.state) } }
                 try? await Task.sleep(for: .seconds(active ? 2 : 30))
             }
         }
@@ -720,15 +848,16 @@ struct ContentView: View {
                     Button("Autorizar pasta") { chooseFolder() }
                         .buttonStyle(.borderedProminent)
                 }
-                Button("Arquivos e Pastas…") {
-                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")!)
-                }
-                Button("Acesso Total ao Disco…") { openDiskAccess() }
-                    .help("Alternativa se o macOS ainda impedir o acesso do daemon. Não é exigido para toda biblioteca.")
                 HStack {
-                Button("Mostrar Bjorn Server") { NSWorkspace.shared.selectFile(Bundle.main.bundleURL.path, inFileViewerRootedAtPath: "") }
-                Button { Task { await model.checkDiskAccess() } } label: { Image(systemName: "arrow.clockwise") }
-                    .help("Verificar acesso")
+                    Menu("Opções de acesso") {
+                        Button("Arquivos e Pastas…") {
+                            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")!)
+                        }
+                        Button("Acesso Total ao Disco…") { openDiskAccess() }
+                        Button("Mostrar Bjorn Server") { NSWorkspace.shared.selectFile(Bundle.main.bundleURL.path, inFileViewerRootedAtPath: "") }
+                    }
+                    Button { Task { await model.checkDiskAccess() } } label: { Image(systemName: "arrow.clockwise") }
+                        .help("Verificar acesso")
                 }
             }
             .padding(.vertical, 4)
@@ -743,7 +872,7 @@ struct ContentView: View {
     }
 
     private var downloadQueue: some View {
-        GroupBox("Fila de downloads") {
+        Group {
             let download = model.download
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
@@ -825,7 +954,7 @@ struct ContentView: View {
                             if selected { selectedItemPaths.insert(item.path) } else { selectedItemPaths.remove(item.path) }
                         })).toggleStyle(.checkbox).labelsHidden()
                         Image(systemName: item.isFolder ? "folder.fill" : "doc")
-                            .foregroundStyle(item.isFolder ? .yellow : .secondary)
+                            .foregroundStyle(.secondary)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(item.name)
                             if let state = item.processing_state, state != "ready" {

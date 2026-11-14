@@ -4,6 +4,7 @@ import hashlib
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -45,6 +46,11 @@ class DownloadInput(BaseModel):
     include_video: bool = False
     shared: bool = False
     max_height: Optional[int] = Field(default=None, ge=144, le=4320)
+    allow_metered_metadata: bool = False
+
+
+class PlaylistApproval(BaseModel):
+    allow_metered: bool = False
 
 
 class SharedImportInput(BaseModel):
@@ -88,6 +94,11 @@ class BjornDaemon:
         self.lock = threading.RLock()
         self.process: subprocess.Popen | None = None
         self.torrent_process: subprocess.Popen | None = None
+        self.playlist_process: subprocess.Popen | None = None
+        self.playlist_active = False
+        self.playlist_current = None
+        self.playlist_allow_current = False
+        self.playlist_preempt = threading.Event()
         self.download_status = ""
         self.download_state = {"state": "idle", "url": "", "message": ""}
         self.library_revision = 0
@@ -122,6 +133,11 @@ class BjornDaemon:
 
     def stop(self):
         with self.lock:
+            if self.playlist_process and self.playlist_process.poll() is None:
+                try:
+                    os.killpg(self.playlist_process.pid, signal.SIGCONT)
+                    os.killpg(self.playlist_process.pid, signal.SIGTERM)
+                except ProcessLookupError: pass
             if self.torrent_process and self.torrent_process.poll() is None:
                 self.torrent_process.terminate()
                 try: self.torrent_process.wait(timeout=10)
@@ -407,6 +423,155 @@ class BjornDaemon:
         self.supervisor_thread = threading.Thread(target=self.supervise, daemon=True)
         self.supervisor_thread.start()
         threading.Thread(target=self.process_imports, args=(self.supervisor_stop,), daemon=True).start()
+        threading.Thread(target=self.process_playlist_queue, args=(self.supervisor_stop, self.root_path()), daemon=True).start()
+
+    def enqueue_playlist(self, payload):
+        url = self.import_url(payload.url)
+        parsed = urlparse(url)
+        if parsed.scheme not in {'http', 'https'} or not parsed.hostname or payload.media_kind not in {'video', 'music', 'podcast'}:
+            raise ValueError('Informe um link HTTP ou HTTPS de áudio ou vídeo.')
+        with self.lock, sync_database(self.root_path()) as db:
+            existing = db.execute("SELECT id FROM playlist_jobs WHERE url=? AND media_kind=? AND max_height IS ? AND state IN ('listing','ready')", (url, payload.media_kind, payload.max_height)).fetchone()
+            if existing:
+                if payload.allow_metered_metadata:
+                    db.execute("UPDATE playlist_jobs SET approved=1 WHERE id=? AND state='listing'", (existing[0],))
+                    if self.playlist_current == (existing[0], 0): self.playlist_allow_current = True
+                return existing[0]
+            job_id = str(uuid4())
+            db.execute('INSERT INTO playlist_jobs(id,url,media_kind,max_height,approved) VALUES (?,?,?,?,?)', (job_id, url, payload.media_kind, payload.max_height, int(payload.allow_metered_metadata)))
+        return job_id
+
+    def playlist_queue(self):
+        with sync_database(self.root_path()) as db:
+            db.row_factory = sqlite3.Row
+            jobs = [dict(row) for row in db.execute('SELECT id,title,state,error,approved FROM playlist_jobs ORDER BY rowid DESC')]
+            for job in jobs:
+                job['items'] = [dict(row) for row in db.execute('SELECT idx AS "index",title,state,progress,approved,error,(url != \'\') AS retryable FROM playlist_items WHERE job_id=? ORDER BY idx', (job['id'],))]
+        return jobs
+
+    def approve_playlist_item(self, job_id, index, allow_metered):
+        with self.lock, sync_database(self.root_path()) as db:
+            changed = db.execute("UPDATE playlist_items SET approved=?,state=CASE WHEN state='failed' THEN 'queued' ELSE state END,error='' WHERE job_id=? AND idx=? AND state IN ('queued','downloading','failed')", (int(allow_metered), job_id, index)).rowcount
+            if not changed: raise ValueError('Item indisponível ou já baixado.')
+            if allow_metered and self.playlist_current == (job_id, index):
+                self.playlist_allow_current = True
+            elif allow_metered and self.playlist_current and network_blocked() and not self.playlist_allow_current:
+                self.playlist_preempt.set()
+
+    def approve_playlist_listing(self, job_id, allow_metered):
+        with self.lock, sync_database(self.root_path()) as db:
+            changed = db.execute("UPDATE playlist_jobs SET approved=?,state='listing',error='' WHERE id=? AND state IN ('listing','failed')", (int(allow_metered), job_id)).rowcount
+            if not changed: raise ValueError('Esta playlist já foi consultada.')
+            if self.playlist_current == (job_id, 0) and allow_metered:
+                self.playlist_allow_current = True
+
+    def list_playlist(self, root, job, stop):
+        job_id, url, kind, height = job
+        with self.lock, sync_database(root) as db:
+            self.playlist_current = (job_id, 0)
+            self.playlist_allow_current = bool(db.execute('SELECT approved FROM playlist_jobs WHERE id=?', (job_id,)).fetchone()[0])
+            self.playlist_preempt.clear()
+        cancelled = lambda: stop.is_set() or self.playlist_preempt.is_set()
+        try:
+            command = self.yt_dlp_command(self.settings().get('chrome_profile', ''), kind != 'video')
+            with network_process(command + ['--flat-playlist', '--skip-download', '--dump-single-json', '--no-progress', url], allow_metered=lambda: self.playlist_allow_current, cancelled=cancelled, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
+                self.playlist_process = process
+                try: output, error = process.communicate(timeout=180)
+                except subprocess.TimeoutExpired:
+                    process.kill(); process.communicate()
+                    raise ValueError('A consulta da playlist demorou demais.')
+            if stop.is_set(): return
+            if process.returncode: raise ValueError(error.strip()[-800:] or 'Não foi possível consultar o link.')
+            info = json.loads(output)
+            entries = info.get('entries')
+            if entries is None: entries = [info]
+            if not entries: raise ValueError('A playlist não contém itens disponíveis.')
+            title = re.sub(r'[\\/:\x00]', '-', str(info.get('title') or 'Playlist')).strip()[:120] or 'Playlist'
+            folder = title if info.get('entries') is not None else ''
+            if folder and not (root / folder).resolve().is_relative_to(root.resolve()): raise ValueError('Pasta da playlist inválida.')
+            items = []
+            youtube = (urlparse(url).hostname or '').lower() in YOUTUBE_HOSTS
+            for index, entry in enumerate(entries, 1):
+                if not entry:
+                    items.append((job_id, index, f'Item {index}', '', 'failed', 'Item indisponível na playlist.'))
+                    continue
+                item_url = entry.get('webpage_url') or entry.get('url') or ''
+                if youtube and re.fullmatch(r'[A-Za-z0-9_-]{11}', str(entry.get('id', ''))):
+                    item_url = 'https://www.youtube.com/watch?v=' + entry['id']
+                parsed = urlparse(item_url)
+                valid = parsed.scheme in {'http', 'https'} and bool(parsed.hostname)
+                items.append((job_id, index, str(entry.get('title') or f'Item {index}'), item_url if valid else '', 'queued' if valid else 'failed', '' if valid else 'Não foi possível obter o link deste item.'))
+            if not items: raise ValueError('Nenhum item disponível para enfileirar.')
+            with sync_database(root) as db:
+                db.executemany('INSERT OR IGNORE INTO playlist_items(job_id,idx,title,url,state,error) VALUES (?,?,?,?,?,?)', items)
+                db.execute("UPDATE playlist_jobs SET title=?,folder=?,state='ready',error='' WHERE id=?", (title, folder, job_id))
+        except Exception as error:
+            if not cancelled() and not (network_blocked() and not self.playlist_allow_current):
+                with sync_database(root) as db: db.execute("UPDATE playlist_jobs SET state='failed',error=? WHERE id=?", (str(error)[-800:], job_id))
+        finally:
+            with self.lock:
+                self.playlist_process = None
+                self.playlist_current = None
+                self.playlist_allow_current = False
+
+    def download_playlist_item(self, root, row, stop):
+        job_id, index, title, url, folder, kind, height, approved = row
+        with self.lock, sync_database(root) as db:
+            self.playlist_current = (job_id, index)
+            self.playlist_allow_current = bool(db.execute('SELECT approved FROM playlist_items WHERE job_id=? AND idx=?', (job_id, index)).fetchone()[0])
+            self.playlist_preempt.clear()
+        cancelled = lambda: stop.is_set() or self.playlist_preempt.is_set()
+        try:
+            destination = (root / folder).resolve() if folder else root.resolve()
+            if not destination.is_relative_to(root.resolve()): raise ValueError('Pasta da playlist inválida.')
+            destination.mkdir(parents=True, exist_ok=True)
+            if folder: self.set_folder_media_kind(root, destination, kind)
+            command = self.yt_dlp_command(self.settings().get('chrome_profile', ''), kind != 'video')
+            command.remove('--force-overwrites')
+            if height and kind == 'video':
+                command += ['--format', f'bestvideo[ext=mp4][height<={int(height)}]+bestaudio[ext=m4a]/best[ext=mp4][height<={int(height)}]/best[height<=?{int(height)}]']
+            command += ['--no-overwrites', '--no-playlist', '--paths', str(destination), '--paths', f'temp:{root / ".bjorn-download-tmp"}', '--output', f'{index:03d} - %(title)s.%(ext)s', '--newline', '--no-color', '--progress-template', 'download:bjorn-progress:%(progress._percent_str)s', url]
+            with sync_database(root) as db: db.execute("UPDATE playlist_items SET state='downloading',error='' WHERE job_id=? AND idx=?", (job_id, index))
+            with network_process(command, allow_metered=lambda: self.playlist_allow_current, cancelled=cancelled, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1) as process:
+                self.playlist_process = process
+                last_line = ''
+                for raw in process.stdout or []:
+                    last_line = raw.strip()
+                    if match := re.search(r'bjorn-progress:\s*(\d+(?:\.\d+)?)%', last_line):
+                        with sync_database(root) as db: db.execute('UPDATE playlist_items SET progress=? WHERE job_id=? AND idx=?', (float(match.group(1)), job_id, index))
+                result = process.wait()
+            if cancelled(): raise InterruptedError('Transferência pausada')
+            if result: raise ValueError(last_line[-800:] or 'Não foi possível baixar o item.')
+            with sync_database(root) as db: db.execute("UPDATE playlist_items SET state='downloaded',progress=100,approved=0,error='' WHERE job_id=? AND idx=?", (job_id, index))
+        except Exception as error:
+            state = 'queued' if cancelled() or isinstance(error, InterruptedError) else 'failed'
+            with sync_database(root) as db: db.execute('UPDATE playlist_items SET state=?,error=? WHERE job_id=? AND idx=?', (state, '' if state == 'queued' else str(error)[-800:], job_id, index))
+        finally:
+            with self.lock:
+                self.playlist_process = None
+                self.playlist_current = None
+                self.playlist_allow_current = False
+
+    def process_playlist_queue(self, stop, root):
+        while not stop.wait(.1):
+            with self.lock:
+                if self.playlist_active: continue
+                with sync_database(root) as db: db.execute("UPDATE playlist_items SET state='queued' WHERE state='downloading'")
+                break
+        while not stop.wait(1):
+            with self.lock:
+                if self.playlist_active or self.download_state['state'] in {'prefetching', 'downloading'}: continue
+                self.playlist_active = True
+            try:
+                with sync_database(root) as db:
+                    listing = db.execute("SELECT id,url,media_kind,max_height FROM playlist_jobs WHERE state='listing' AND (?=0 OR approved=1) ORDER BY rowid LIMIT 1", (int(network_blocked()),)).fetchone()
+                    item = None if listing else db.execute("SELECT i.job_id,i.idx,i.title,i.url,j.folder,j.media_kind,j.max_height,i.approved FROM playlist_items i JOIN playlist_jobs j ON j.id=i.job_id WHERE i.state='queued' AND j.state='ready' AND (?=0 OR i.approved=1) ORDER BY i.approved DESC,j.rowid,i.idx LIMIT 1", (int(network_blocked()),)).fetchone()
+                if listing: self.list_playlist(root, listing, stop)
+                elif item: self.download_playlist_item(root, item, stop)
+            except Exception as error:
+                print(f'Playlist queue: {error}', flush=True)
+            finally:
+                with self.lock: self.playlist_active = False
 
     def enqueue_import(self, payload):
         canonical = self.import_url(payload.url)
@@ -510,13 +675,13 @@ class BjornDaemon:
                         self.deduplicate_imports(db)
                         db.execute("UPDATE shared_imports SET state='queued',attempts=MAX(0,attempts-1) WHERE state='processing'")
                         recovered.add(root)
-                    if self.download_state['state'] in {'prefetching', 'downloading'}: continue
+                    if self.playlist_active or self.download_state['state'] in {'prefetching', 'downloading'}: continue
                     job = db.execute("SELECT id,url,attempts,media_kind,max_height FROM shared_imports WHERE state='queued' AND next_try<=? ORDER BY rowid LIMIT 1", (time.time(),)).fetchone()
                     if not job: continue
                     db.execute("UPDATE shared_imports SET state='processing',attempts=attempts+1 WHERE id=?", (job[0],))
                 try:
                     with self.lock:
-                        if self.download_state['state'] in {'prefetching', 'downloading'}:
+                        if self.playlist_active or self.download_state['state'] in {'prefetching', 'downloading'}:
                             with sync_database(root) as db: db.execute("UPDATE shared_imports SET state='queued',attempts=attempts-1 WHERE id=?", (job[0],))
                             continue
                         self.download(job[1], media_kind=job[3], shared=True, max_height=job[4])
@@ -563,7 +728,7 @@ class BjornDaemon:
 
     def status(self):
         settings = self.settings()
-        return {"network_paused": network_blocked(), "running": bool(self.process and self.process.poll() is None), "pid": self.process.pid if self.process and self.process.poll() is None else None, "download_status": self.download_status, "conversion_status": self.conversion_status, "download": self.download_state, "imports": self.shared_imports(), "subtitles": self.subtitle_capabilities(), "library_revision": self.library_revision, "config": {key: settings.get(key, "") for key in ("root_path", "library_name", "server_id", "chrome_profile")} | {'ollama_model': settings.get('ollama_model', 'qwen2.5:7b')}}
+        return {"network_paused": network_blocked(), "running": bool(self.process and self.process.poll() is None), "pid": self.process.pid if self.process and self.process.poll() is None else None, "download_status": self.download_status, "conversion_status": self.conversion_status, "download": self.download_state, "playlist_queue": self.playlist_queue() if settings.get('root_path') and Path(settings['root_path']).expanduser().is_dir() else [], "imports": self.shared_imports(), "subtitles": self.subtitle_capabilities(), "library_revision": self.library_revision, "config": {key: settings.get(key, "") for key in ("root_path", "library_name", "server_id", "chrome_profile")} | {'ollama_model': settings.get('ollama_model', 'qwen2.5:7b')}}
 
     def chrome_profiles(self):
         chrome = Path.home() / "Library" / "Application Support" / "Google" / "Chrome"
@@ -666,7 +831,7 @@ class BjornDaemon:
         if media_kind not in {"video", "podcast", "music", "document"}: raise ValueError("Escolha vídeo, música, podcast ou documento.")
         if not root.is_dir() or (not torrent and (parsed.scheme not in {"http", "https"} or not parsed.hostname)):
             raise ValueError("Escolha uma pasta de mídia e informe uma URL HTTP ou HTTPS.")
-        if self.download_state["state"] in {"prefetching", "downloading"}: raise ValueError("Já há um download em andamento.")
+        if self.playlist_active or self.download_state["state"] in {"prefetching", "downloading"}: raise ValueError("Já há um download em andamento.")
         if torrent:
             self.download_state = {"state": "downloading", "url": url, "media_kind": media_kind, "message": "Obtendo torrent e procurando peers…", "progress": 0, "logs": []}
             threading.Thread(target=self._download_torrent, args=(root, url, media_kind), daemon=True).start()
@@ -771,7 +936,7 @@ class BjornDaemon:
 
     def import_classical_top_100(self):
         require_network()
-        if self.download_state["state"] in {"prefetching", "downloading"}: raise ValueError("Já há um download em andamento.")
+        if self.playlist_active or self.download_state["state"] in {"prefetching", "downloading"}: raise ValueError("Já há um download em andamento.")
         self.download_status = "Preparando as 100 músicas clássicas…"
         self.download_state = {"state": "prefetching", "url": CLASSICAL_TOP_100_URL, "audio_only": True, "message": self.download_status, "progress": 0, "logs": []}
         threading.Thread(target=self._download_classical_top_100, args=(self.root_path(),), daemon=True).start()
@@ -1082,6 +1247,29 @@ def download(payload: DownloadInput):
         return daemon.status()
     except ValueError as error:
         raise HTTPException(422, str(error))
+
+
+@app.post('/api/admin/playlist-queue', status_code=202)
+def enqueue_playlist(payload: DownloadInput):
+    try:
+        with daemon.lock: return {'id': daemon.enqueue_playlist(payload)}
+    except ValueError as error: raise HTTPException(422, str(error))
+
+
+@app.post('/api/admin/playlist-queue/{job_id}/{index}/download')
+def approve_playlist_item(job_id: UUID, index: int, payload: PlaylistApproval):
+    try:
+        daemon.approve_playlist_item(str(job_id), index, payload.allow_metered)
+        return {'ok': True}
+    except ValueError as error: raise HTTPException(422, str(error))
+
+
+@app.post('/api/admin/playlist-queue/{job_id}/inspect')
+def approve_playlist_listing(job_id: UUID, payload: PlaylistApproval):
+    try:
+        daemon.approve_playlist_listing(str(job_id), payload.allow_metered)
+        return {'ok': True}
+    except ValueError as error: raise HTTPException(422, str(error))
 
 
 @app.post("/api/admin/imports", status_code=202)

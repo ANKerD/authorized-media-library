@@ -34,6 +34,8 @@ Os arquivos ficam em Application Support, no diretório `AuthorizedMedia`. Índi
 
 URLSession usa sessões distintas para Wi-Fi e dados móveis, com transferências em background no dispositivo e até seis downloads simultâneos. Downloads em lote podem aguardar uma rede não tarifada e sem modo de dados reduzidos; a fila permite liberar arquivos individuais imediatamente, com confirmação para cada arquivo em rede tarifada ou restrita. A restrição de rede dos arquivos pendentes persiste no dispositivo. O cliente valida resposta e tamanho antes de registrar o arquivo. A cota não provoca remoção automática.
 
+O Desktop tenta primeiro o servidor neste Mac pelo endereço de loopback, permitindo consultar o catálogo e reproduzir mídia local mesmo sem rede externa. Outros servidores continuam sujeitos à política de rede.
+
 ## Reprodução e integrações
 
 O player prefere um arquivo local válido e usa streaming quando necessário, sem iniciar download durante a reprodução. Downloads solicitados pelo usuário podem ser retomados ou sincronizados conforme a configuração. Progresso local pendente é enviado depois da reconexão. A fila fica em memória; anterior e próximo percorrem mídias, inclusive pelos comandos da tela bloqueada.

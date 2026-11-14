@@ -1,13 +1,18 @@
 name: Local audio playback
 on:
   push:
-    paths: ['ios/**', '.github/workflows/audio-playback.yml']
+    paths: ['ios/**', 'bjorn-server/core.py', 'bjorn-server/subtitles.py', '.github/workflows/audio-playback.yml']
   pull_request:
-    paths: ['ios/**', '.github/workflows/audio-playback.yml']
+    paths: ['ios/**', 'bjorn-server/core.py', 'bjorn-server/subtitles.py', '.github/workflows/audio-playback.yml']
 jobs:
   audio:
     runs-on: macos-15
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python3 -m pip install fastapi==0.115.12 'uvicorn[standard]==0.34.2' zeroconf==0.148.0
       - run: python3 ios/check-audio-playback.py
+      - run: python3 ios/check-stream-playback.py

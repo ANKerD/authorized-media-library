@@ -49,7 +49,7 @@ A API de mídia usa TCP `8081`; a administração usa `127.0.0.1:8082`. Os contr
 
 Os arquivos do servidor definem o conteúdo da biblioteca. SQLite guarda identidades, progresso, downloads desejados por dispositivo, importações e trabalhos de legenda. Cada cliente preserva seu catálogo e os arquivos baixados. O servidor limita o cache de AirPlay sem apagar os originais; os detalhes e a janela de proteção estão em [Servidor](server.md).
 
-O cliente reproduz o arquivo local quando disponível ou usa streaming sem iniciar um download; ele sincroniza progresso pendente ao reconectar. O progresso do servidor é compartilhado por mídia, sem perfis independentes de pessoas. As listas de downloads usam identificação por dispositivo. Nos clientes Apple, downloads em lote podem aguardar uma rede não tarifada, com liberação individual para baixar imediatamente.
+O cliente reproduz o arquivo local quando disponível ou usa streaming sem iniciar um download; ele sincroniza progresso pendente ao reconectar. O Desktop também acessa o servidor no mesmo Mac via loopback sem rede externa. O progresso do servidor é compartilhado por mídia, sem perfis independentes de pessoas. As listas de downloads usam identificação por dispositivo. Nos clientes Apple e na fila de playlists do servidor, downloads em lote podem aguardar uma rede não tarifada, com liberação individual para baixar imediatamente.
 
 O filtro de servidores em Configurações controla a apresentação da biblioteca, sem desconectar servidores ou apagar downloads. A seleção desse filtro no cliente Apple ainda não persiste entre reinicializações.
 

@@ -30,7 +30,9 @@ Fechar a última janela encerra o processo da interface. O wrapper do LaunchAgen
 
 O runtime pode ser substituído na atualização. `settings.json` e `library.bookmark` ficam em Application Support, fora dele. O checkout de desenvolvimento pode usar um runtime em `dist`; o app distribuído usa Application Support.
 
-Na raiz da biblioteca, `.bjorn-sync.sqlite3` usa WAL e guarda `media_identity`, `playback_progress`, `device_downloads`, `shared_imports` e `subtitle_jobs`. Arquivos JSON guardam ordenação e tipos das pastas. Diretórios ocultos preservam originais e caches de processamento, HLS e tradução visual. A varredura recursiva monta o catálogo e ignora caminhos ocultos.
+O catálogo e a resposta de mídia identificam arquivos M4A como `audio/mp4`, para que o AVPlayer reconheça o contêiner durante o streaming. O próprio Mac e dispositivos conectados diretamente à rede local podem consultar e reproduzir a mídia mesmo com a política de rede tarifada ativa. O servidor verifica a rota do endereço do cliente; rotas por gateway ou VPN continuam bloqueadas nessa condição.
+
+Na raiz da biblioteca, `.bjorn-sync.sqlite3` usa WAL e guarda `media_identity`, `playback_progress`, `device_downloads`, `shared_imports`, `playlist_jobs`, `playlist_items` e `subtitle_jobs`. Arquivos JSON guardam ordenação e tipos das pastas. Diretórios ocultos preservam originais e caches de processamento, HLS e tradução visual. A varredura recursiva monta o catálogo e ignora caminhos ocultos.
 
 O cache HLS de AirPlay em `.bjorn-airplay` tem limite flexível de 5 GiB. Na inicialização e a cada hora, o servidor remove primeiro as entradas menos recentes até atingir o limite, protegendo gerações em andamento e entradas acessadas nas últimas 24 horas. Entradas anteriores a essa política recebem 24 horas de proteção na primeira verificação. O servidor não recebe sinal de pausa do AirPlay; uma reprodução pausada por mais de 24 horas pode precisar regenerar o cache. A limpeza não percorre `.bjorn-originals` nem apaga a mídia da biblioteca.
 
@@ -40,14 +42,16 @@ O cache HLS de AirPlay em `.bjorn-airplay` tem limite flexível de 5 GiB. Na ini
 
 `yt-dlp` tenta URLs HTTP e HTTPS, com tratamento específico para YouTube e extratores genéricos. Google Drive depende do acesso ao link e do extrator; não há integração OAuth dedicada. Cookies de um perfil Chrome configurado podem fornecer uma sessão. Torrents usam `aria2c` em um fluxo separado.
 
+Links de áudio e vídeo enviados pela interface entram em uma fila persistente. O servidor consulta os itens e baixa cada um automaticamente em rede não tarifada e sem restrições. Em rede tarifada ou restrita, a consulta do link exige confirmação e cada item exige autorização própria; uma mudança de rede pausa os downloads não autorizados. A fila sobrevive a reinícios e preserva arquivos existentes.
+
 Quando o download falha, Ollama pode escolher entre URLs de mídia extraídas de uma quantidade limitada do HTML. O fallback não executa código proposto pelo modelo e não garante suporte a qualquer site.
 
 FFprobe identifica as faixas. FFmpeg reaproveita codecs compatíveis e converte quando necessário. A saída temporária fica na mesma unidade; validações de duração, faixas e decodificação antecedem a publicação atômica. O original permanece em `.bjorn-originals`. Faixas incompatíveis que seriam descartadas exigem tratamento manual.
 
 ## Disponibilidade e rede
 
-O LaunchAgent depende da sessão do usuário. Importações compartilhadas e trabalhos de legenda sobrevivem a reinícios; nem todo estado administrativo ou tarefa temporária é persistido.
+O LaunchAgent depende da sessão do usuário. Importações compartilhadas, filas de playlists e trabalhos de legenda sobrevivem a reinícios; nem todo estado administrativo ou tarefa temporária é persistido.
 
-O monitor nativo sinaliza conexões caras, restritas ou indisponíveis. Sem sinal recente, o daemon macOS bloqueia transferências por precaução. A política depende da classificação do macOS e também bloqueia entregas na LAN. Não há coleta geral de todos os caches e originais.
+O anúncio Bonjour é atualizado quando mudam os endereços do servidor. O monitor nativo sinaliza conexões caras, restritas ou indisponíveis. Sem sinal recente, o daemon macOS bloqueia transferências por precaução. A política depende da classificação do macOS. Conexões de rede local diretamente conectadas continuam disponíveis, inclusive no hotspot; conexões roteadas ou por VPN permanecem bloqueadas. Não há coleta geral de todos os caches e originais.
 
 Guias operacionais: [README principal](../../README.md), [acesso por Tailscale](../../bjorn-server/TAILSCALE.md) e [legendas](subtitles.md).

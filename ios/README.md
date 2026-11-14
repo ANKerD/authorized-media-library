@@ -10,8 +10,11 @@ O [Bjorn Desktop](Bjorn%20Desktop/Bjorn%20Desktop.xcodeproj) tem bundle e cache 
 xcodebuild -project 'ios/Bjorn Desktop/Bjorn Desktop.xcodeproj' \
   -scheme 'Bjorn Desktop' \
   -destination 'platform=macOS,variant=Mac Catalyst' \
+  -derivedDataPath dist/bjorn-desktop-build.noindex \
   build
 ```
+
+Após executar uma build local, desregistre seu aplicativo do Launch Services, como descrito em [artefatos locais](../dist/README.md). Use a instalação em `/Applications` no dia a dia para evitar entradas duplicadas no Spotlight.
 
 ## App-âncora de confiança
 
