@@ -737,11 +737,12 @@ struct ContentView: View {
                                             Text("\(item.index)").font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 24, alignment: .trailing)
                                             VStack(alignment: .leading, spacing: 2) {
                                                 Text(item.title).lineLimit(2)
-                                                Text(item.state == "downloaded" ? "Baixado" : item.state == "failed" ? "Falhou" : model.networkPaused && item.approved == 0 ? "Aguardando Wi‑Fi" : item.state == "downloading" ? "Baixando \(Int(item.progress))%" : item.approved == 1 ? "Autorizado" : "Na fila")
+                                                Text(item.state == "downloaded" ? "Baixado" : item.state == "failed" ? "Falhou" : model.networkPaused && item.approved == 0 ? "Aguardando Wi‑Fi" : item.state == "downloading" ? "Baixando" : item.approved == 1 ? "Autorizado" : "Na fila")
                                                     .font(.caption).foregroundStyle(.secondary)
+                                                if item.state == "downloading" { downloadProgressRow(item.progress) }
                                                 if !item.error.isEmpty { Text(item.error).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
                                             }
-                                            Spacer()
+                                            .frame(maxWidth: .infinity, alignment: .leading)
                                             if item.retryable == 1 && (item.state == "failed" || ((model.networkPaused || job.state == "paused") && item.approved == 0 && ["queued", "downloading"].contains(item.state))) {
                                                 Button(model.networkPaused || job.state == "paused" ? "Baixar agora" : "Tentar novamente") {
                                                     let selection = PlaylistSelection(jobID: job.id, item: item)
@@ -882,6 +883,23 @@ struct ContentView: View {
         }
     }
 
+    private func downloadProgressRow(_ progress: Double) -> some View {
+        let value = progress.isFinite ? min(100, max(0, progress)) : 0
+        return HStack(spacing: 8) {
+            ProgressView(value: value, total: 100)
+                .frame(maxWidth: .infinity)
+                .accessibilityLabel("Progresso do download")
+                .accessibilityValue("\(Int(value))%")
+            Text("\(Int(value))%")
+                .font(.footnote.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(1)
+                .accessibilityHidden(true)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
     private var downloadQueue: some View {
         Group {
             let download = model.download
@@ -900,7 +918,7 @@ struct ContentView: View {
                     if let count = download.playlist_count, count > 0 {
                         let completed = download.completed_count ?? 0
                         Text("\(completed) de \(count) vídeos baixados").font(.footnote).foregroundStyle(.secondary)
-                        ProgressView(value: Double(completed), total: Double(count))
+                        downloadProgressRow(Double(completed) / Double(count) * 100)
                     }
                     if let items = download.items, !items.isEmpty {
                         ScrollView {
@@ -911,9 +929,9 @@ struct ContentView: View {
                                             .foregroundStyle(item.state == "failed" ? .red : item.state == "downloaded" ? .green : .secondary)
                                         VStack(alignment: .leading, spacing: 3) {
                                             Text("\(item.index). \(item.title)").lineLimit(1)
-                                            ProgressView(value: item.progress, total: 100)
+                                            downloadProgressRow(item.progress)
                                         }
-                                        Text("\(Int(item.progress))%").font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
                                     }
                                     .padding(.vertical, 6)
                                     Divider()
@@ -924,7 +942,7 @@ struct ContentView: View {
                     }
                     if let title = download.item_title { Text(title).lineLimit(1).font(.footnote).foregroundStyle(.secondary) }
                     if download.state == "downloading", let progress = download.file_progress, download.playlist_count != nil { Text("Arquivo atual: \(Int(progress))%").font(.footnote).foregroundStyle(.secondary) }
-                    if download.state == "downloading", download.playlist_count == nil, let progress = download.progress { ProgressView(value: progress, total: 100) }
+                    if download.state == "downloading", download.playlist_count == nil, let progress = download.progress { downloadProgressRow(progress) }
                     if let logs = download.logs, !logs.isEmpty {
                         DisclosureGroup("Logs do yt-dlp") {
                             ScrollView {
