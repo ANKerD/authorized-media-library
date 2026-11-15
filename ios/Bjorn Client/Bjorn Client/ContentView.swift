@@ -1794,7 +1794,7 @@ struct ContentView: View {
             .buttonStyle(.plain)
             .disabled(isUnavailable || (!item.isReady && !isDownloaded))
             .accessibilityLabel(isPlaying ? "Pausar ou retomar \(item.title)" : isReaderDocument(item) ? "Abrir \(item.title)" : "Reproduzir \(item.title)")
-            .accessibilityValue(isDownloaded ? "Baixado" : !item.isReady ? (item.processing_state == "failed" ? "Falha no preparo" : item.processing_state == "processing" ? "Preparando" : "Aguardando preparo") : isUnavailable ? "Indisponível" : download.state == .downloading ? "Baixando" : download.state == .queued ? "Na fila de download" : "Streaming")
+            .accessibilityValue(isDownloaded ? "Baixado" : !item.isReady ? (item.processing_state == "failed" ? "Falha no preparo" : item.processing_state == "processing" ? "Preparando" : "Aguardando preparo") : isUnavailable ? "Indisponível" : download.state == .downloading ? "Baixando" : download.state == .queued ? "Na fila de download" : download.state == .failed ? "Falha no download" : "Streaming")
         }
         .listRowInsets(EdgeInsets())
         .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
@@ -1952,6 +1952,10 @@ struct ContentView: View {
                         .progressViewStyle(.linear)
                         .tint(BjornDesign.accent)
                         .accessibilityLabel(download.expected > 0 ? "Baixando \(Int(Double(download.downloaded) / Double(download.expected) * 100))%" : "Baixando")
+                } else if download.state == .failed {
+                    Label("Falha no download", systemImage: BjornGlyph.failure)
+                        .font(.caption)
+                        .foregroundStyle(.red)
                 } else if mediaKind(for: item) != "music", cache.watchedProgress(for: item) >= 0.9 {
                     Text("Visto")
                         .font(.caption.weight(.medium))
