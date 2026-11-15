@@ -206,6 +206,10 @@ struct ContentView: View {
     @State private var mediaTrackLabels: [AVMediaSelectionOption: (name: String, language: String)] = [:]
     @State private var showsSpeedPicker = false
     @State private var showsPlaylist = false
+    #if os(macOS)
+    @State private var isDesktopVideoExpanded = false
+    @State private var showsDesktopQueue = true
+    #endif
     @State private var playbackQueue: [MediaItem] = []
     @State private var playbackQueueIndex = 0
     @State private var shuffleMusic = false
@@ -309,6 +313,11 @@ struct ContentView: View {
             guard let item = notification.object as? AVPlayerItem, player?.currentItem === item else { return }
             updateMediaTrackSelection(item)
         }
+        #if os(macOS)
+        .onChange(of: playingItem?.id) { _, _ in
+            if playingItem?.content_type.hasPrefix("video/") != true { isDesktopVideoExpanded = false }
+        }
+        #endif
         .onChange(of: cache.downloads) { _ in
             useDownloadedPlaybackIfAvailable()
             if let id = openWhenReadyID, let item = cache.items.first(where: { $0.id == id }) {
@@ -353,11 +362,18 @@ struct ContentView: View {
         GeometryReader { geometry in
             #if os(macOS)
             let landscapeVideo = false
+            let expandedVideo = isDesktopVideoExpanded && selectedTab == 1 && playingItem?.content_type.hasPrefix("video/") == true
             #else
             let landscapeVideo = selectedTab == 1 && geometry.size.width > geometry.size.height && playingItem?.content_type.hasPrefix("video/") == true
+            let expandedVideo = false
             #endif
             Group {
-                if landscapeVideo, let player {
+                if expandedVideo, let player, let item = playingItem {
+                    #if os(macOS)
+                    desktopExpandedPlayer(player, item)
+                        .sheet(isPresented: $showsSpeedPicker) { speedPicker(player) }
+                    #endif
+                } else if landscapeVideo, let player {
                     HStack(spacing: 0) {
                         landscapePlayer(player)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1369,13 +1385,18 @@ struct ContentView: View {
                         if geometry.size.width >= 720 {
                             HStack(alignment: .top, spacing: 24) {
                                 desktopNowPlaying(player, item).frame(maxWidth: .infinity)
-                                desktopQueue.frame(width: min(340, geometry.size.width * 0.36))
+                                if showsDesktopQueue {
+                                    desktopQueue.frame(width: min(340, geometry.size.width * 0.36))
+                                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                                }
                             }
                             .padding(24)
                         } else {
                             VStack(alignment: .leading, spacing: 24) {
                                 desktopNowPlaying(player, item)
-                                desktopQueue
+                                if showsDesktopQueue {
+                                    desktopQueue.transition(.move(edge: .trailing).combined(with: .opacity))
+                                }
                             }
                             .padding(16)
                         }
@@ -1418,9 +1439,32 @@ struct ContentView: View {
     #if os(macOS)
     private func desktopNowPlaying(_ player: AVPlayer, _ item: MediaItem) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Em reprodução").font(.title2.weight(.semibold))
+            HStack {
+                Text("Em reprodução").font(.title2.weight(.semibold))
+                Spacer()
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showsDesktopQueue.toggle() }
+                } label: {
+                    Image(systemName: "sidebar.right").frame(width: 36, height: 36)
+                }
+                .buttonStyle(.plain)
+                .help(showsDesktopQueue ? "Ocultar fila" : "Mostrar fila")
+                .accessibilityLabel(showsDesktopQueue ? "Ocultar fila de reprodução" : "Mostrar fila de reprodução")
+            }
             if item.content_type.hasPrefix("video/") {
                 pinnedPlayer(player)
+                    .overlay(alignment: .topTrailing) {
+                        Button { isDesktopVideoExpanded = true } label: {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .frame(width: 40, height: 40)
+                                .background(.black.opacity(0.7), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.white)
+                        .padding(10)
+                        .help("Expandir vídeo na janela")
+                        .accessibilityLabel("Expandir vídeo na janela")
+                    }
                     .clipShape(RoundedRectangle(cornerRadius: 8))
             } else {
                 mediaArtwork(item, size: 176)
@@ -1444,6 +1488,45 @@ struct ContentView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func desktopExpandedPlayer(_ player: AVPlayer, _ item: MediaItem) -> some View {
+        ZStack(alignment: .top) {
+            Color.black
+            if airPlayRouteActive {
+                VideoSurface(player: player, nativeControls: true)
+            } else {
+                VideoPlayer(player: player)
+            }
+            if showVisualText, let visualTrack, !airPlayRouteActive {
+                VisualSubtitleOverlay(track: visualTrack, time: playbackPosition).allowsHitTesting(false)
+            }
+            if isBuffering { ProgressView().controlSize(.large).tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity).allowsHitTesting(false) }
+            HStack(spacing: 8) {
+                Text(item.title).font(.subheadline.weight(.medium)).lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button { showsSpeedPicker = true } label: {
+                    Label("\(speed, specifier: "%.2g")×", systemImage: "speedometer")
+                }
+                .accessibilityLabel("Velocidade de reprodução")
+                audioTracksButton(player)
+                subtitlesButton(player, item)
+                airPlayButton(player)
+                Button { isDesktopVideoExpanded = false } label: {
+                    Image(systemName: "arrow.down.right.and.arrow.up.left").frame(width: 40, height: 40)
+                }
+                .buttonStyle(.plain)
+                .help("Sair do vídeo expandido")
+                .accessibilityLabel("Sair do vídeo expandido")
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(.black.opacity(0.7))
+            .foregroundStyle(.white)
+            .environment(\.colorScheme, .dark)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onExitCommand { isDesktopVideoExpanded = false }
     }
 
     private var desktopQueue: some View {

@@ -17,6 +17,8 @@ flowchart LR
     Player --> AirPlay["HTTP local e HLS para AirPlay"]
 ```
 
+No Desktop, o vídeo pode ocupar a área interna da janela sem acionar a tela cheia do macOS; a fila lateral pode ser aberta ou fechada na visualização normal. A troca preserva o mesmo AVPlayer.
+
 Miniaturas de vídeos locais são extraídas no dispositivo; vídeos transmitidos usam a miniatura gerada pelo servidor, com a revisão do arquivo na URL.
 
 ## Responsabilidades
