@@ -2,7 +2,7 @@
 
 [Visão geral](README.md)
 
-Os dois projetos compartilham SwiftUI, catálogo, downloads e reprodução. O Desktop tem um entry point próprio para Sparkle. AVPlayer executa a reprodução; a interface organiza Biblioteca, Player e Configurações.
+Os dois projetos compartilham SwiftUI, catálogo, downloads e reprodução. O Desktop tem um entry point próprio para Sparkle. AVPlayer executa a reprodução; um observador próprio acompanha seu estado e taxa para manter os controles sincronizados, inclusive após ações nos controles nativos. A interface organiza Biblioteca, Player e Configurações.
 
 ```mermaid
 flowchart LR

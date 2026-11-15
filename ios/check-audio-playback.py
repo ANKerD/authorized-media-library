@@ -9,9 +9,12 @@ import wave
 
 source = (pathlib.Path(__file__).parent / "Bjorn Client/Bjorn Client/ContentView.swift").read_text()
 start = source[source.index("    private func startPlayer"):source.index("    private func tracePlayback")].replace("private func", "func", 1)
+presentation = source[source.index("@MainActor\nprivate final class PlaybackPresentation"):source.index("\nstruct ContentView: View")]
 harness = """
 import Foundation
 import AVFoundation
+import Combine
+""" + presentation + """
 @MainActor private final class PlaybackWindow {
     var position = 0.0
     func update(position: Double) { self.position = position }
@@ -28,6 +31,8 @@ import AVFoundation
         let item = AVPlayerItem(url: URL(string: CommandLine.arguments[1])!)
         let host = Host()
         let player = AVPlayer(playerItem: item)
+        let presentation = PlaybackPresentation()
+        presentation.observe(player)
         player.isMuted = true
         for _ in 0..<200 where item.status != .readyToPlay {
             precondition(item.status != .failed, "Local asset failed to load")
@@ -42,9 +47,25 @@ import AVFoundation
         }
         precondition(player.currentTime().seconds >= 1, "Local audio did not advance")
         precondition(player.currentTime().seconds < item.duration.seconds, "Completed media stayed at its end")
+        for _ in 0..<100 where !presentation.isPlaying { try await Task.sleep(for: .milliseconds(20)) }
+        precondition(presentation.isPlaying, "Playing media is displayed as paused")
         player.pause()
+        for _ in 0..<100 where presentation.isPlaying { try await Task.sleep(for: .milliseconds(20)) }
+        precondition(!presentation.isPlaying, "Paused media is displayed as playing")
+        player.play()
+        for _ in 0..<100 where !presentation.isPlaying { try await Task.sleep(for: .milliseconds(20)) }
+        precondition(presentation.isPlaying, "Native playback did not update the player controls")
+        player.pause()
+        if scenario == "fresh" {
+            let replacement = AVPlayer(playerItem: AVPlayerItem(url: URL(string: CommandLine.arguments[1])!))
+            presentation.observe(replacement)
+            player.play()
+            try await Task.sleep(for: .milliseconds(250))
+            precondition(replacement.rate == 0 && !presentation.isPlaying, "An old player changed the current player state")
+            player.pause()
+        }
         player.replaceCurrentItem(with: nil)
-        print("PASS local audio advances: \\(scenario)")
+        print("PASS playback and play/pause state: \(scenario)")
         }
     }
 }

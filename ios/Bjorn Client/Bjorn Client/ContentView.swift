@@ -170,6 +170,32 @@ private struct PendingBulkDownload: Identifiable {
 }
 
 
+@MainActor
+private final class PlaybackPresentation: ObservableObject {
+    @Published private(set) var isPlaying = false
+    private weak var player: AVPlayer?
+    private var observers: [NSKeyValueObservation] = []
+
+    func observe(_ player: AVPlayer) {
+        self.player = player
+        observers = [
+            player.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self, weak player] _, _ in
+                Task { @MainActor in if let player { self?.refresh(player) } }
+            },
+            player.observe(\.rate, options: [.initial, .new]) { [weak self, weak player] _, _ in
+                Task { @MainActor in if let player { self?.refresh(player) } }
+            }
+        ]
+        refresh(player)
+    }
+
+    func refresh(_ player: AVPlayer) {
+        guard self.player === player else { return }
+        let playing = player.rate != 0 || player.timeControlStatus == .playing
+        if isPlaying != playing { isPlaying = playing }
+    }
+}
+
 struct ContentView: View {
     @StateObject private var cache = MediaCache()
     @AppStorage("bjorn-import-server-id") private var importServerID = ""
@@ -233,7 +259,8 @@ struct ContentView: View {
     @State private var serverInputError = ""
     @State private var selectedTab = 0
     @State private var libraryFilter: LibraryFilter = .all
-    @State private var isPlaying = false
+    @StateObject private var playbackPresentation = PlaybackPresentation()
+    private var isPlaying: Bool { playbackPresentation.isPlaying }
     @State private var subtitleRequest: MediaItem?
     @State private var showVisualText = true
     private var visualSubtitleLanguage: String {
@@ -307,6 +334,7 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: AVPlayer.rateDidChangeNotification)) { notification in
             guard let changed = notification.object as? AVPlayer, changed === player else { return }
             tracePlayback("rate changed", player: changed)
+            playbackPresentation.refresh(changed)
             if isAirPlaySpeedLimited, changed.rate > 2 { setSpeed(2, changed) }
         }
         .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.mediaSelectionDidChangeNotification)) { notification in
@@ -2155,8 +2183,9 @@ struct ContentView: View {
 
     private func togglePlayback() {
         guard let player else { return }
-        if player.timeControlStatus != .paused { player.pause(); isPlaying = false; savePosition() }
-        else { player.defaultRate = Float(airPlayRouteActive ? 1 : speed); player.play(); isPlaying = true }
+        if player.timeControlStatus != .paused { player.pause(); savePosition() }
+        else { player.defaultRate = Float(airPlayRouteActive ? 1 : speed); player.play() }
+        playbackPresentation.refresh(player)
     }
 
     private func useDownloadedPlaybackIfAvailable() {
@@ -2313,7 +2342,8 @@ struct ContentView: View {
         player.isMuted = false; player.volume = 1
         player.defaultRate = Float(usingAirPlay ? 1 : speed)
         cache.markPlayed(item)
-        self.player = player; playingItem = item; playbackSource = url; loadedLocalRevision = url.isFileURL ? cache.localRevision(for: item) : nil; playbackPosition = position; pendingSeek = position; playbackDuration = 0; lastSavedPosition = position; isBuffering = true; isPlaying = player.timeControlStatus == .playing
+        self.player = player; playingItem = item; playbackSource = url; loadedLocalRevision = url.isFileURL ? cache.localRevision(for: item) : nil; playbackPosition = position; pendingSeek = position; playbackDuration = 0; lastSavedPosition = position; isBuffering = true
+        playbackPresentation.observe(player)
         tracePlayback("item replaced", player: player)
         externalPlaybackObserver = player.observe(\.isExternalPlaybackActive, options: [.old, .new]) { observed, change in
             let disconnected = change.oldValue == true && change.newValue == false
@@ -2377,21 +2407,24 @@ struct ContentView: View {
             let duration = (player.currentItem?.duration.seconds ?? 0) * timeScale
             guard seconds.isFinite else { return }
             Task { @MainActor in
-                guard player.currentItem === itemToPlay, pendingSeek == nil else { return }
+                guard player.currentItem === itemToPlay else { return }
+                playbackPresentation.refresh(player)
+                guard pendingSeek == nil else { return }
                 airPlayFileServer.update(position: seconds)
             }
             if !isScrubbing, pendingSeek == nil { playbackPosition = seconds; playbackDuration = duration.isFinite ? duration : 0 }
             updateNowPlaying(item, player: player)
             if !isScrubbing, pendingSeek == nil, player.timeControlStatus == .playing, abs(seconds - lastSavedPosition) >= 10 { tracePlayback("advancing", player: player); lastSavedPosition = seconds; Task { await cache.savePlaybackPosition(for: item, seconds: seconds, duration: duration) } }
         }
-        stateObserver = player.observe(\.timeControlStatus, options: [.new]) { [cache, weak player] _, change in
+        stateObserver = player.observe(\.timeControlStatus, options: [.new]) { [cache, weak player] _, _ in
             guard let player else { return }
             Task { @MainActor in
                 guard player.currentItem === itemToPlay else { return }
                 tracePlayback("time control changed", player: player)
-                isBuffering = change.newValue == .waitingToPlayAtSpecifiedRate
-                isPlaying = change.newValue == .playing
-                if change.newValue == .paused { savePosition() }
+                let status = player.timeControlStatus
+                isBuffering = status == .waitingToPlayAtSpecifiedRate
+                playbackPresentation.refresh(player)
+                if status == .paused { savePosition() }
                 updateNowPlaying(item, player: player)
             }
         }
