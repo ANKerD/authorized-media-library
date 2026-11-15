@@ -103,6 +103,8 @@ class BjornDaemon:
         self.download_state = {"state": "idle", "url": "", "message": ""}
         self.library_revision = 0
         self.conversion_status = ""
+        self.processing_files = None
+        self.processing_scan_error = ""
         self.subtitle_status = "Aguardando solicitação pelo menu do vídeo."
         self.subtitle_runtime = {'available': False, 'models': [], 'dependencies': False}
         self.subtitle_checked_at = 0
@@ -162,6 +164,9 @@ class BjornDaemon:
         self.watch_stop = threading.Event()
         self.watch_thread = threading.Thread(target=self.watch_library, args=(root,), daemon=True)
         self.watch_thread.start()
+        self.processing_files = None
+        self.processing_scan_error = ""
+        threading.Thread(target=self.scan_processing_files, args=(root, self.watch_stop), daemon=True).start()
         threading.Thread(target=self.normalize_library, args=(root, self.watch_stop), daemon=True).start()
         threading.Thread(target=self.subtitle_library, args=(root, self.watch_stop), daemon=True).start()
 
@@ -255,6 +260,31 @@ class BjornDaemon:
             if not changed: raise ValueError('Já há um pedido de legendas na fila ou em andamento para este vídeo.')
         self.subtitle_status = ('Geração Beta solicitada: ' if task == 'generate' else 'Busca solicitada: ') + video.name
         return {'ok': True}
+
+    def scan_processing_files(self, root: Path, stopped: threading.Event):
+        while not stopped.is_set():
+            files, errors = [], []
+            for directory, folders, names in os.walk(root, onerror=lambda error: errors.append(str(error))):
+                if stopped.is_set(): return
+                folders[:] = [name for name in folders if not name.startswith(".") and not (Path(directory) / name).is_symlink()]
+                for name in names:
+                    path = Path(directory) / name
+                    if name.startswith(".") or path.suffix.lower() not in PROCESSING_EXTENSIONS or path.is_symlink(): continue
+                    try:
+                        state = media_processing(root, path)
+                        if state in {"pending", "processing", "failed"}:
+                            files.append({"path": str(path.relative_to(root)), "state": state})
+                    except FileNotFoundError:
+                        continue
+                    except OSError as error:
+                        errors.append(str(error))
+            if stopped.is_set(): return
+            files.sort(key=lambda item: ({"processing": 0, "failed": 1, "pending": 2}[item["state"]], item["path"].casefold()))
+            with self.lock:
+                if stopped.is_set(): return
+                self.processing_files = files
+                self.processing_scan_error = errors[0] if errors else ""
+            if stopped.wait(10): return
 
     def normalize_library(self, root: Path, stopped: threading.Event):
         seen = {}
@@ -733,7 +763,7 @@ class BjornDaemon:
 
     def status(self):
         settings = self.settings()
-        return {"network_paused": network_blocked(), "running": bool(self.process and self.process.poll() is None), "pid": self.process.pid if self.process and self.process.poll() is None else None, "download_status": self.download_status, "conversion_status": self.conversion_status, "download": self.download_state, "playlist_queue": self.playlist_queue() if settings.get('root_path') and Path(settings['root_path']).expanduser().is_dir() else [], "imports": self.shared_imports(), "subtitles": self.subtitle_capabilities(), "library_revision": self.library_revision, "config": {key: settings.get(key, "") for key in ("root_path", "library_name", "server_id", "chrome_profile")} | {'ollama_model': settings.get('ollama_model', 'qwen2.5:7b')}}
+        return {"network_paused": network_blocked(), "running": bool(self.process and self.process.poll() is None), "pid": self.process.pid if self.process and self.process.poll() is None else None, "download_status": self.download_status, "conversion_status": self.conversion_status, "processing_files": self.processing_files, "processing_scan_error": self.processing_scan_error, "download": self.download_state, "playlist_queue": self.playlist_queue() if settings.get('root_path') and Path(settings['root_path']).expanduser().is_dir() else [], "imports": self.shared_imports(), "subtitles": self.subtitle_capabilities(), "library_revision": self.library_revision, "config": {key: settings.get(key, "") for key in ("root_path", "library_name", "server_id", "chrome_profile")} | {'ollama_model': settings.get('ollama_model', 'qwen2.5:7b')}}
 
     def chrome_profiles(self):
         chrome = Path.home() / "Library" / "Application Support" / "Google" / "Chrome"
