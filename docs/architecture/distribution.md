@@ -6,7 +6,10 @@ Os scripts deste Mac compilam os aplicativos. O projeto GCP `bjorn-app-ankerd` h
 
 ```mermaid
 flowchart LR
-    Source["Checkout local"] --> Release["release.py"]
+    Source["Commits enviados na main"] --> Auto["LaunchAgent: auto-release.py"]
+    Auto --> Release["release.py em checkout isolado"]
+    Auto --> Mac["Instalações Mac"]
+    Auto --> Weekly["testflight.py: envio interno"]
     Release --> Binaries["Binários versionados"]
     Binaries --> GCP["GCP Storage"]
     GCP --> Feeds["Página, manifesto e feeds"]
@@ -19,6 +22,12 @@ flowchart LR
     Processing --> Group["TestFlight: grupo interno Equipe"]
     Group --> Device["Atualização no aparelho"]
 ```
+
+## Release automática neste Mac
+
+[auto-release.py](../../distribution/auto-release.py) instala um LaunchAgent da sessão que verifica a cada minuto commits de aplicativos já enviados à `main`. Ele mantém o commit processado e a etapa pendente em estado local; cria um checkout isolado, incrementa a versão quando necessário e envia o commit de versão antes de chamar `release.py`. Uma trava impede workers simultâneos e outra protege a publicação manual. A verificação usa o manifesto público como ponto inicial e não publica arquivos não commitados.
+
+Após a publicação e verificação dos links e feeds, instala os DMGs assinados no Mac. O Server aguarda tarefas de conversão e download terminarem antes de reiniciar; o Desktop é encerrado e reaberto para instalar. O upload iOS é somente para TestFlight interno. A instalação direta usa o iPhone registrado e a verificação de identidade, perfil e arquivos offline; se ele estiver indisponível, o job horário existente tenta novamente. O serviço requer sessão iniciada, Mac ativo, rede e credenciais válidas. Falhas ficam no estado e no log locais, com nova tentativa progressiva. Um checkout divergente ou conflito de versão é preservado e bloqueia a etapa até ser corrigido.
 
 ## Artefatos e identidade
 

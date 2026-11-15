@@ -1,11 +1,15 @@
 ---
 name: bjorn-release
-description: Compilar e publicar uma release do Bjorn, seus clientes e servidor, página de downloads e feeds de atualização no GCP. Use quando o usuário pedir uma release, publicar nova versão ou atualizar os instaladores do Bjorn.
+description: Publicar releases assinadas do Bjorn e atualizar instalações. Use ao concluir alterações nos aplicativos Bjorn ou quando o usuário pedir uma release, publicação ou atualização dos instaladores.
 ---
 
 Use a raiz do checkout como diretório do repositório. Leia `distribution/release.py`, `distribution/package-mac.sh` e `distribution/version.txt` antes de executar.
 
-## Publicar
+## Fluxo normal em segundo plano
+
+Após validar, commitar e enviar para `main` uma mudança de aplicativo, execute `python3 distribution/auto-release.py wake` e libere a conversa sem aguardar os builds. O LaunchAgent local também detecta os commits enviados por conta própria. Ele prepara a versão em checkout isolado, publica todos os artefatos, atualiza Mac e TestFlight interno e tenta o iPhone registrado. Consulte `python3 distribution/auto-release.py status` e `~/Library/Logs/Bjorn Releases/auto-release.log`; se o serviço não estiver instalado, execute `python3 distribution/auto-release.py install`. Informe que a release está em andamento, sem afirmar publicação ou instalação antes da confirmação pelo estado. Não publique simultaneamente pelo fluxo manual. Alterações não commitadas de terceiros permanecem fora da release.
+
+## Publicação manual ou recuperação
 
 1. Confira o diff e preserve alterações de outros trabalhos.
 2. Incremente `distribution/version.txt` para uma versão semântica nova. Alinhe a versão em `steamdeck/package.json` e no lockfile usando `npm version VERSION --no-git-tag-version --allow-same-version` dentro de `steamdeck`. O código da extensão tem sua própria versão em `chrome-extension/manifest.json`; incremente-a quando a extensão mudar.

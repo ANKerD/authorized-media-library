@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Build all supported targets, then publish immutable artifacts before update feeds."""
-import argparse,datetime,hashlib,json,os,pathlib,subprocess,zipfile,xml.etree.ElementTree as ET
+import argparse,datetime,fcntl,hashlib,json,os,pathlib,subprocess,zipfile,xml.etree.ElementTree as ET
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 os.chdir(ROOT)
 PROJECT='bjorn-app-ankerd'
@@ -16,6 +16,11 @@ def run(args,log=None,**kwargs):
         with (OUT/log).open('w') as stream: return subprocess.run(args,check=True,stdout=stream,stderr=subprocess.STDOUT,**kwargs)
     return subprocess.run(args,check=True,**kwargs)
 def capture(args): return subprocess.check_output(args,text=True).strip()
+def digest(path):
+    value=hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda:stream.read(1024*1024),b''): value.update(chunk)
+    return value.hexdigest()
 def load_release_config():
     try: config=json.loads(CONFIG.read_text())
     except (OSError,json.JSONDecodeError) as error: raise SystemExit(f'Configure {CONFIG} using distribution/release-config.example.json') from error
@@ -61,9 +66,6 @@ def main():
             for path in sorted((ROOT/'chrome-extension').rglob('*')):
                 if path.is_file() and not path.name.startswith('.'): z.write(path,path.relative_to(ROOT/'chrome-extension'))
         run(['git','archive','--format=zip',f'--output={OUT/"Bjorn-Source.zip"}',commit])
-        (OUT/'build.json').write_text(json.dumps({'version':version,'build':build,'commit':commit}))
-    stamp=json.loads((OUT/'build.json').read_text())
-    if stamp!={'version':version,'build':build,'commit':commit}: raise SystemExit('Artifacts do not match HEAD/version; rebuild')
     candidates={
         'server':ROOT/'dist/installers/Bjorn Server-Apple-Silicon.dmg',
         'client':ROOT/'dist/installers/Bjorn Desktop-Apple-Silicon.dmg',
@@ -71,13 +73,23 @@ def main():
         'firetv':ROOT/'dist/firetv/app/outputs/apk/debug/app-debug.apk',
         'chrome':OUT/'Bjorn-Chrome.zip',
         'source':OUT/'Bjorn-Source.zip'}
+    for key,path in candidates.items():
+        if not path.is_file() or path.stat().st_size==0: raise SystemExit('Missing artifact: '+str(path))
+    fingerprints={key:digest(path) for key,path in candidates.items()}
+    expected={'version':version,'build':build,'commit':commit,'sha256':fingerprints}
+    if options.skip_build:
+        try: stamp=json.loads((OUT/'build.json').read_text())
+        except (OSError,ValueError): raise SystemExit('Missing build stamp; rebuild')
+        if stamp!=expected: raise SystemExit('Artifacts do not match the recorded build; rebuild')
+    else:
+        temporary=OUT/'build.json.tmp';temporary.write_text(json.dumps(expected));temporary.replace(OUT/'build.json')
     prefix=f'releases/{version}/{build}'
     manifest={'version':version,'build':build,'commit':commit[:7],'publishedAt':datetime.datetime.now(datetime.timezone.utc).isoformat(),'ios':{'status':'Internal TestFlight only'},'artifacts':{}}
     for key,path in candidates.items():
         if not path.is_file() or path.stat().st_size==0: raise SystemExit(f'Missing artifact: {path}')
         name={'server':'Bjorn-Server-Apple-Silicon.dmg','client':'Bjorn-Desktop-Apple-Silicon.dmg','firetv':'Bjorn-Fire-TV.apk'}.get(key,path.name)
         dest=f'{prefix}/{name}'
-        manifest['artifacts'][key]={'url':f'{BASE}/{dest}','size':path.stat().st_size,'sha256':hashlib.sha256(path.read_bytes()).hexdigest()}
+        manifest['artifacts'][key]={'url':f'{BASE}/{dest}','size':path.stat().st_size,'sha256':fingerprints[key]}
         if options.publish:
             # Retry is safe only for exactly identical previously uploaded bytes.
             existing=subprocess.run(['gcloud','storage','cat',f'{BUCKET}/{dest}',f'--account={ACCOUNT}'],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
@@ -111,4 +123,10 @@ def main():
             if path.is_file(): upload(path,path.name)
         print(BASE+'/index.html')
     print(json.dumps(manifest,ensure_ascii=False,indent=2))
-if __name__=='__main__': main()
+if __name__=='__main__':
+    lockdir=pathlib.Path.home()/'Library/Application Support/Bjorn Releases'
+    lockdir.mkdir(parents=True,exist_ok=True)
+    with (lockdir/'publish.lock').open('a') as lock:
+        try: fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError: raise SystemExit('Another Bjorn publication is already running')
+        main()

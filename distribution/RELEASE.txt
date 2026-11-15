@@ -1,3 +1,7 @@
+Release automática neste Mac: python3 distribution/auto-release.py install
+Depois de commitar e enviar à main uma alteração de aplicativo, o LaunchAgent detecta o commit e publica em segundo plano. Para iniciar a verificação imediatamente, use python3 distribution/auto-release.py wake; para consultar, use python3 distribution/auto-release.py status; para tentar uma falha de novo, use python3 distribution/auto-release.py retry.
+Estado: ~/Library/Application Support/Bjorn Releases/auto-release.json. Log: ~/Library/Logs/Bjorn Releases/auto-release.log. O serviço mantém trabalho não commitado fora da release, usa checkout isolado e aguarda conversões e downloads antes de reiniciar o Server. O Desktop é reaberto para instalar a versão.
+
 Bjorn release
 
 Página: https://storage.googleapis.com/bjorn-app-ankerd-downloads/index.html
@@ -5,7 +9,7 @@ Projeto: bjorn-app-ankerd. Bucket: bjorn-app-ankerd-downloads (Standard, us-cent
 A publicação usa a conta e o faturamento definidos em `~/Library/Application Support/Bjorn Releases/release-config.json`, fora do repositório. O script confere o faturamento antes de enviar arquivos. Não há backend da página.
 
 A skill bjorn-release está em distribution/bjorn-release/SKILL.md, vinculada a ~/.codex/skills/bjorn-release neste Mac.
-Aumente distribution/version.txt e a versão de steamdeck/package.json/package-lock.json, faça commit das alterações e execute python3 distribution/release.py --publish.
+Como alternativa manual, aumente distribution/version.txt e a versão de steamdeck/package.json/package-lock.json, faça commit das alterações e execute python3 distribution/release.py --publish.
 Os binários são enviados antes dos appcasts e do manifesto. --skip-build serve somente para retomar a mesma versão/HEAD validada; os caminhos de release são imutáveis.
 
 A chave privada Sparkle fica apenas no Keychain (conta Bjorn-releases); a chave pública está nos plists. Preserve o Keychain e a chave de assinatura APK. Sem eles, interrompa a release em vez de gerar identidades novas.
