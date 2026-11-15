@@ -45,7 +45,7 @@ def main():
                 publish(options.upload or options.scheduled, state)
             else:
                 print(f'Next TestFlight upload: {next_upload(state).isoformat()}')
-            if options.scheduled or options.refresh_device:
+            if options.scheduled or options.refresh_device or options.upload:
                 command = ['/usr/bin/python3', str(ROOT / 'distribution/renew-registered-iphone.py')]
                 if options.refresh_device: command.append('--force')
                 subprocess.run(command, check=True)

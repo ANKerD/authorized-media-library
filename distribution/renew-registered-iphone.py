@@ -36,9 +36,19 @@ def main():
     state = json.loads(STATE.read_text())
     now = datetime.datetime.now(datetime.timezone.utc)
     expiry = min(datetime.datetime.fromisoformat(state[key].replace('Z', '+00:00')) for key in ['profileExpiresAt', 'certificateExpiresAt'])
-    if state.get('superseded') or (not options.force and expiry - now > datetime.timedelta(days=60)):
+    archive = ROOT / 'dist/testflight/Bjorn Mobile.xcarchive'
+    try:
+        info = plistlib.loads((archive / 'Products/Applications/Bjorn Mobile.app/Info.plist').read_bytes())
+        target_build = str(info['CFBundleVersion'])
+        update_available = (info['CFBundleShortVersionString'] == (ROOT / 'distribution/version.txt').read_text().strip()
+                            and int(target_build) > int(state.get('build', 0)))
+    except (OSError, KeyError, ValueError, TypeError, plistlib.InvalidFileException):
+        target_build, update_available = None, False
+    if state.get('superseded') or (not options.force and not update_available and expiry - now > datetime.timedelta(days=60)):
         return
-    if not options.force and state.get('lastRenewalAttempt') and now - datetime.datetime.fromisoformat(state['lastRenewalAttempt']) < datetime.timedelta(days=1):
+    if (not options.force and state.get('lastRenewalAttempt')
+            and now - datetime.datetime.fromisoformat(state['lastRenewalAttempt']) < datetime.timedelta(days=1)
+            and (not update_available or state.get('lastRenewalAttemptBuild') == target_build)):
         return
     with tempfile.TemporaryDirectory(prefix='bjorn-iphone-renewal-') as temporary:
         work = pathlib.Path(temporary)
@@ -56,6 +66,7 @@ def main():
             print('Registered installation changed; direct replacement disabled.')
             return
         state['lastRenewalAttempt'] = now.isoformat()
+        state['lastRenewalAttemptBuild'] = target_build
         save()
         def inventory():
             result = device(['info', 'files', '--domain-type', 'appDataContainer', '--domain-identifier', state['bundleID']], 'files.json')
