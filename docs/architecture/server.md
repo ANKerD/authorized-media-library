@@ -36,6 +36,8 @@ Na raiz da biblioteca, `.bjorn-sync.sqlite3` usa WAL e guarda `media_identity`, 
 
 O cache HLS de AirPlay em `.bjorn-airplay` tem limite flexível de 5 GiB. Na inicialização e a cada hora, o servidor remove primeiro as entradas menos recentes até atingir o limite, protegendo gerações em andamento e entradas acessadas nas últimas 24 horas. Entradas anteriores a essa política recebem 24 horas de proteção na primeira verificação. O servidor não recebe sinal de pausa do AirPlay; uma reprodução pausada por mais de 24 horas pode precisar regenerar o cache. A limpeza não percorre `.bjorn-originals` nem apaga a mídia da biblioteca.
 
+Miniaturas de vídeo são geradas sob demanda com FFmpeg e guardadas em `.bjorn-thumbnails`, identificadas pela revisão do arquivo. A geração limita a duas tarefas simultâneas e escolhe um quadro próximo de 20% da duração, com fallback para o início. Capas `__thumb__` continuam disponíveis para áudio.
+
 ## Entrada e preparação de mídia
 
 `POST /api/import` encaminha o pedido ao daemon. Importações compartilhadas persistem em SQLite, com deduplicação, tentativas limitadas e espera entre falhas. O trabalhador baixa para a biblioteca e propaga mudanças pelo catálogo.

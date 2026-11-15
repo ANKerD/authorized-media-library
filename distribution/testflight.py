@@ -76,7 +76,7 @@ def publish(upload, state):
     archive = out / 'Bjorn Mobile.xcarchive'
     command = ['xcodebuild', '-project', str(ROOT / 'ios/Bjorn Client/Bjorn Client.xcodeproj'),
                '-scheme', 'Bjorn Mobile', '-configuration', 'Release', '-destination', 'generic/platform=iOS',
-               '-archivePath', str(archive), f'MARKETING_VERSION={version}', f'CURRENT_PROJECT_VERSION={build}',
+               '-archivePath', str(archive), '-derivedDataPath', str(out / 'derived-data'), f'MARKETING_VERSION={version}', f'CURRENT_PROJECT_VERSION={build}',
                f'BJORN_COMMIT={commit}', '-allowProvisioningUpdates', *authentication, 'archive']
     with (out / 'archive.log').open('w') as log:
         subprocess.run(command, cwd=ROOT, check=True, stdout=log, stderr=subprocess.STDOUT, timeout=7200)

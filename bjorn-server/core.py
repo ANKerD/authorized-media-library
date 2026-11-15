@@ -29,6 +29,7 @@ from zeroconf.asyncio import AsyncZeroconf
 
 
 NETWORK_PAUSED = "Transferências pausadas: rede tarifada, economia de dados ou conexão indisponível."
+THUMBNAIL_SLOTS = threading.BoundedSemaphore(2)
 AIRPLAY_CACHE_LIMIT = 5 * 1024**3
 AIRPLAY_CACHE_GRACE = 24 * 60 * 60
 
@@ -672,6 +673,45 @@ def create_app(settings: Settings) -> FastAPI:
         if json.loads(path.read_text()).get('source_revision') != match['revision']:
             raise HTTPException(409, 'O vídeo foi alterado; gere novamente a tradução da imagem.')
         return FileResponse(path, media_type='application/json', headers={'Cache-Control': 'no-cache'})
+
+    @app.get('/api/media/{media_id}/thumbnail')
+    def video_thumbnail(media_id: str):
+        match = subtitle_media(media_id)
+        cache = settings.root / '.bjorn-thumbnails'
+        if cache.is_symlink(): raise HTTPException(503, 'Cache de miniaturas indisponível.')
+        revision = sha256(match['revision'].encode()).hexdigest()[:16]
+        target = cache / f"{media_id}-{revision}.jpg"
+        with THUMBNAIL_SLOTS:
+            if target.is_symlink(): raise HTTPException(503, 'Cache de miniaturas indisponível.')
+            if not target.is_file():
+                ffmpeg = shutil.which('ffmpeg')
+                if not ffmpeg: raise HTTPException(503, 'FFmpeg indisponível para gerar miniatura.')
+                cache.mkdir(exist_ok=True)
+                seconds = 3.0
+                try:
+                    probe = subprocess.run([str(Path(ffmpeg).with_name('ffprobe')), '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', str(match['path'])], capture_output=True, text=True, timeout=10, check=True)
+                    duration = float(probe.stdout.strip())
+                    if math.isfinite(duration) and duration > 0: seconds = min(duration * 0.2, 300)
+                except (OSError, ValueError, subprocess.SubprocessError): pass
+                for seconds in (str(seconds), '0'):
+                    try:
+                        result = subprocess.run([ffmpeg, '-v', 'error', '-ss', seconds, '-i', str(match['path']), '-frames:v', '1', '-vf', 'scale=480:-2', '-f', 'image2pipe', '-vcodec', 'mjpeg', 'pipe:1'], capture_output=True, timeout=30)
+                    except (OSError, subprocess.TimeoutExpired) as error:
+                        raise HTTPException(503, 'Não foi possível gerar a miniatura.') from error
+                    if result.returncode == 0 and result.stdout: break
+                else: raise HTTPException(422, 'Não foi possível gerar a miniatura deste vídeo.')
+                stat = match['path'].stat()
+                if match['revision'] != f'{stat.st_ino}:{stat.st_size}:{stat.st_mtime_ns}':
+                    raise HTTPException(409, 'O vídeo mudou durante a geração da miniatura.')
+                temporary = cache / f'.{uuid4().hex}.tmp'
+                try:
+                    temporary.write_bytes(result.stdout)
+                    temporary.replace(target)
+                finally:
+                    temporary.unlink(missing_ok=True)
+                for previous in cache.glob(f'{media_id}-*.jpg'):
+                    if previous != target and not previous.is_symlink(): previous.unlink(missing_ok=True)
+        return FileResponse(target, media_type='image/jpeg', headers={'Cache-Control': 'public, max-age=86400'})
 
     @app.api_route("/api/media/{media_id}", methods=["GET", "HEAD"])
     def media(media_id: str):

@@ -499,7 +499,13 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         return visualTracks[key]
     }
 
-    func thumbnailURL(for item: MediaItem) -> URL? { item.thumbnail_id.flatMap { endpointURL("/api/media/\($0)", serverID: item.server_id) } }
+    func thumbnailURL(for item: MediaItem) -> URL? {
+        if item.content_type.hasPrefix("video/"), var components = endpointURL("/api/media/\(item.id)/thumbnail", serverID: item.server_id).flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) {
+            components.queryItems = [URLQueryItem(name: "revision", value: item.revision)]
+            return components.url
+        }
+        return item.thumbnail_id.flatMap { endpointURL("/api/media/\($0)", serverID: item.server_id) }
+    }
     func previewURL(for item: MediaItem) -> URL? { item.isReady ? localURL(for: item) ?? endpointURL("/api/media/\(item.id)", serverID: item.server_id) : nil }
 
     func markPlayed(_ item: MediaItem) {

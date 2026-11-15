@@ -92,24 +92,31 @@ private struct VideoPreview: View {
             else { Rectangle().fill(.quaternary).overlay { Image(systemName: "film").foregroundStyle(.secondary) } }
         }
         .onAppear { generate() }
-        .onDisappear { generator?.cancelAllCGImageGeneration() }
+        .onDisappear { generator?.cancelAllCGImageGeneration(); generator = nil }
     }
 
     private func generate() {
         guard image == nil else { return }
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        let asset = AVURLAsset(url: url)
+        let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: 480, height: 270)
         self.generator = generator
-        generator.generateCGImageAsynchronously(for: CMTime(seconds: 3, preferredTimescale: 600)) { image, _, _ in
-            guard let image else { return }
-            DispatchQueue.main.async {
-                #if os(macOS)
-                self.image = NSImage(cgImage: image, size: .zero)
-                #else
-                self.image = UIImage(cgImage: image)
-                #endif
-                self.generator = nil
+        Task {
+            let duration = (try? await asset.load(.duration))?.seconds ?? 15
+            let position = duration.isFinite && duration > 0 ? min(duration * 0.2, 300) : 3
+            guard self.generator === generator else { return }
+            generator.generateCGImageAsynchronously(for: CMTime(seconds: position, preferredTimescale: 600)) { image, _, _ in
+                guard let image else { return }
+                DispatchQueue.main.async {
+                    guard self.generator === generator else { return }
+                    #if os(macOS)
+                    self.image = NSImage(cgImage: image, size: .zero)
+                    #else
+                    self.image = UIImage(cgImage: image)
+                    #endif
+                    self.generator = nil
+                }
             }
         }
     }
@@ -779,8 +786,11 @@ struct ContentView: View {
     }
 
     @ViewBuilder private func mediaArtwork(_ item: MediaItem, size: CGFloat, preview: Bool = false) -> some View {
-        if let thumbnail = cache.thumbnailURL(for: item) {
-            AsyncImage(url: thumbnail) { image in image.resizable().scaledToFill() } placeholder: { Color.secondary.opacity(0.12) }
+        if item.content_type.hasPrefix("video/"), let local = cache.localURL(for: item) {
+            VideoPreview(url: local).frame(width: size, height: size).clipped()
+                .clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius))
+        } else if let thumbnail = cache.thumbnailURL(for: item) {
+            AsyncImage(url: thumbnail) { image in image.resizable().scaledToFill() } placeholder: { Image(systemName: item.content_type.hasPrefix("audio/") ? "waveform" : "film").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity).background(.quaternary) }
                 .frame(width: size, height: size).clipped()
                 .clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius))
         } else if preview, item.content_type.hasPrefix("video/"), let url = cache.previewURL(for: item) {

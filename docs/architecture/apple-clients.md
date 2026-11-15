@@ -17,6 +17,8 @@ flowchart LR
     Player --> AirPlay["HTTP local e HLS para AirPlay"]
 ```
 
+Miniaturas de vídeos locais são extraídas no dispositivo; vídeos transmitidos usam a miniatura gerada pelo servidor, com a revisão do arquivo na URL.
+
 ## Responsabilidades
 
 - [ContentView.swift](../../ios/Bjorn%20Client/Bjorn%20Client/ContentView.swift) reúne navegação, pesquisa, configurações, fila e controles de reprodução.
