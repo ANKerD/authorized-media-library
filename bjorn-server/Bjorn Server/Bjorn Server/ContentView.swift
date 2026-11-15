@@ -969,9 +969,13 @@ struct ContentView: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(item.name)
                             if let state = item.processing_state, state != "ready" {
-                                Label(state == "failed" ? "Falha ao processar · original preservado" : state == "pending" ? "Aguardando processamento" : "Processando para iPhone", systemImage: "gearshape.2")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                HStack(spacing: 5) {
+                                    if state == "processing" { ProgressView().controlSize(.mini) }
+                                    else { Image(systemName: state == "failed" ? "exclamationmark.circle" : "clock") }
+                                    Text(state == "failed" ? "Falha no preparo · original preservado" : state == "pending" ? "Aguardando preparo" : "Preparando")
+                                }
+                                .font(.caption)
+                                .foregroundStyle(state == "failed" ? Color.red : Color.secondary)
                             }
                         }
                         Spacer()

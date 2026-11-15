@@ -7,6 +7,15 @@ enum BjornDesign {
     static let actionSize: CGFloat = 44
 }
 
+enum BjornGlyph {
+    static let download = "arrow.down.circle"
+    static let cancel = "xmark.circle"
+    static let retry = "arrow.clockwise"
+    static let waiting = "clock"
+    static let failure = "exclamationmark.circle"
+    static let completed = "checkmark.circle.fill"
+}
+
 struct BjornActionLabel: View {
     let title: String
     let icon: String

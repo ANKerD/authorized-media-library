@@ -22,20 +22,12 @@ private extension Image {
     }
 }
 
-private var platformBackground: Color {
-    #if os(macOS)
-    Color(nsColor: .windowBackgroundColor)
-    #else
-    Color(uiColor: .systemBackground)
-    #endif
-}
-
 private struct LibraryRowActions<Content: View>: View {
     @ViewBuilder let content: Content
     var body: some View {
-        HStack(alignment: .top, spacing: 0) { content }
+        HStack(alignment: .center, spacing: 0) { content }
             .fixedSize(horizontal: true, vertical: false)
-            .font(.title3.weight(.light))
+            .font(.body)
     }
 }
 
@@ -44,7 +36,7 @@ private struct LibraryActionIcon: View {
     var body: some View {
         Image(systemName: name)
             .frame(width: 24, height: 24)
-            .frame(width: 44, height: 44, alignment: .top)
+            .frame(width: 44, height: 44)
             .contentShape(Rectangle())
     }
 }
@@ -392,7 +384,7 @@ struct ContentView: View {
                             sidebarButton("Biblioteca", icon: "books.vertical", selected: selectedTab == 0 && libraryFilter != .downloaded) {
                                 selectedTab = 0; folderPath.removeAll(); libraryFilter = .all
                             }
-                            sidebarButton("Downloads", icon: "arrow.down.to.line", selected: selectedTab == 0 && libraryFilter == .downloaded) {
+                            sidebarButton("Downloads", icon: BjornGlyph.download, selected: selectedTab == 0 && libraryFilter == .downloaded) {
                                 selectedTab = 0; folderPath.removeAll(); searchText = ""; libraryFilter = .downloaded
                             }
                             sidebarButton("Servidores e ajustes", icon: "server.rack", selected: selectedTab == 2) { selectedTab = 2 }
@@ -607,7 +599,7 @@ struct ContentView: View {
                                     Button("Baixar agora") { requestSingleDownload(item, inQueue: true) }
                                         .buttonStyle(.bordered)
                                 }
-                                Button(role: .destructive) { cache.removeDownload(item) } label: { LibraryActionIcon(name: "xmark.circle") }
+                                Button(role: .destructive) { cache.removeDownload(item) } label: { LibraryActionIcon(name: BjornGlyph.cancel) }
                                     .buttonStyle(.borderless)
                                     .accessibilityLabel("Cancelar download de \(item.title)")
                             }
@@ -628,7 +620,7 @@ struct ContentView: View {
                                     Button("Priorizar") { cache.prioritize(item) }
                                         .buttonStyle(.bordered)
                                 }
-                                Button(role: .destructive) { cache.removeDownload(item) } label: { LibraryActionIcon(name: "xmark.circle") }
+                                Button(role: .destructive) { cache.removeDownload(item) } label: { LibraryActionIcon(name: BjornGlyph.cancel) }
                                     .buttonStyle(.borderless)
                                     .accessibilityLabel("Remover \(item.title) da fila")
                                 }
@@ -701,7 +693,7 @@ struct ContentView: View {
             #if os(iOS)
             .toolbarBackground(Color(uiColor: .systemBackground), for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
-            .toolbar(showsConnectionStatusIcon || playingItem != nil ? .visible : .hidden, for: .navigationBar)
+            .toolbar(showsConnectionStatusIcon ? .visible : .hidden, for: .navigationBar)
             .overlay(alignment: .leading) {
                 if !folderPath.isEmpty {
                     Color.clear
@@ -719,9 +711,6 @@ struct ContentView: View {
             .accessibilityAction(.escape) { if !folderPath.isEmpty { folderPath.removeLast() } }
             #endif
             .toolbar {
-                if playingItem != nil {
-                    ToolbarItem(placement: .primaryAction) { Button { selectedTab = 1 } label: { Label("Player", systemImage: "play.rectangle") } }
-                }
                 if showsConnectionStatusIcon {
                     #if os(macOS)
                     ToolbarItem { connectionStatusIcon }
@@ -1701,11 +1690,11 @@ struct ContentView: View {
             case .notDownloaded, .failed: false
             }
         }
-        return HStack(alignment: .top, spacing: 8) {
-            HStack(alignment: .top, spacing: 8) {
+        return HStack(alignment: .center, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
                 Image(systemName: "folder.fill")
-                    .font(.title2)
-                    .frame(width: 32, height: 44, alignment: .topLeading)
+                    .font(.title3)
+                    .frame(width: 32, height: 44)
                 Text(folder.name)
                     .font(.subheadline.weight(.medium))
                     .lineLimit(nil)
@@ -1717,14 +1706,12 @@ struct ContentView: View {
             .accessibilityHidden(true)
             LibraryRowActions {
             if hasPendingDownloads {
-                Button { cache.cancelDownloads(contents) } label: { LibraryActionIcon(name: "xmark.circle") }
+                Button { cache.cancelDownloads(contents) } label: { LibraryActionIcon(name: BjornGlyph.cancel) }
                     .accessibilityLabel("Cancelar downloads de \(folder.name) e subpastas")
-                    .font(.title3.weight(.light))
             } else if !allContentsScheduled {
-                Button { requestBulkDownload(contents) } label: { LibraryActionIcon(name: "arrow.down.to.line") }
+                Button { requestBulkDownload(contents) } label: { LibraryActionIcon(name: BjornGlyph.download) }
                     .accessibilityLabel("Baixar \(folder.name) e subpastas")
                     .disabled(contents.isEmpty)
-                    .font(.title3.weight(.light))
             }
             }
         }
@@ -1746,7 +1733,7 @@ struct ContentView: View {
         .contextMenu {
             Button { openFolder(folder) } label: { Label("Abrir", systemImage: "folder") }
             Button { addToPlaybackQueue(contents) } label: { Label("Adicionar conteúdos à fila", systemImage: "text.badge.plus") }
-            if !allContentsScheduled { Button { requestBulkDownload(contents) } label: { Label("Baixar tudo", systemImage: "arrow.down.to.line") } }
+            if !allContentsScheduled { Button { requestBulkDownload(contents) } label: { Label("Baixar tudo", systemImage: BjornGlyph.download) } }
             if hasPendingDownloads { Button { cache.cancelDownloads(contents) } label: { Label("Cancelar downloads", systemImage: "xmark.circle") } }
             if downloadedCount > 0 { Button(role: .destructive) { removalFolder = folder } label: { Label("Remover downloads", systemImage: "trash") } }
         }
@@ -1780,7 +1767,7 @@ struct ContentView: View {
         let isDownloaded = cache.localURL(for: item) != nil
         let isUnavailable = (item.isAvailable == false || cache.connection == .offline) && !isDownloaded
         let isPlaying = playingItem?.id == item.id
-        return HStack(alignment: .top, spacing: 8) {
+        return HStack(alignment: .center, spacing: 8) {
                 mediaDetails(item, download)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .allowsHitTesting(false)
@@ -1807,7 +1794,7 @@ struct ContentView: View {
             .buttonStyle(.plain)
             .disabled(isUnavailable || (!item.isReady && !isDownloaded))
             .accessibilityLabel(isPlaying ? "Pausar ou retomar \(item.title)" : isReaderDocument(item) ? "Abrir \(item.title)" : "Reproduzir \(item.title)")
-            .accessibilityValue(isDownloaded ? "Baixado" : isUnavailable ? "Indisponível" : "Streaming")
+            .accessibilityValue(isDownloaded ? "Baixado" : !item.isReady ? (item.processing_state == "failed" ? "Falha no preparo" : item.processing_state == "processing" ? "Preparando" : "Aguardando preparo") : isUnavailable ? "Indisponível" : download.state == .downloading ? "Baixando" : download.state == .queued ? "Na fila de download" : "Streaming")
         }
         .listRowInsets(EdgeInsets())
         .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
@@ -1822,7 +1809,7 @@ struct ContentView: View {
             if download.state == .queued || download.state == .downloading {
                 Button { cache.prioritize(item) } label: { Label("Priorizar download", systemImage: "arrow.up.to.line") }
             }
-            Button { requestSingleDownload(item) } label: { Label("Baixar arquivo", systemImage: "arrow.down.to.line") }
+            Button { requestSingleDownload(item) } label: { Label("Baixar arquivo", systemImage: BjornGlyph.download) }
                 .disabled(!item.isReady)
             Button { requestBulkDownload(downloadsStarting(at: item)) } label: { Label("Baixar este e todos os arquivos adiante", systemImage: "arrow.down.to.line.compact") }
             if isDownloaded { Button(role: .destructive) { cache.removeDownload(item) } label: { Label("Remover download", systemImage: "trash") } }
@@ -1924,7 +1911,7 @@ struct ContentView: View {
     @ViewBuilder
     private func mediaDetails(_ item: MediaItem, _ download: DownloadStatus) -> some View {
         let isDownloaded = cache.localURL(for: item) != nil
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .center, spacing: 8) {
             #if os(macOS)
             mediaArtwork(item, size: 36, preview: true)
             #else
@@ -1936,12 +1923,19 @@ struct ContentView: View {
                     .lineLimit(nil)
                     .fixedSize(horizontal: false, vertical: true)
                 if isDownloaded {
-                    Label("Baixado", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.secondary)
+                    Label("Baixado", systemImage: BjornGlyph.completed).font(.caption).foregroundStyle(.secondary)
                 }
                 if !item.isReady && !isDownloaded {
-                    Label(item.processing_state == "failed" ? "Falha ao preparar para iPhone" : "Processando · ainda não disponível para iPhone", systemImage: "gearshape.2")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 5) {
+                        if item.processing_state == "processing" {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: item.processing_state == "failed" ? BjornGlyph.failure : BjornGlyph.waiting)
+                        }
+                        Text(item.processing_state == "failed" ? "Falha no preparo" : item.processing_state == "processing" ? "Preparando" : "Aguardando preparo")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(item.processing_state == "failed" ? .red : .secondary)
                 } else if item.isAvailable == false && !isDownloaded {
                     Text("Indisponível")
                         .font(.caption)
@@ -1971,7 +1965,7 @@ struct ContentView: View {
                         .tint(.secondary)
                         .accessibilityLabel("Assistido \(Int(cache.watchedProgress(for: item) * 100))%")
                 } else if !isDownloaded {
-                    Label("Streaming", systemImage: "wifi").font(.caption).foregroundStyle(.secondary)
+                    Text("Streaming").font(.caption).foregroundStyle(.secondary)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1983,30 +1977,30 @@ struct ContentView: View {
     private func mediaAction(_ item: MediaItem, _ status: DownloadStatus) -> some View {
         Group {
             if !item.isReady {
-                LibraryActionIcon(name: "gearshape.2").foregroundStyle(.secondary)
+                EmptyView()
             } else {
             switch status.state {
             case .downloaded:
                 EmptyView()
             case .downloading, .queued:
-                Button { cache.cancelDownloads([item]) } label: { LibraryActionIcon(name: "xmark.circle") }
+                Button { cache.cancelDownloads([item]) } label: { LibraryActionIcon(name: BjornGlyph.cancel) }
                     .accessibilityLabel("Cancelar download de \(item.title)")
             case .notDownloaded:
                 downloadButton(item)
             case .failed:
                 Button { requestSingleDownload(item) } label: {
-                    LibraryActionIcon(name: "arrow.down.to.line").overlay { Image(systemName: "slash.forward").font(.caption.bold()).foregroundStyle(platformBackground) }
+                    LibraryActionIcon(name: BjornGlyph.retry)
                 }
                     .accessibilityLabel("Tentar baixar \(item.title) novamente")
             }
             }
         }
-        .font(.title3.weight(.light))
+        .font(.body)
         .foregroundStyle(.primary)
     }
 
     private func downloadButton(_ item: MediaItem) -> some View {
-        Button { requestSingleDownload(item) } label: { LibraryActionIcon(name: "arrow.down.to.line") }
+        Button { requestSingleDownload(item) } label: { LibraryActionIcon(name: BjornGlyph.download) }
             .accessibilityLabel("Baixar \(item.title)")
     }
 
