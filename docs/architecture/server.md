@@ -48,6 +48,8 @@ Miniaturas de vídeo são geradas sob demanda com FFmpeg e guardadas em `.bjorn-
 
 `yt-dlp` tenta URLs HTTP e HTTPS, com tratamento específico para YouTube e extratores genéricos. A versão incluída no runtime usa o cliente incorporado do YouTube e os componentes EJS com Deno para os desafios JavaScript; o pacote inclui Deno. Google Drive depende do acesso ao link e do extrator; não há integração OAuth dedicada. Cookies de um perfil Chrome configurado podem fornecer uma sessão. Torrents usam `aria2c` em um fluxo separado.
 
+Na primeira execução após a atualização do extrator, itens visíveis que falharam com pedido de recarga ou verificação de robô são devolvidos à fila uma única vez. Eles seguem as regras existentes de Wi-Fi, rede tarifada e pausa; uma nova falha permanece visível para o usuário.
+
 Links de áudio e vídeo enviados pela interface entram em uma fila persistente. O servidor consulta os itens e baixa cada um automaticamente em rede não tarifada e sem restrições. Em rede tarifada ou restrita, a consulta do link exige confirmação e cada item exige autorização própria; uma mudança de rede pausa os downloads não autorizados. A fila sobrevive a reinícios e preserva arquivos existentes. Uma playlist colocada em pausa administrativa mantém a liberação individual e oferece retomada dos downloads automáticos pela interface.
 
 Quando o download falha, LM Studio pode escolher entre URLs de mídia extraídas de uma quantidade limitada do HTML. O fallback não executa código proposto pelo modelo e não garante suporte a qualquer site.

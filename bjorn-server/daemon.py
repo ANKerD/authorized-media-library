@@ -173,6 +173,10 @@ class BjornDaemon:
                 self.library_revision += 1
 
     def start_watcher(self, root: Path):
+        with sync_database(root) as db:
+            db.execute('CREATE TABLE IF NOT EXISTS bjorn_migrations (name TEXT PRIMARY KEY)')
+            if db.execute("INSERT OR IGNORE INTO bjorn_migrations(name) VALUES ('youtube-ejs-2026-10')").rowcount:
+                db.execute("UPDATE playlist_items SET state='queued', progress=0, approved=0, error='' WHERE state='failed' AND dismissed=0 AND url != '' AND (error LIKE '%page needs to be reloaded%' OR error LIKE '%confirm%not a bot%')")
         self.watch_stop = threading.Event()
         self.watch_thread = threading.Thread(target=self.watch_library, args=(root,), daemon=True)
         self.watch_thread.start()
