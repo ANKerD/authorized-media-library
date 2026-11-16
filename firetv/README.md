@@ -13,6 +13,7 @@ Cliente nativo Android para Fire TV com Fire OS (Android 6/API 23 ou superior). 
 - Progresso máximo e intenção de downloads por dispositivo sincronizados com SQLite no servidor. Alterações offline ficam pendentes até reconectar. Cópias removidas externamente são restauradas quando a sincronização automática está habilitada.
 - PDF, EPUB e quadrinhos são baixados e abertos no leitor padrão, caso haja um compatível instalado.
 - Downloads privados do app, sem backup em nuvem. Remover o aplicativo apaga seus dados; atualizar com `adb install -r` preserva-os.
+- Antes de enfileirar downloads, o app reserva 500 MB livres e considera o espaço restante das transferências ativas. Arquivos com tamanho desconhecido não são enfileirados. O Android gerencia as transferências após o início; outros apps ou mudanças no arquivo remoto podem reduzir a margem durante o download.
 
 ## Instalar no Fire Stick
 

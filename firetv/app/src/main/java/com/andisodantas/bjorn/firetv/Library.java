@@ -15,11 +15,13 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 final class Library {
+  private static final long MIN_FREE_BYTES = 500_000_000L;
   final Context context;
   final SharedPreferences preferences;
   final DownloadManager downloads;
   final Map<String, String> routes = new HashMap<>();
   JSONObject state;
+  String storageWarning = "";
   private final java.util.concurrent.ExecutorService subtitleWorker = java.util.concurrent.Executors.newSingleThreadExecutor();
   private final Set<String> subtitlePending = new HashSet<>();
   private final Map<String, Long> subtitleAttempts = new HashMap<>();
@@ -219,6 +221,10 @@ final class Library {
 
   synchronized long[] downloadStatus(JSONObject item) {
     long id = downloadID(item);
+    return downloadStatus(id);
+  }
+
+  private long[] downloadStatus(long id) {
     if (id < 0) return null;
     try (Cursor cursor = downloads.query(new DownloadManager.Query().setFilterById(id))) {
       if (cursor != null && cursor.moveToFirst())
@@ -247,6 +253,26 @@ final class Library {
     if (status != null
         && status[0] != DownloadManager.STATUS_FAILED
         && status[0] != DownloadManager.STATUS_SUCCESSFUL) return;
+    long size = item.optLong("size", -1);
+    if (size <= 0) throw new IllegalStateException("Não é possível baixar: tamanho do arquivo desconhecido.");
+    File directory = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+    if (directory == null) throw new IllegalStateException("Armazenamento da TV indisponível.");
+    long available = directory.getUsableSpace() - MIN_FREE_BYTES;
+    JSONObject active = object("downloads");
+    for (Iterator<String> keys = active.keys(); keys.hasNext(); ) {
+      String key = keys.next();
+      long[] pending = downloadStatus(active.optLong(key, -1));
+      if (pending == null || pending[0] == DownloadManager.STATUS_FAILED || pending[0] == DownloadManager.STATUS_SUCCESSFUL) continue;
+      long expected = object("downloadSizes").optLong(key, -1);
+      for (JSONObject cached : list("items"))
+        if (key.equals(cached.optString("id"))) expected = Math.max(expected, cached.optLong("size", -1));
+      expected = Math.max(expected, pending[2]);
+      if (expected <= 0) throw new IllegalStateException("Não é possível reservar espaço para um download em andamento.");
+      long remaining = Math.max(0, expected - Math.max(0, pending[1]));
+      if (remaining > available) throw new IllegalStateException("Espaço insuficiente: mantenha 500 MB livres na TV.");
+      available -= remaining;
+    }
+    if (size > available) throw new IllegalStateException("Espaço insuficiente: mantenha 500 MB livres na TV.");
     long old = downloadID(item);
     if (old >= 0) downloads.remove(old);
     if (file(item).exists() && !file(item).delete())
@@ -259,6 +285,7 @@ final class Library {
             .setAllowedOverMetered(preferences.getBoolean("metered", false));
     long id = downloads.enqueue(request);
     put(object("downloads"), item.optString("id"), id);
+    put(object("downloadSizes"), item.optString("id"), size);
     put(object("subtitleRevisions"), item.optString("id"), item.optString("revision"));
     put(object("wanted"), item.optString("id"), true);
     put(object("dirtyWanted"), item.optString("server_id"), true);
@@ -272,6 +299,7 @@ final class Library {
       throw new IllegalStateException("Não foi possível remover o arquivo");
     String key = item.optString("id");
     object("downloads").remove(key);
+    object("downloadSizes").remove(key);
     object("complete").remove(key);
     object("subtitleRevisions").remove(key);
     object("subtitleErrors").remove(key);
@@ -331,6 +359,7 @@ final class Library {
   }
 
   synchronized void sync() {
+    storageWarning = "";
     for (JSONObject item : list("items")) {
       String id = item.optString("id"), server = item.optString("server_id");
       if (!online(item) || !object("pending").optBoolean(id)) continue;
@@ -362,7 +391,8 @@ final class Library {
             if (preferences.getBoolean("autoSync", true)
                 && !local(item)
                 && (status == null || status[0] == DownloadManager.STATUS_SUCCESSFUL))
-              download(item);
+              try { download(item); }
+              catch (IllegalStateException error) { storageWarning = error.getMessage(); }
           }
         JSONObject body = new JSONObject();
         put(body, "owner_id", server);

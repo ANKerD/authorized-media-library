@@ -318,6 +318,7 @@ public final class MainActivity extends Activity {
       labels.add(item.optString("title") + "\n" + detail);
     }
     boolean online = !library.routes.isEmpty();
+    String storageWarning = library.storageWarning;
     String title = path.isEmpty() ? "Bjorn Fire TV" : path.get(path.size() - 1).optString("name");
     runOnUiThread(
         () -> {
@@ -325,8 +326,8 @@ public final class MainActivity extends Activity {
           String focus = focused == null ? "" : focused.optString("id");
           rows.removeAllViews();
           heading.setText(title);
-          status.setText(online ? "Conectado" : "Offline — biblioteca e downloads preservados");
-          status.setTextColor(online ? Color.rgb(96, 223, 145) : Color.rgb(255, 92, 115));
+          status.setText(!storageWarning.isEmpty() ? storageWarning : online ? "Conectado" : "Offline — biblioteca e downloads preservados");
+          status.setTextColor(online && storageWarning.isEmpty() ? Color.rgb(96, 223, 145) : Color.rgb(255, 92, 115));
           if (!path.isEmpty())
             rows.addView(
                 button(
