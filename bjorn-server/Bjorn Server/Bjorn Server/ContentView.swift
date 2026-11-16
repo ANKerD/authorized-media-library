@@ -149,6 +149,15 @@ private struct FolderNode: Decodable, Identifiable, Equatable {
     let children: [FolderNode]?
     var id: String { path }
 }
+private struct LibraryRequest: Encodable {
+    let path: String
+    let include_tree: Bool
+}
+private struct VisibleLibraryItem: Identifiable {
+    let item: LibraryItem
+    let depth: Int
+    var id: String { item.path }
+}
 private struct LibraryState: Decodable {
     let items: [LibraryItem]
     let tree: [FolderNode]
@@ -182,6 +191,9 @@ private final class ServerModel: ObservableObject {
     @Published var chromeProfiles: [ChromeProfile] = []
     @Published var libraryItems: [LibraryItem] = []
     @Published var folderTree: [FolderNode] = []
+    @Published var expandedFolders = Set<String>()
+    @Published var folderContents: [String: [LibraryItem]] = [:]
+    @Published var folderErrors: [String: String] = [:]
     @Published var selectedFolder = "."
     @Published var libraryError: String?
     @Published var diskAccess: Bool?
@@ -394,14 +406,29 @@ private final class ServerModel: ObservableObject {
     }
 
     func refreshLibrary() async {
+        let path = selectedFolder
         do {
-            let library: LibraryState = try await request("library", method: "POST", body: try JSONEncoder().encode(["path": selectedFolder]))
+            let library: LibraryState = try await request("library", method: "POST", body: try JSONEncoder().encode(LibraryRequest(path: path, include_tree: true)))
+            guard selectedFolder == path else { return }
             if libraryItems != library.items { libraryItems = library.items }
             if folderTree != library.tree { folderTree = library.tree }
             if libraryError != nil { libraryError = nil }
+            for folder in expandedFolders { await refreshFolder(folder) }
         } catch {
             guard !Task.isCancelled else { return }
             if libraryError != error.localizedDescription { libraryError = error.localizedDescription }
+        }
+    }
+
+    func refreshFolder(_ path: String) async {
+        do {
+            let result: LibraryState = try await request("library", method: "POST", body: try JSONEncoder().encode(LibraryRequest(path: path, include_tree: false)))
+            guard expandedFolders.contains(path) else { return }
+            if folderContents[path] != result.items { folderContents[path] = result.items }
+            folderErrors[path] = nil
+        } catch {
+            guard !Task.isCancelled, expandedFolders.contains(path) else { return }
+            folderErrors[path] = error.localizedDescription
         }
     }
 
@@ -467,6 +494,15 @@ struct ContentView: View {
         return query.isEmpty ? model.libraryItems : model.libraryItems.filter { $0.name.localizedStandardContains(query) }
     }
 
+    private var visibleLibraryItems: [VisibleLibraryItem] {
+        func flatten(_ items: [LibraryItem], depth: Int) -> [VisibleLibraryItem] {
+            items.flatMap { item in
+                [VisibleLibraryItem(item: item, depth: depth)] + (model.expandedFolders.contains(item.path) ? flatten(model.folderContents[item.path] ?? [], depth: depth + 1) : [])
+            }
+        }
+        return flatten(filteredLibraryItems, depth: 0)
+    }
+
     var body: some View {
         layout
         .alert("Bjorn Server", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) { Button("OK", role: .cancel) {} } message: { Text(model.error ?? "") }
@@ -514,8 +550,8 @@ struct ContentView: View {
         } message: {
             Text("Remove apenas os registros com falha, sem apagar arquivos nem cancelar downloads. Esta ação não pode ser desfeita. Os links poderão ser enviados novamente.")
         }
-        .onChange(of: model.selectedFolder) { _, _ in folderSearch = ""; selectedItemPaths.removeAll(); Task { await model.refreshLibrary() } }
-        .onChange(of: folderSearch) { _, _ in selectedItemPaths.formIntersection(filteredLibraryItems.map(\.path)) }
+        .onChange(of: model.selectedFolder) { _, _ in folderSearch = ""; selectedItemPaths.removeAll(); model.expandedFolders.removeAll(); model.folderContents.removeAll(); model.folderErrors.removeAll(); Task { await model.refreshLibrary() } }
+        .onChange(of: folderSearch) { _, _ in selectedItemPaths.formIntersection(visibleLibraryItems.map(\.id)) }
         .onChange(of: editingConfiguration) { _, editing in
             if !editing { Task { await model.saveConfiguration() } }
         }
@@ -1032,8 +1068,20 @@ struct ContentView: View {
             .navigationTitle("Biblioteca")
         } detail: {
             List(selection: $selectedItemPaths) {
-                ForEach(filteredLibraryItems) { item in
+                ForEach(visibleLibraryItems) { visible in
+                    let item = visible.item
                     HStack(spacing: 10) {
+                        if item.isFolder {
+                            Button {
+                                if model.expandedFolders.contains(item.path) {
+                                    model.expandedFolders.remove(item.path)
+                                    selectedItemPaths = Set(selectedItemPaths.filter { !$0.hasPrefix(item.path + "/") })
+                                }
+                                else { model.expandedFolders.insert(item.path); Task { await model.refreshFolder(item.path) } }
+                            } label: { Image(systemName: model.expandedFolders.contains(item.path) ? "chevron.down" : "chevron.right") }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("\(model.expandedFolders.contains(item.path) ? "Recolher" : "Expandir") \(item.name)")
+                        } else { Color.clear.frame(width: 12, height: 1) }
                         Toggle("Selecionar \(item.name)", isOn: Binding(get: { selectedItemPaths.contains(item.path) }, set: { selected in
                             if selected { selectedItemPaths.insert(item.path) } else { selectedItemPaths.remove(item.path) }
                         })).toggleStyle(.checkbox).labelsHidden()
@@ -1041,6 +1089,11 @@ struct ContentView: View {
                             .foregroundStyle(.secondary)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(item.name)
+                            if model.expandedFolders.contains(item.path), let error = model.folderErrors[item.path] {
+                                Text(error).font(.caption).foregroundStyle(.red)
+                            } else if model.expandedFolders.contains(item.path), model.folderContents[item.path] == nil {
+                                Text("Carregando…").font(.caption).foregroundStyle(.secondary)
+                            }
                             if let state = item.processing_state, state != "ready" {
                                 HStack(spacing: 5) {
                                     if state == "processing" { ProgressView().controlSize(.mini) }
@@ -1058,6 +1111,7 @@ struct ContentView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
+                    .padding(.leading, CGFloat(visible.depth) * 20)
                     .contentShape(Rectangle())
                     .tag(item.path)
                     .draggable(item.path)
@@ -1073,7 +1127,7 @@ struct ContentView: View {
                         }
                         Button("Renomear", systemImage: "pencil") { renamedFileName = item.name; itemToRename = item }
                         Button("Mover para a Lixeira", systemImage: "trash", role: .destructive) {
-                            itemsToDelete = selectedItemPaths.contains(item.path) ? model.libraryItems.filter { selectedItemPaths.contains($0.path) } : [item]
+                            itemsToDelete = selectedItemPaths.contains(item.path) ? visibleLibraryItems.map(\.item).filter { selectedItemPaths.contains($0.path) } : [item]
                         }
                     }
                     .dropDestination(for: String.self) { paths, _ in item.isFolder && move(paths, to: item.path) }
@@ -1103,7 +1157,7 @@ struct ContentView: View {
                 } label: { Label("Manutenção do servidor", systemImage: "ellipsis.circle") }
                 Button { model.showInFinder(model.selectedFolder) } label: { Label("Mostrar no Finder", systemImage: "folder") }
                 Button { isCreatingFolder = true } label: { Label("Nova pasta", systemImage: "folder.badge.plus") }
-                Button(role: .destructive) { itemsToDelete = model.libraryItems.filter { selectedItemPaths.contains($0.path) } } label: { Label("Mover selecionados para a Lixeira", systemImage: "trash") }
+                Button(role: .destructive) { itemsToDelete = visibleLibraryItems.map(\.item).filter { selectedItemPaths.contains($0.path) } } label: { Label("Mover selecionados para a Lixeira", systemImage: "trash") }
                     .disabled(selectedItemPaths.isEmpty || model.isWorking)
             }
         }

@@ -72,6 +72,7 @@ class MoveInput(BaseModel):
 
 class LibraryPathInput(BaseModel):
     path: str = "."
+    include_tree: bool = True
 
 
 class SubtitleGenerationInput(LibraryPathInput):
@@ -840,7 +841,7 @@ class BjornDaemon:
         self.library_revision += 1
         return {"paths": [str(target.relative_to(root)) for target in targets]}
 
-    def library(self, raw: str):
+    def library(self, raw: str, include_tree=True):
         root, path = self.root_path(), self.relative_path(raw, allow_root=True)
         folder = (root / path).resolve()
         if not folder.is_relative_to(root) or not folder.is_dir(): raise ValueError("Pasta não encontrada.")
@@ -851,7 +852,7 @@ class BjornDaemon:
             return {"name": folder.name, "path": str(folder.relative_to(root)), "children": children}
         try:
             entries = [item(entry) for entry in sorted(folder.iterdir(), key=lambda value: (not value.is_dir(), value.name.lower())) if not entry.name.startswith(".")]
-            tree = [branch(entry) for entry in sorted(root.iterdir(), key=lambda value: value.name.lower()) if entry.is_dir() and not entry.name.startswith(".")]
+            tree = [branch(entry) for entry in sorted(root.iterdir(), key=lambda value: value.name.lower()) if entry.is_dir() and not entry.name.startswith(".")] if include_tree else []
         except PermissionError:
             raise ValueError("O daemon não tem acesso a esta pasta. Em Privacidade e Segurança, conceda Acesso Total ao Disco ao Bjorn Server.")
         return {"items": entries, "tree": tree}
@@ -1410,7 +1411,7 @@ def move(payload: MoveInput):
 
 @app.post("/api/admin/library")
 def library(payload: LibraryPathInput):
-    try: return daemon.library(payload.path)
+    try: return daemon.library(payload.path, payload.include_tree)
     except ValueError as error: raise HTTPException(422, str(error))
 
 

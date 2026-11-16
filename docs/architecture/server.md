@@ -26,6 +26,8 @@ flowchart LR
 | API e catálogo | [core.py](../../bjorn-server/core.py) | Arquivos, revisões, sincronização e HLS |
 | Inicialização | [install-daemon.sh](../../bjorn-server/install-daemon.sh) | LaunchAgent na sessão do usuário |
 
+A interface permite expandir pastas e subpastas da biblioteca; os conteúdos de cada pasta são carregados quando ela é aberta. A seleção e as operações atuam sobre os itens visíveis.
+
 Fechar a última janela encerra o processo da interface. O wrapper do LaunchAgent, o daemon e a API continuam em execução; abrir o aplicativo inicia outra interface. O link e o tipo de mídia ainda não enviados ficam nos ajustes da conta local do macOS.
 
 O runtime pode ser substituído na atualização. `settings.json` e `library.bookmark` ficam em Application Support, fora dele. O checkout de desenvolvimento pode usar um runtime em `dist`; o app distribuído usa Application Support.
