@@ -774,8 +774,8 @@ struct ContentView: View {
                                                 if item.state == "downloaded" {
                                                     processingStatus(item.processing_state)
                                                 } else {
-                                                    Text(item.state == "failed" ? "Falhou" : model.networkPaused && item.approved == 0 ? "Aguardando Wi‑Fi" : item.state == "downloading" ? "Baixando" : item.approved == 1 ? "Autorizado" : "Na fila")
-                                                        .font(.caption).foregroundStyle(.secondary)
+                                                    Label(item.state == "failed" ? "Falhou" : model.networkPaused && item.approved == 0 ? "Aguardando Wi‑Fi" : item.state == "downloading" ? "Baixando" : item.approved == 1 ? "Autorizado" : "Na fila", systemImage: item.state == "failed" ? "exclamationmark.circle" : model.networkPaused && item.approved == 0 ? "wifi.slash" : item.state == "downloading" ? "arrow.down.circle" : item.approved == 1 ? "checkmark.circle" : "clock")
+                                                        .font(.caption).foregroundStyle(item.state == "failed" ? Color.red : Color.secondary)
                                                 }
                                                 if item.state == "downloading" { downloadProgressRow(item.progress) }
                                                 if !item.error.isEmpty { Text(item.error).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
@@ -810,8 +810,8 @@ struct ContentView: View {
                                 ForEach(model.sharedImports) { job in
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(job.url).textSelection(.enabled).lineLimit(2).help(job.url)
-                                        Text("\(["queued": "Na fila", "processing": "Baixando", "completed": "Concluído", "dlq": "Falhou após 3 tentativas"][job.state] ?? job.state) · \(job.attempts) \(job.attempts == 1 ? "tentativa" : "tentativas")")
-                                            .font(.caption).foregroundStyle(.secondary)
+                                        Label("\(["queued": "Na fila", "processing": "Baixando", "completed": "Concluído", "dlq": "Falhou após 3 tentativas"][job.state] ?? job.state) · \(job.attempts) \(job.attempts == 1 ? "tentativa" : "tentativas")", systemImage: ["queued": "clock", "processing": "arrow.down.circle", "completed": "checkmark.circle", "dlq": "exclamationmark.circle"][job.state] ?? "questionmark.circle")
+                                            .font(.caption).foregroundStyle(job.state == "dlq" ? Color.red : Color.secondary)
                                         if !job.error.isEmpty { Text(job.error).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
                                         if job.state == "dlq" {
                                             HStack {
