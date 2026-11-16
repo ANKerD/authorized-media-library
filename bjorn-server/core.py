@@ -183,6 +183,10 @@ PROCESSING_EXTENSIONS = {".mkv", ".avi", ".webm", ".flv", ".wmv", ".mpg", ".mpeg
 PROCESSING_VERSION = 2
 
 
+def media_type(path: Path):
+    return {".m4a": "audio/mp4", ".epub": "application/epub+zip", ".cbz": "application/vnd.comicbook+zip", ".cbr": "application/x-cbr"}.get(path.suffix.lower(), mimetypes.guess_type(path.name)[0] or "application/octet-stream")
+
+
 def media_processing(root: Path, path: Path, state=None, *, version=None, details=False, problem=None):
     if path.suffix.lower() not in PROCESSING_EXTENSIONS: return {} if details else "ready"
     stat = path.stat()
@@ -542,7 +546,7 @@ def create_app(settings: Settings) -> FastAPI:
             relative, folder = path.relative_to(settings.root), path.relative_to(settings.root).parent
             folder_id = None if folder == Path(".") else sha256(f"{node_id}:{folder}".encode()).hexdigest()
             add_folder(folder)
-            content_type = {".m4a": "audio/mp4", ".epub": "application/epub+zip", ".cbz": "application/vnd.comicbook+zip", ".cbr": "application/x-cbr"}.get(path.suffix.lower(), mimetypes.guess_type(path.name)[0] or "application/octet-stream")
+            content_type = media_type(path)
             stat = path.stat()
             media.append({"id": identities[path], "server_id": node_id, "title": path.stem, "content_type": content_type, "folder_id": folder_id, "folder": str(folder), "sort_key": str(relative), "size": stat.st_size, "revision": f'{stat.st_ino}:{stat.st_size}:{stat.st_mtime_ns}', "path": path, "hidden": path.stem == "__thumb__" and content_type.startswith("image/")})
         from subtitles import visual_languages
@@ -733,11 +737,19 @@ def create_app(settings: Settings) -> FastAPI:
 
     @app.api_route("/api/media/{media_id}", methods=["GET", "HEAD"])
     def media(media_id: str):
-        items, _ = catalog()
-        match = next((item for item in items if item["id"] == media_id), None)
-        if not match: raise HTTPException(404, "media not found")
-        if match["processing_state"] != "ready": raise HTTPException(409, "Media is still being prepared for iPhone")
-        return FileResponse(match["path"], media_type=match["content_type"])
+        with sync_database(settings.root) as db:
+            rows = db.execute("SELECT path FROM media_identity WHERE server=? AND id=?", (node_id, media_id)).fetchall()
+        root = settings.root.resolve()
+        path = next((candidate for row in rows if not any(part.startswith('.') for part in Path(row[0]).parts)
+                     for candidate in [settings.root / row[0]]
+                     if candidate.resolve().is_relative_to(root) and candidate.is_file()), None)
+        if path is None:
+            items, _ = catalog()
+            path = next((item["path"] for item in items if item["id"] == media_id), None)
+        if path is None or not path.resolve().is_relative_to(root): raise HTTPException(404, "media not found")
+        if media_processing(settings.root, path) != "ready": raise HTTPException(409, "Media is still being prepared for iPhone")
+        content_type = media_type(path)
+        return FileResponse(path, media_type=content_type)
 
     @app.get("/api/airplay/{media_id}/{filename}")
     async def airplay(media_id: str, filename: str):

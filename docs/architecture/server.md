@@ -36,6 +36,8 @@ A rota `/bjorn-releases/` disponibiliza os artefatos locais de release pela mesm
 
 O catálogo e a resposta de mídia identificam arquivos M4A como `audio/mp4`, para que o AVPlayer reconheça o contêiner durante o streaming. O próprio Mac e dispositivos conectados diretamente à rede local podem consultar e reproduzir a mídia mesmo com a política de rede tarifada ativa. O servidor verifica a rota do endereço do cliente; rotas por gateway ou VPN continuam bloqueadas nessa condição.
 
+Na reprodução direta, requisições HTTP por faixa consultam o caminho pelo identificador persistido, sem reconstruir todo o catálogo a cada trecho. Se o arquivo tiver sido movido, o catálogo é atualizado antes de tentar novamente. O servidor confere o estado de preparo e mantém a entrega parcial do arquivo.
+
 Na raiz da biblioteca, `.bjorn-sync.sqlite3` usa WAL e guarda `media_identity`, `playback_progress`, `device_downloads`, `shared_imports`, `playlist_jobs`, `playlist_items` e `subtitle_jobs`. Arquivos JSON guardam ordenação e tipos das pastas. Diretórios ocultos preservam originais e caches de processamento, HLS e tradução visual. A varredura recursiva monta o catálogo e ignora caminhos ocultos.
 
 O cache HLS de AirPlay em `.bjorn-airplay` tem limite flexível de 5 GiB. Na inicialização e a cada hora, o servidor remove primeiro as entradas menos recentes até atingir o limite, protegendo gerações em andamento e entradas acessadas nas últimas 24 horas. Entradas anteriores a essa política recebem 24 horas de proteção na primeira verificação. O servidor não recebe sinal de pausa do AirPlay; uma reprodução pausada por mais de 24 horas pode precisar regenerar o cache. A limpeza não percorre `.bjorn-originals` nem apaga a mídia da biblioteca.
