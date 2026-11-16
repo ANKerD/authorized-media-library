@@ -58,12 +58,12 @@ O [Bjorn Fire TV](firetv/README.md) é o cliente Android nativo para Fire Stick 
 
 O Bjorn Server aceita URLs HTTP/HTTPS de qualquer domínio para tentativa de download com yt-dlp, incluindo Google Drive, YouTube e sites atendidos pelo extrator genérico. Mobile e Chrome apenas enviam o link ao servidor. A consulta de resoluções é opcional; sem escolha, usa a melhor qualidade disponível. Conteúdo privado depende do acesso da sessão configurada no servidor. Torrents e documentos diretos mantêm os fluxos próprios.
 
-Se o yt-dlp falhar, o servidor consulta o Ollama local. Havendo um modelo instalado,
+Se o yt-dlp falhar, o servidor consulta o LM Studio local. Havendo um modelo selecionado no Bjorn Server,
 lê até 256 KiB da página e pede ao modelo configurado que selecione URLs de mídia
 entre até 80 links encontrados. Tenta até 20 URLs, uma vez cada, pelo próprio yt-dlp.
 O fallback não executa código ou comandos sugeridos pelo modelo, não instala modelos
 e preserva arquivos existentes. Só marca como concluído se todas as mídias selecionadas
-forem baixadas; falhas continuam visíveis na fila. Sem Ollama disponível, mantém o erro
+forem baixadas; falhas continuam visíveis na fila. Sem LM Studio disponível, mantém o erro
 original. Páginas que exigem JavaScript ou autenticação podem continuar sem download.
 
 ## Licença

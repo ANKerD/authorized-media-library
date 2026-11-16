@@ -2,18 +2,18 @@
 
 A busca ocorre somente pelo menu de clique direito de um vídeo pronto:
 **Buscar legendas · português e inglês**. Não há varredura automática da biblioteca.
-Ela exige Ollama ativo em `127.0.0.1:11434`, um modelo já instalado e as
+Ela exige LM Studio ativo em `127.0.0.1:1234`, um modelo já instalado e as
 dependências opcionais no Python usado pelo daemon:
 
 ```sh
 dist/bjorn-server/runtime/.venv/bin/python -m pip install -r bjorn-server/requirements-subtitles.txt
 ```
 
-Selecione um modelo instalado, como `qwen2.5:7b`, nas configurações do servidor.
-Sem Ollama ou sem as dependências, o processamento não começa. Não há download
+Ative o servidor local do LM Studio e selecione, nas configurações do Bjorn Server, um modelo disponível; para textos na imagem, escolha um modelo com visão.
+Sem LM Studio ou sem as dependências, o processamento não começa. Não há download
 automático de modelos nem chamadas a modelos pagos.
 
-O servidor identifica o título com Ollama e busca português e inglês nos
+O servidor identifica o título com LM Studio e busca português e inglês nos
 provedores de legendas. O título e os metadados da obra são enviados a esses
 provedores; o alinhamento com o áudio acontece no Mac. Os provedores
 podem ficar indisponíveis, exigir autenticação ou não ter a obra. Se necessário,
@@ -26,7 +26,7 @@ O ffsubsync estima um único deslocamento usando um trecho de até cinco minutos
 a partir de um minuto antes da primeira fala da legenda. Esse deslocamento é
 aplicado à legenda inteira, mantendo os intervalos originais entre as falas.
 Não há IA nem tokens no alinhamento. A busca não traduz mais idiomas ausentes
-automaticamente; o Ollama é usado apenas para identificar o título.
+automaticamente; o LM Studio é usado apenas para identificar o título.
 O resultado é rejeitado se perder falas, produzir deslocamentos inconsistentes
 ou tempos inválidos. Um deslocamento global não corrige diferenças de cortes
 nem deriva causada por edições/framerates diferentes.
@@ -56,8 +56,8 @@ coreano) e a saída em português ou inglês. O pedido é persistido na mesma fi
 local de legendas; não existe geração automática nem chamadas a provedores de
 legendas nesta ação. Pedidos duplicados para o mesmo vídeo em andamento são
 recusados. O áudio é sempre transcrito no idioma original detectado. Se a saída
-for em outro idioma, o texto é traduzido pelo modelo Ollama selecionado; se os
-idiomas coincidirem, não precisa de Ollama.
+for em outro idioma, o texto é traduzido pelo modelo LM Studio selecionado; se os
+idiomas coincidirem, não precisa de LM Studio.
 
 Whisper small multilíngue, via `faster-whisper`, analisa a **primeira trilha de
 áudio**, não os quadros do vídeo. O processamento roda no Mac em CPU/int8, um

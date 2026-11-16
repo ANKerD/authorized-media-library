@@ -6,6 +6,8 @@ No macOS, fechar a janela do Bjorn Server encerra a interface; o daemon iniciado
 
 Os clientes acessam o servidor diretamente pela rede local ou pelo Tailscale. A distribuição local dos aplicativos é servida pelo próprio Bjorn Server. O antigo backend Cloud Run e Firebase não fazem parte do runtime atual.
 
+O daemon usa o servidor local do LM Studio para as funções de IA de legendas e para o fallback de download. O modelo é selecionado nas configurações do Bjorn Server.
+
 ```mermaid
 flowchart TB
     Apple["iPhone e Mac Desktop"] <-->|"Catálogo, mídia e sincronização"| API["API de cada Bjorn Server"]
@@ -14,6 +16,7 @@ flowchart TB
     Chrome["Extensão Chrome"] -->|"Importação de URLs"| API
     API --> Disk["Biblioteca e SQLite"]
     API --> Jobs["Downloads, conversão e legendas"]
+    Jobs --> LM["LM Studio local"]
     Jobs --> Disk
     Apple --> Cache["Arquivos locais em cada cliente"]
     Deck --> Cache

@@ -6,7 +6,7 @@ private struct Configuration: Codable, Equatable {
     var library_name = "Bjorn"
     var server_id = UUID().uuidString.lowercased()
     var chrome_profile = ""
-    var ollama_model = "qwen2.5:7b"
+    var lmstudio_model = ""
 }
 
 private struct Status: Decodable {
@@ -45,7 +45,7 @@ private struct SharedImportJob: Decodable, Identifiable, Equatable {
 }
 
 private struct SavedConfiguration: Decodable {
-    let ollama_model: String?
+    let lmstudio_model: String?
     let root_path: String
     let library_name: String
     let server_id: String
@@ -238,7 +238,7 @@ private final class ServerModel: ObservableObject {
                 updatedConfiguration.server_id = state.config.server_id
                 updatedConfiguration.chrome_profile = state.config.chrome_profile ?? ""
             }
-            updatedConfiguration.ollama_model = state.config.ollama_model ?? "qwen2.5:7b"
+            updatedConfiguration.lmstudio_model = state.config.lmstudio_model ?? ""
             if configuration != updatedConfiguration { configuration = updatedConfiguration }
             if download != state.download { download = state.download }
             if sharedImports != (state.imports ?? []) { sharedImports = state.imports ?? [] }
@@ -600,7 +600,7 @@ struct ContentView: View {
                 }
                 Text("Analisa a primeira trilha de áudio, não as imagens. Gera um arquivo SRT e embute uma nova faixa sem remover legendas existentes. Pode errar falas, tradução e tempos.")
                     .font(.callout).foregroundStyle(.secondary)
-                Text("Transcreve o áudio no idioma original e traduz o texto para o idioma escolhido. Ollama é necessário apenas quando os idiomas forem diferentes. O primeiro uso baixa o modelo Whisper small (cerca de 500 MB).")
+                Text("Transcreve o áudio no idioma original e traduz o texto para o idioma escolhido. LM Studio é necessário apenas quando os idiomas forem diferentes. O primeiro uso baixa o modelo Whisper small (cerca de 500 MB).")
                     .font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Spacer()
@@ -655,17 +655,17 @@ struct ContentView: View {
 
             DisclosureGroup("Legendas locais · opcional") {
                 VStack(alignment: .leading, spacing: 10) {
-                    Picker("Modelo Ollama", selection: Binding(get: { model.configuration.ollama_model }, set: { name in
-                        model.configuration.ollama_model = name
+                    Picker("Modelo LM Studio", selection: Binding(get: { model.configuration.lmstudio_model }, set: { name in
+                        model.configuration.lmstudio_model = name
                         Task { await model.saveConfiguration() }
                     })) {
-                        if !model.subtitles.models.contains(model.configuration.ollama_model) { Text(model.configuration.ollama_model).tag(model.configuration.ollama_model) }
+                        if !model.subtitles.models.contains(model.configuration.lmstudio_model) { Text(model.configuration.lmstudio_model.isEmpty ? "Selecione um modelo" : model.configuration.lmstudio_model).tag(model.configuration.lmstudio_model) }
                         ForEach(model.subtitles.models, id: \.self) { Text($0).tag($0) }
                     }.disabled(model.subtitles.models.isEmpty || model.isWorking)
                     Text(model.subtitles.status)
                         .font(.caption).foregroundStyle(.secondary)
                     if !model.subtitles.available {
-                        Text("Busca indisponível: verifique Ollama e requirements-subtitles.txt.")
+                        Text("Busca indisponível: verifique LM Studio e requirements-subtitles.txt.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Label("Geração de legendas · Beta", systemImage: "waveform")

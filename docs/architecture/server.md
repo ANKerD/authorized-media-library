@@ -50,7 +50,7 @@ Miniaturas de vídeo são geradas sob demanda com FFmpeg e guardadas em `.bjorn-
 
 Links de áudio e vídeo enviados pela interface entram em uma fila persistente. O servidor consulta os itens e baixa cada um automaticamente em rede não tarifada e sem restrições. Em rede tarifada ou restrita, a consulta do link exige confirmação e cada item exige autorização própria; uma mudança de rede pausa os downloads não autorizados. A fila sobrevive a reinícios e preserva arquivos existentes. Uma playlist colocada em pausa administrativa mantém a liberação individual e oferece retomada dos downloads automáticos pela interface.
 
-Quando o download falha, Ollama pode escolher entre URLs de mídia extraídas de uma quantidade limitada do HTML. O fallback não executa código proposto pelo modelo e não garante suporte a qualquer site.
+Quando o download falha, LM Studio pode escolher entre URLs de mídia extraídas de uma quantidade limitada do HTML. O fallback não executa código proposto pelo modelo e não garante suporte a qualquer site.
 
 O Server mostra o estado de preparo junto aos arquivos da biblioteca e aos downloads identificados na fila. A seção de arquivos também mostra o arquivo que está sendo convertido. Ao fechar a interface, o daemon oculta da fila somente itens cujo download e preparo terminaram; os registros persistem para deduplicação, e itens pendentes, em andamento, falhos ou não identificados permanecem visíveis. Downloads novos registram o caminho do arquivo; itens antigos só são associados quando há correspondência inequívoca. O preparo não fornece percentual de conversão.
 

@@ -9,12 +9,12 @@ flowchart TB
     Request["Pedido de legenda"] --> Job["Trabalho em SQLite"]
     Job --> Search["Provedores de legenda e ffsubsync"]
     Job --> Audio["Áudio original e faster-whisper"]
-    Audio --> Translate["Tradução por Ollama"]
+    Audio --> Translate["Tradução por LM Studio"]
     Search --> Text["Legenda textual"]
     Translate --> Text
     Text --> Remux["FFmpeg: nova faixa mov_text"]
     Job --> Frames["Frames e Apple Vision OCR"]
-    Frames --> Vision["Modelo visual no Ollama"]
+    Frames --> Vision["Modelo visual no LM Studio"]
     Vision --> Cues["JSON temporizado e estilo"]
     Cues --> HTML["WKWebView no cliente Apple"]
     Remux --> Sync["Revisão e patch dos downloads"]
@@ -22,7 +22,7 @@ flowchart TB
 
 ## Caminhos de processamento
 
-A busca usa provedores de legendas e `ffsubsync` para ajustar sincronização. A geração extrai a fala da faixa selecionada e transcreve com `faster-whisper`. Ollama traduz o texto quando o idioma solicitado difere do original. A seleção procura evitar uma faixa dublada ambígua; o cliente também permite informar a origem.
+A busca usa provedores de legendas e `ffsubsync` para ajustar sincronização. A geração extrai a fala da faixa selecionada e transcreve com `faster-whisper`. LM Studio traduz o texto quando o idioma solicitado difere do original. A seleção procura evitar uma faixa dublada ambígua; o cliente também permite informar a origem.
 
 As legendas textuais preservam os tempos e entram no arquivo como `mov_text`, sem reencodar o áudio e vídeo nesse passo. O original e arquivos auxiliares permanecem preservados.
 
