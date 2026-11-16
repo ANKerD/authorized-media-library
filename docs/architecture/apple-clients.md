@@ -17,7 +17,7 @@ flowchart LR
     Player --> AirPlay["HTTP local e HLS para AirPlay"]
 ```
 
-O seletor AirPlay prepara a mídia de vídeo antes de apresentar os destinos no Mobile e no Desktop. No iOS, TVs são priorizadas quando o item é vídeo; para áudio, a lista usa a ordenação padrão. A lista de destinos é controlada pelo sistema e pode conter aparelhos apenas de áudio. A reprodução efetiva depende do receptor e da rota selecionada.
+O seletor AirPlay prepara a mídia de vídeo antes de apresentar os destinos no Mobile e no Desktop. Quando a reprodução externa é ativada, o cliente também verifica se a fonte compatível foi preparada. No iOS, TVs são priorizadas quando o item é vídeo; para áudio, a lista usa a ordenação padrão. A lista de destinos é controlada pelo sistema e pode conter aparelhos apenas de áudio. A reprodução efetiva depende do receptor e da rota selecionada.
 
 No Desktop, o vídeo pode ocupar a área interna da janela sem acionar a tela cheia do macOS; a fila lateral pode ser aberta ou fechada na visualização normal. A troca preserva o mesmo AVPlayer.
 

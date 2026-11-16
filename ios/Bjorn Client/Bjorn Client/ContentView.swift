@@ -2378,6 +2378,7 @@ struct ContentView: View {
                 tracePlayback("external playback changed", player: observed)
                 if observed.isExternalPlaybackActive {
                     airPlayRouteActive = true
+                    prepareAirPlay(observed)
                     setSpeed(speed, observed)
                 }
                 if disconnected { recoverAfterAirPlay(observed) }
