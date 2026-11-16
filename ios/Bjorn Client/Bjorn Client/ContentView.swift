@@ -1113,11 +1113,17 @@ struct ContentView: View {
             if airPlayRouteActive {
                 VideoSurface(player: player, nativeControls: true)
             } else {
-                ZStack(alignment: .bottom) {
+                ZStack {
                     VideoPlayer(player: player)
-                    if isBuffering { ProgressView().controlSize(.large).tint(.white) }
+                    if isBuffering {
+                        ProgressView().controlSize(.large).tint(.white)
+                            .allowsHitTesting(false)
+                            .accessibilityLabel("Carregando vídeo")
+                    }
                     #if targetEnvironment(simulator)
-                    if playbackDuration > 0 { playbackTimeline(player).padding(.horizontal).padding(.bottom, 4) }
+                    if playbackDuration > 0 {
+                        VStack { Spacer(); playbackTimeline(player).padding(.horizontal).padding(.bottom, 4) }
+                    }
                     #endif
                 }
             }
