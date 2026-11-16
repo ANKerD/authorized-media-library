@@ -104,6 +104,7 @@ class BjornDaemon:
         self.download_state = {"state": "idle", "url": "", "message": ""}
         self.library_revision = 0
         self.conversion_status = ""
+        self.active_conversion = None
         self.subtitle_status = "Aguardando solicitação pelo menu do vídeo."
         self.subtitle_runtime = {'available': False, 'models': [], 'dependencies': False}
         self.subtitle_checked_at = 0
@@ -273,8 +274,11 @@ class BjornDaemon:
                         continue
                     if checked or time.monotonic() - since < 10: continue
                     seen[source] = (signature, since, True)
-                    if media_processing(root, source) == "ready": continue
-                    media_processing(root, source, "processing")
+                    with self.lock:
+                        if media_processing(root, source) == "ready": continue
+                        media_processing(root, source, "processing")
+                        self.conversion_status = f"Preparando: {source.name}"
+                        self.active_conversion = str(source.relative_to(root))
                     result = self.normalize_media(source, stopped)
                     if not stopped.is_set():
                         media_processing(root, result or source, "ready")
@@ -283,6 +287,8 @@ class BjornDaemon:
                     if source.exists(): media_processing(root, source, "failed")
                     self.conversion_status = f"Conversão de {source.name} falhou: {error}. Original preservado."
                     print(self.conversion_status, file=sys.stderr, flush=True)
+                finally:
+                    if self.active_conversion == str(source.relative_to(root)): self.active_conversion = None
             if stopped.wait(5): return
 
     def normalize_media(self, source: Path, stopped: threading.Event):
@@ -453,7 +459,7 @@ class BjornDaemon:
                 if folder.is_relative_to(root) and folder.is_dir():
                     try: files = [path for path in folder.iterdir() if path.is_file() and not path.is_symlink() and path.suffix.lower() in PROCESSING_EXTENSIONS]
                     except OSError: pass
-                job['items'] = [dict(row) for row in db.execute("SELECT idx AS \"index\",title,state,progress,approved,error,output_path,(url != '') AS retryable FROM playlist_items WHERE job_id=? ORDER BY idx", (job['id'],))]
+                job['items'] = [dict(row) for row in db.execute("SELECT idx AS \"index\",title,state,progress,approved,error,output_path,(url != '') AS retryable FROM playlist_items WHERE job_id=? AND dismissed=0 ORDER BY idx", (job['id'],))]
                 for item in job['items']:
                     saved = item.pop('output_path')
                     item['processing_state'] = None
@@ -469,7 +475,17 @@ class BjornDaemon:
                     if len(candidates) == 1:
                         try: item['processing_state'] = media_processing(root, candidates[0])
                         except OSError: pass
-        return jobs
+        return [job for job in jobs if job["items"] or job["state"] not in {"ready", "paused"}]
+
+    def dismiss_completed(self):
+        root = self.root_path()
+        with self.lock:
+            ready = [(job["id"], item["index"]) for job in self.playlist_queue() for item in job["items"] if item["state"] == "downloaded" and item["processing_state"] == "ready"]
+            shared = [item['id'] for item in self.shared_imports(limit=None) if item['state'] == 'completed' and item['processing_state'] == 'ready']
+            with sync_database(root) as db:
+                db.executemany("UPDATE playlist_items SET dismissed=1 WHERE job_id=? AND idx=? AND state='downloaded'", ready)
+                db.executemany("UPDATE shared_imports SET dismissed=1 WHERE id=? AND state='completed'", [(item,) for item in shared])
+        return {"dismissed": len(ready) + len(shared)}
 
     def approve_playlist_item(self, job_id, index, allow_metered):
         with self.lock, sync_database(self.root_path()) as db:
@@ -687,12 +703,41 @@ class BjornDaemon:
                 db.execute("UPDATE shared_imports SET url=? WHERE id=?", (canonical, job_id))
         db.execute("CREATE UNIQUE INDEX shared_imports_url ON shared_imports(url)")
 
-    def shared_imports(self):
-        try: root = self.root_path()
+    def shared_imports(self, limit=200):
+        try: root = self.root_path().resolve()
         except ValueError: return []
         with sync_database(root) as db:
             db.row_factory = sqlite3.Row
-            return [dict(row) for row in db.execute("SELECT * FROM shared_imports ORDER BY rowid DESC LIMIT 200")]
+            query = "SELECT * FROM shared_imports WHERE dismissed=0 ORDER BY rowid DESC"
+            if limit is not None: query += " LIMIT " + str(int(limit))
+            items = [dict(row) for row in db.execute(query)]
+        for item in items:
+            try: paths = json.loads(item.pop('output_paths') or '[]')
+            except (ValueError, TypeError): paths = []
+            if not isinstance(paths, list) or any(not isinstance(path, str) for path in paths): paths = []
+            item.pop('dismissed', None)
+            item['processing_state'] = None
+            if item['state'] != 'completed': continue
+            if not paths:
+                parsed = urlparse(item['url']); query = parse_qs(parsed.query)
+                video = query.get('v', [''])[0] if parsed.hostname in YOUTUBE_HOSTS and 'list' not in query else ''
+                shared = root / 'Shared'
+                if video and shared.is_dir():
+                    try: matches = [p for p in shared.iterdir() if p.is_file() and not p.is_symlink() and f'[{video}]' in p.stem and p.suffix.lower() in PROCESSING_EXTENSIONS]
+                    except OSError: matches = []
+                    if len(matches) == 1: paths = [str(matches[0].relative_to(root))]
+            states = []
+            for raw in paths:
+                original = (root / raw).resolve()
+                if not original.is_relative_to(root): break
+                try:
+                    matches = [p for p in original.parent.iterdir() if p.is_file() and not p.is_symlink() and p.stem == original.stem and p.suffix.lower() in PROCESSING_EXTENSIONS]
+                    if len(matches) != 1: break
+                    states.append(media_processing(root, matches[0]))
+                except OSError: break
+            if paths and len(states) == len(paths):
+                item['processing_state'] = next((state for state in ('failed', 'processing', 'pending') if state in states), 'ready')
+        return items
 
     def process_imports(self, stop):
         recovered = set()
@@ -724,7 +769,7 @@ class BjornDaemon:
                 paused = bool(error) and network_blocked()
                 state = 'queued' if paused else 'completed' if not error else 'dlq' if job[2] + 1 >= 3 else 'queued'
                 with sync_database(root) as db:
-                    db.execute("UPDATE shared_imports SET state=?,error=?,next_try=?,attempts=MAX(0,attempts-?) WHERE id=?", (state, "" if paused else error, time.time() + (0 if paused else 30 * (4 ** job[2])), int(paused), job[0]))
+                    db.execute("UPDATE shared_imports SET state=?,error=?,next_try=?,attempts=MAX(0,attempts-?),output_paths=? WHERE id=?", (state, "" if paused else error, time.time() + (0 if paused else 30 * (4 ** job[2])), int(paused), json.dumps(download.get("output_paths", [])) if not error else "[]", job[0]))
             except Exception as error:
                 print(f"Shared imports: {error}", flush=True)
 
@@ -759,7 +804,8 @@ class BjornDaemon:
 
     def status(self):
         settings = self.settings()
-        return {"network_paused": network_blocked(), "running": bool(self.process and self.process.poll() is None), "pid": self.process.pid if self.process and self.process.poll() is None else None, "download_status": self.download_status, "conversion_status": self.conversion_status, "download": self.download_state, "playlist_queue": self.playlist_queue() if settings.get('root_path') and Path(settings['root_path']).expanduser().is_dir() else [], "imports": self.shared_imports(), "subtitles": self.subtitle_capabilities(), "library_revision": self.library_revision, "config": {key: settings.get(key, "") for key in ("root_path", "library_name", "server_id", "chrome_profile")} | {'ollama_model': settings.get('ollama_model', 'qwen2.5:7b')}}
+        active_conversion = self.active_conversion
+        return {"network_paused": network_blocked(), "running": bool(self.process and self.process.poll() is None), "pid": self.process.pid if self.process and self.process.poll() is None else None, "download_status": self.download_status, "conversion_status": self.conversion_status, "active_conversion": {"path": active_conversion, "status": self.conversion_status} if active_conversion else None, "download": self.download_state, "playlist_queue": self.playlist_queue() if settings.get('root_path') and Path(settings['root_path']).expanduser().is_dir() else [], "imports": self.shared_imports(), "subtitles": self.subtitle_capabilities(), "library_revision": self.library_revision, "config": {key: settings.get(key, "") for key in ("root_path", "library_name", "server_id", "chrome_profile")} | {'ollama_model': settings.get('ollama_model', 'qwen2.5:7b')}}
 
     def chrome_profiles(self):
         chrome = Path.home() / "Library" / "Application Support" / "Google" / "Chrome"
@@ -1056,6 +1102,13 @@ class BjornDaemon:
         output = []
         for raw in process.stdout or []:
             line = raw.strip(); output.append(line)
+            if line.startswith('bjorn-file:'):
+                path = Path(line.removeprefix('bjorn-file:')).resolve()
+                library_root = self.root_path().resolve()
+                if path.is_relative_to(root.resolve()) and path.is_relative_to(library_root):
+                    paths = self.download_state.setdefault('output_paths', [])
+                    relative = str(path.relative_to(library_root))
+                    if relative not in paths: paths.append(relative)
             logs = self.download_state.setdefault("logs", []); logs.append(line); del logs[:-120]
             if match := re.search(r"\[download\]\s+(\d+(?:\.\d+)?)%", line):
                 progress = float(match.group(1)); self.download_state |= {"progress": progress * 0.45, "file_progress": progress, "message": f"Baixando a coletânea clássica — {progress:.1f}%"}
@@ -1185,7 +1238,7 @@ class BjornDaemon:
             command.extend(["--paths", str(root)])
             self.download_state |= {"state": "downloading", "message": "Baixando áudio…" if audio_only else "Baixando vídeo…"}
         template = "download:bjorn-progress:%(progress._percent_str)s|%(info.playlist_index)s|%(info.playlist_count)s|%(info.title)s"
-        process = network_process(command + ["--yes-playlist", "--newline", "--no-color", "--progress-template", template, url], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        process = network_process(command + ["--yes-playlist", "--newline", "--no-color", "--progress", "--progress-template", template, "--print", "after_move:bjorn-file:%(filepath)s", url], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         output = []
         for raw in process.stdout or []:
             line = raw.strip(); output.append(line)
@@ -1401,6 +1454,12 @@ def create_folder(payload: FolderInput):
 @app.post("/api/admin/move")
 def move(payload: MoveInput):
     try: return daemon.move(payload.source, payload.destination_folder, payload.new_name)
+    except ValueError as error: raise HTTPException(422, str(error))
+
+
+@app.post("/api/admin/queue/dismiss-completed")
+def dismiss_completed():
+    try: return daemon.dismiss_completed()
     except ValueError as error: raise HTTPException(422, str(error))
 
 

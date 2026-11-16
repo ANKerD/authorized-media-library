@@ -68,6 +68,16 @@ struct BjornServerApp: App {
 
 private final class ServerAppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:8082/api/admin/queue/dismiss-completed")!)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 3
+        Task {
+            _ = try? await URLSession.shared.data(for: request)
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
 }
 
 private final class ServerNetworkPolicy: NSObject {

@@ -18,7 +18,13 @@ private struct Status: Decodable {
     let download_status: String
     let download: DownloadState?
     let playlist_queue: [PlaylistJob]?
+    let active_conversion: ActiveConversion?
     let config: SavedConfiguration
+}
+
+private struct ActiveConversion: Decodable, Equatable {
+    let path: String
+    let status: String
 }
 
 private struct SubtitleRuntime: Decodable, Equatable {
@@ -35,6 +41,7 @@ private struct SharedImportJob: Decodable, Identifiable, Equatable {
     let state: String
     let attempts: Int
     let error: String
+    let processing_state: String?
 }
 
 private struct SavedConfiguration: Decodable {
@@ -176,6 +183,7 @@ private final class ServerModel: ObservableObject {
     @Published var playlistQueue: [PlaylistJob] = []
     @Published var networkPaused = false
     @Published var sharedImports: [SharedImportJob] = []
+    @Published var activeConversion: ActiveConversion?
     @Published var subtitles = SubtitleRuntime()
     @Published var chromeProfiles: [ChromeProfile] = []
     @Published var libraryItems: [LibraryItem] = []
@@ -234,6 +242,7 @@ private final class ServerModel: ObservableObject {
             if configuration != updatedConfiguration { configuration = updatedConfiguration }
             if download != state.download { download = state.download }
             if sharedImports != (state.imports ?? []) { sharedImports = state.imports ?? [] }
+            if activeConversion != state.active_conversion { activeConversion = state.active_conversion }
             if subtitles != (state.subtitles ?? SubtitleRuntime()) { subtitles = state.subtitles ?? SubtitleRuntime() }
             let updatedStatus = state.network_paused == true ? "Transferências pausadas: rede tarifada, economia de dados ou conexão indisponível." : state.download_status.isEmpty ? (state.running ? "Biblioteca online" : "Biblioteca parada") : state.download_status
             if status != updatedStatus { status = updatedStatus }
@@ -741,6 +750,16 @@ struct ContentView: View {
             .textFieldStyle(.roundedBorder)
 
             Text("Arquivos").font(.headline)
+            if let conversion = model.activeConversion {
+                HStack(alignment: .top, spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(conversion.status).font(.subheadline)
+                        Text(conversion.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
             libraryBrowser
 
             if !model.playlistQueue.isEmpty {
@@ -812,6 +831,7 @@ struct ContentView: View {
                                         Text(job.url).textSelection(.enabled).lineLimit(2).help(job.url)
                                         Label("\(["queued": "Na fila", "processing": "Baixando", "completed": "Concluído", "dlq": "Falhou após 3 tentativas"][job.state] ?? job.state) · \(job.attempts) \(job.attempts == 1 ? "tentativa" : "tentativas")", systemImage: ["queued": "clock", "processing": "arrow.down.circle", "completed": "checkmark.circle", "dlq": "exclamationmark.circle"][job.state] ?? "questionmark.circle")
                                             .font(.caption).foregroundStyle(job.state == "dlq" ? Color.red : Color.secondary)
+                                        if job.state == "completed" { processingStatus(job.processing_state) }
                                         if !job.error.isEmpty { Text(job.error).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
                                         if job.state == "dlq" {
                                             HStack {
