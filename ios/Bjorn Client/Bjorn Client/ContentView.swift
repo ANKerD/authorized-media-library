@@ -250,6 +250,8 @@ struct ContentView: View {
     #if os(macOS)
     @State private var isDesktopVideoExpanded = false
     @State private var showsDesktopQueue = true
+    @State private var showsDesktopControls = true
+    @State private var desktopControlsTask: Task<Void, Never>?
     #endif
     @State private var playbackQueue: [MediaItem] = []
     @State private var playbackQueueIndex = 0
@@ -1256,13 +1258,14 @@ struct ContentView: View {
             }
         }
         .onAppear { showLandscapeControls() }
-        .animation(.easeInOut(duration: 0.2), value: showsLandscapeControls)
+        .onChange(of: isPlaying) { _, _ in showLandscapeControls() }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: showsLandscapeControls)
     }
 
     private func toggleLandscapeControls() {
         if showsLandscapeControls {
             landscapeControlsID = UUID()
-            withAnimation { showsLandscapeControls = false }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showsLandscapeControls = false }
         } else {
             showLandscapeControls()
         }
@@ -1270,17 +1273,17 @@ struct ContentView: View {
 
     private func keepLandscapeControlsVisible() {
         landscapeControlsID = UUID()
-        withAnimation { showsLandscapeControls = true }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showsLandscapeControls = true }
     }
 
     private func showLandscapeControls() {
         let id = UUID()
         landscapeControlsID = id
-        withAnimation { showsLandscapeControls = true }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showsLandscapeControls = true }
         Task {
             try? await Task.sleep(nanoseconds: 3_000_000_000)
-            guard landscapeControlsID == id, !isScrubbing else { return }
-            withAnimation { showsLandscapeControls = false }
+            guard landscapeControlsID == id, isPlaying, !isScrubbing else { return }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showsLandscapeControls = false }
         }
     }
 
@@ -1543,11 +1546,7 @@ struct ContentView: View {
     private func desktopExpandedPlayer(_ player: AVPlayer, _ item: MediaItem) -> some View {
         ZStack(alignment: .top) {
             Color.black
-            if airPlayRouteActive {
-                VideoSurface(player: player, nativeControls: true)
-            } else {
-                VideoPlayer(player: player)
-            }
+            VideoSurface(player: player)
             if showVisualText, let visualTrack, !airPlayRouteActive {
                 VisualSubtitleOverlay(track: visualTrack, time: playbackPosition).allowsHitTesting(false)
             }
@@ -1574,9 +1573,53 @@ struct ContentView: View {
             .background(.black.opacity(0.7))
             .foregroundStyle(.white)
             .environment(\.colorScheme, .dark)
+            .opacity(showsDesktopControls ? 1 : 0)
+            .allowsHitTesting(showsDesktopControls)
+            VStack(spacing: 6) {
+                HStack(spacing: 12) {
+                    Button { togglePlayback(); showDesktopControls() } label: {
+                        Image(systemName: isPlaying ? "pause.fill" : "play.fill").frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel(isPlaying ? "Pausar" : "Reproduzir")
+                    if playbackDuration > 0 {
+                        Text(timeLabel(playbackPosition)).font(.caption.monospacedDigit())
+                        playbackTimeline(player, onEditingChanged: { _ in showDesktopControls() })
+                        Text(timeLabel(playbackDuration)).font(.caption.monospacedDigit())
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+            .background(.black.opacity(0.7))
+            .foregroundStyle(.white)
+            .environment(\.colorScheme, .dark)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .opacity(showsDesktopControls ? 1 : 0)
+            .allowsHitTesting(showsDesktopControls)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onExitCommand { isDesktopVideoExpanded = false }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: showsDesktopControls)
+        .onAppear { showDesktopControls() }
+        .onContinuousHover { phase in
+            if case .active = phase { showDesktopControls() }
+        }
+        .focusable()
+        .onKeyPress { _ in showDesktopControls(); return .ignored }
+        .onChange(of: isPlaying) { _, _ in showDesktopControls() }
+        .onChange(of: showsSpeedPicker) { _, open in if !open { showDesktopControls() } }
+        .onExitCommand { desktopControlsTask?.cancel(); isDesktopVideoExpanded = false }
+        .onDisappear { desktopControlsTask?.cancel() }
+    }
+
+    private func showDesktopControls() {
+        desktopControlsTask?.cancel()
+        showsDesktopControls = true
+        desktopControlsTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled, isPlaying, !isScrubbing, !showsSpeedPicker else { return }
+            showsDesktopControls = false
+        }
     }
 
     private var desktopQueue: some View {
