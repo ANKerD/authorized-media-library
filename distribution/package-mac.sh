@@ -52,10 +52,16 @@ for product in "$@"; do
     printf '#!/bin/sh\nexec "$(dirname "$0")/python3" -m yt_dlp "$@"\n' > "$RUNTIME/python/bin/yt-dlp"
     chmod +x "$RUNTIME/python/bin/yt-dlp"
     cp "$(command -v ffmpeg)" "$(command -v ffprobe)" "$(command -v deno)" "$RUNTIME/python/bin/"
-    dylibbundler -od -b -x "$RUNTIME/python/bin/ffmpeg" -x "$RUNTIME/python/bin/ffprobe" -d "$RUNTIME/python/lib/ffmpeg" -p '@executable_path/../lib/ffmpeg/' > "$CACHE/ffmpeg-bundle.log" 2>&1
+    dylibbundler -od -b -x "$RUNTIME/python/bin/ffmpeg" -x "$RUNTIME/python/bin/ffprobe" -x "$RUNTIME/python/bin/deno" -d "$RUNTIME/python/lib/ffmpeg" -p '@executable_path/../lib/ffmpeg/' > "$CACHE/ffmpeg-bundle.log" 2>&1
     # A stable Developer ID preserves code identity when the runtime is replaced.
     find "$RUNTIME/python" -type f -print0 | while IFS= read -r -d '' file; do
-      if file -b "$file" | /usr/bin/grep -q 'Mach-O'; then sign_with_timestamp "$file"; fi
+      if file -b "$file" | /usr/bin/grep -q 'Mach-O'; then
+        if [ "$file" = "$RUNTIME/python/bin/deno" ]; then
+          sign_with_timestamp --entitlements distribution/deno.entitlements "$file"
+        else
+          sign_with_timestamp "$file"
+        fi
+      fi
     done
     mkdir -p "$STAGE/FFmpeg-licenses"
     ffmpeg -L > "$STAGE/FFmpeg-licenses/FFmpeg.txt" 2>&1

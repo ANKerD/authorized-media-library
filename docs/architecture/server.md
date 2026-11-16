@@ -46,9 +46,9 @@ Miniaturas de vídeo são geradas sob demanda com FFmpeg e guardadas em `.bjorn-
 
 `POST /api/import` encaminha o pedido ao daemon. Importações compartilhadas persistem em SQLite, com deduplicação, tentativas limitadas e espera entre falhas. O trabalhador baixa para a biblioteca e propaga mudanças pelo catálogo.
 
-`yt-dlp` tenta URLs HTTP e HTTPS, com tratamento específico para YouTube e extratores genéricos. A versão incluída no runtime usa o cliente incorporado do YouTube e os componentes EJS com Deno para os desafios JavaScript; o pacote inclui Deno. Google Drive depende do acesso ao link e do extrator; não há integração OAuth dedicada. Cookies de um perfil Chrome configurado podem fornecer uma sessão. Torrents usam `aria2c` em um fluxo separado.
+`yt-dlp` tenta URLs HTTP e HTTPS, com tratamento específico para YouTube e extratores genéricos. A versão incluída no runtime usa os clientes padrão e incorporado do YouTube e os componentes EJS com Deno para os desafios JavaScript; o pacote inclui Deno e suas bibliotecas assinadas. Google Drive depende do acesso ao link e do extrator; não há integração OAuth dedicada. Cookies de um perfil Chrome configurado podem fornecer uma sessão. Torrents usam `aria2c` em um fluxo separado.
 
-Na primeira execução após a atualização do extrator, itens visíveis que falharam com pedido de recarga ou verificação de robô são devolvidos à fila uma única vez. Eles seguem as regras existentes de Wi-Fi, rede tarifada e pausa; uma nova falha permanece visível para o usuário.
+Na primeira execução após a atualização do extrator, itens visíveis do YouTube que falharam com pedido de recarga, verificação de robô, formato indisponível ou bloqueio de reprodução incorporada são devolvidos à fila uma única vez. Eles seguem as regras existentes de Wi-Fi, rede tarifada e pausa; uma nova falha permanece visível para o usuário.
 
 A ação “Tentar todas novamente” reenfileira de uma vez as consultas de playlists e os itens com link que falharam. Itens ocultos, em andamento e concluídos não são alterados; a ação não autoriza uso de rede tarifada nem retoma playlists pausadas.
 

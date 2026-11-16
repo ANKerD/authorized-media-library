@@ -175,8 +175,8 @@ class BjornDaemon:
     def start_watcher(self, root: Path):
         with sync_database(root) as db:
             db.execute('CREATE TABLE IF NOT EXISTS bjorn_migrations (name TEXT PRIMARY KEY)')
-            if db.execute("INSERT OR IGNORE INTO bjorn_migrations(name) VALUES ('youtube-ejs-2026-10')").rowcount:
-                db.execute("UPDATE playlist_items SET state='queued', progress=0, approved=0, error='' WHERE state='failed' AND dismissed=0 AND url != '' AND (error LIKE '%page needs to be reloaded%' OR error LIKE '%confirm%not a bot%')")
+            if db.execute("INSERT OR IGNORE INTO bjorn_migrations(name) VALUES ('youtube-ejs-bundled-deno-2026-10')").rowcount:
+                db.execute("UPDATE playlist_items SET state='queued', progress=0, approved=0, error='' WHERE state='failed' AND dismissed=0 AND (url LIKE 'https://www.youtube.com/%' OR url LIKE 'https://youtu.be/%') AND (error LIKE '%page needs to be reloaded%' OR error LIKE '%confirm%not a bot%' OR error LIKE '%requested format is not available%' OR error LIKE '%playback on other websites%disabled%')")
         self.watch_stop = threading.Event()
         self.watch_thread = threading.Thread(target=self.watch_library, args=(root,), daemon=True)
         self.watch_thread.start()
@@ -1064,7 +1064,7 @@ class BjornDaemon:
         else:
             command += ["--no-warnings", "--format", "best[ext=mp4][vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]"]
         command.append("--force-overwrites")
-        command.extend(["--extractor-args", "youtube:player_client=web_embedded"])
+        command.extend(["--extractor-args", "youtube:player_client=default,web_embedded"])
         if profile: command.extend(["--cookies-from-browser", f"chrome:{profile}"])
         return command
 
