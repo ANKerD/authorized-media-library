@@ -362,7 +362,7 @@ private final class ServerModel: ObservableObject {
         await work("Reenfileirando link…") { let _: [String: Bool] = try await request("imports/\(id)/retry", method: "POST") }
     }
     func clearSharedDLQ(_ id: String) async {
-        await work("Removendo links da DLQ…") {
+        await work("Removendo links com falha…") {
             let _: [String: Bool] = try await request("imports/\(id)", method: "DELETE")
         }
     }
@@ -527,8 +527,8 @@ struct ContentView: View {
                 selectedItemPaths.removeAll(); itemsToDelete = []
             }
         } message: { Text("Os itens sairão da biblioteca. Você pode recuperá-los na Lixeira do macOS.") }
-        .confirmationDialog(dlqRemoval == "dlq" ? "Limpar todos os links da DLQ?" : "Remover este link da DLQ?", isPresented: Binding(get: { dlqRemoval != nil }, set: { if !$0 { dlqRemoval = nil } }), titleVisibility: .visible) {
-            Button(dlqRemoval == "dlq" ? "Limpar toda a DLQ" : "Remover link", role: .destructive) {
+        .confirmationDialog(dlqRemoval == "dlq" ? "Remover todos os links com falha?" : "Remover este link com falha?", isPresented: Binding(get: { dlqRemoval != nil }, set: { if !$0 { dlqRemoval = nil } }), titleVisibility: .visible) {
+            Button(dlqRemoval == "dlq" ? "Remover todas as falhas" : "Remover link", role: .destructive) {
                 if let target = dlqRemoval { Task { await model.clearSharedDLQ(target) } }
                 dlqRemoval = nil
             }
@@ -799,32 +799,37 @@ struct ContentView: View {
             }
 
             if !model.sharedImports.isEmpty {
-                DisclosureGroup("Links compartilhados · \(model.sharedImports.filter { $0.state == "dlq" }.count) na DLQ") {
-                    HStack {
-                        Spacer()
-                        Button("Limpar toda a DLQ", role: .destructive) { dlqRemoval = "dlq" }
-                            .disabled(model.isWorking || !model.sharedImports.contains { $0.state == "dlq" })
-                    }
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 12) {
-                            ForEach(model.sharedImports) { job in
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(job.url).textSelection(.enabled).lineLimit(2)
-                                    Text("\(["queued": "Na fila", "processing": "Baixando", "completed": "Concluído", "dlq": "DLQ — falhou após 3 tentativas"][job.state] ?? job.state) · \(job.attempts) tentativa(s)").font(.caption).foregroundStyle(.secondary)
-                                    if !job.error.isEmpty { Text(job.error).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
-                                    if job.state == "dlq" {
-                                        HStack {
-                                            Button("Tentar novamente") { Task { await model.retryShared(job.id) } }
-                                            Spacer()
-                                            Button(role: .destructive) { dlqRemoval = job.id } label: {
-                                                Label("Remover da DLQ", systemImage: "trash")
-                                            }
-                                        }.disabled(model.isWorking)
+                DisclosureGroup("Links compartilhados · \(model.sharedImports.filter { $0.state == "dlq" }.count) com falha") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if model.sharedImports.contains(where: { $0.state == "dlq" }) {
+                            Button("Limpar falhas", role: .destructive) { dlqRemoval = "dlq" }
+                                .disabled(model.isWorking)
+                        }
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 8) {
+                                ForEach(model.sharedImports) { job in
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(job.url).textSelection(.enabled).lineLimit(2).help(job.url)
+                                        Text("\(["queued": "Na fila", "processing": "Baixando", "completed": "Concluído", "dlq": "Falhou após 3 tentativas"][job.state] ?? job.state) · \(job.attempts) \(job.attempts == 1 ? "tentativa" : "tentativas")")
+                                            .font(.caption).foregroundStyle(.secondary)
+                                        if !job.error.isEmpty { Text(job.error).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
+                                        if job.state == "dlq" {
+                                            HStack {
+                                                Button("Tentar novamente") { Task { await model.retryShared(job.id) } }
+                                                Button(role: .destructive) { dlqRemoval = job.id } label: {
+                                                    Label("Remover da fila", systemImage: "trash")
+                                                }
+                                            }.disabled(model.isWorking)
+                                        }
                                     }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                                 }
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                    }.frame(maxHeight: 200)
+                        .frame(maxHeight: 200)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             if model.download?.state != "completed" || !hidesCompletedDownload {
