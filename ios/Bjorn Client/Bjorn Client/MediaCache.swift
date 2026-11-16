@@ -203,6 +203,8 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     private var desiredDownloads: Set<String> = []
     private var dirtyDownloads: Set<String> = []
     private var downloadQueue: [DownloadRequest] = []
+    private var downloadRetryAfter: [String: Date] = [:]
+    private var libraryLoadID = UUID()
     private var activeDownloadIDs: Set<String> = []
     private var activeRequests: [String: DownloadRequest] = [:]
     private var subtitleSyncTask: Task<Void, Never>?
@@ -262,8 +264,10 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     func load(base: String, privateURLs: String, quotaMB: Int, syncOnWiFi: Bool, syncOnCellular: Bool) async -> Bool {
+        let loadID = UUID()
+        libraryLoadID = loadID
         isLoading = true
-        defer { isLoading = false }
+        defer { if libraryLoadID == loadID { isLoading = false } }
         apiBase = base.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         quotaBytes = quotaMB > 0 ? Int64(quotaMB) * 1_024 * 1_024 : nil
         do {
@@ -302,6 +306,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
                     nextRoutes[library.server_id] = .init(base: endpoint, isRemote: true, controlBase: endpoint, airPlayBase: library.airplay_base)
                 }
             }
+            guard !Task.isCancelled, libraryLoadID == loadID else { return false }
             guard !catalogues.isEmpty else { throw URLError(.cannotFindHost) }
             connectedServerIDs = Set(nextRoutes.keys)
             routes = nextRoutes
@@ -365,7 +370,10 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             else { enqueue(items.filter { wifiOnlyDownloads.contains($0.id) }, allowsCellular: false) }
             startNextDownloads()
             return true
-        } catch { connectedServerIDs = []; connection = .offline; status = "Não foi possível carregar: \(error.localizedDescription)"; return false }
+        } catch {
+            guard !Task.isCancelled, libraryLoadID == loadID else { return false }
+            connectedServerIDs = []; connection = .offline; status = "Não foi possível carregar: \(error.localizedDescription)"; return false
+        }
     }
 
     private func discoverLocalServers() async -> [DiscoveredServer] {
@@ -376,6 +384,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     func download(_ item: MediaItem, allowsCellular: Bool, overrideManualRemoval: Bool = false, priority: Bool = false) async {
         guard item.isReady else { return }
         guard !manuallyRemoved.contains(item.id) || overrideManualRemoval else { return }
+        if priority { downloadRetryAfter.removeValue(forKey: item.id) }
         if overrideManualRemoval { manuallyRemoved.remove(item.id); saveManualRemovals() }
         desiredDownloads.insert(item.id); saveDesiredDownloads()
         if allowsCellular {
@@ -532,6 +541,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     func removeDownload(_ item: MediaItem) {
+        downloadRetryAfter.removeValue(forKey: item.id)
         manuallyRemoved.insert(item.id); saveManualRemovals()
         desiredDownloads.remove(item.id); saveDesiredDownloads()
         wifiOnlyDownloads.remove(item.id)
@@ -666,12 +676,16 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
                 if desiredDownloads.contains(id), let networkError,
                    [.notConnectedToInternet, .cannotConnectToHost, .cannotFindHost, .networkConnectionLost, .timedOut, .dnsLookupFailed].contains(networkError.code),
                    var request = activeRequests[id] {
-                    connection = .offline
                     request.task = nil
                     downloadQueue.append(request)
+                    downloadRetryAfter[id] = Date().addingTimeInterval(15)
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(15))
+                        self.startNextDownloads()
+                    }
                     refreshQueuedDownloads()
                     downloads[id] = DownloadStatus(state: .queued)
-                    status = "Download na fila — aguardando conexão"
+                    status = "Falha temporária no download — nova tentativa automática"
                 } else {
                     downloads[id] = DownloadStatus(state: desiredDownloads.contains(id) ? .failed : .notDownloaded)
                     if desiredDownloads.contains(id) { status = "Download falhou: \(error.localizedDescription)" }
@@ -721,9 +735,10 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         guard connection != .offline, connection != .unknown else { return }
         while activeDownloadIDs.count < maxConcurrentDownloads,
               let index = downloadQueue.lastIndex(where: { request in
-                  items.contains { $0.id == request.item.id && $0.isAvailable != false && $0.isReady }
+                  (downloadRetryAfter[request.item.id] ?? .distantPast) <= Date() && items.contains { $0.id == request.item.id && $0.isAvailable != false && $0.isReady }
               }) {
             var request = downloadQueue.remove(at: index)
+            downloadRetryAfter.removeValue(forKey: request.item.id)
             refreshQueuedDownloads()
             if localURL(for: request.item) != nil { request.task?.cancel(); continue }
             do {

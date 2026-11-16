@@ -945,7 +945,7 @@ struct ContentView: View {
                     #endif
                 }
                 Section("Servidores") {
-                    if cache.serverIDs.count > 1 {
+                    if cache.serverIDs.count > 1 || !selectedServerID.isEmpty {
                         Picker("Exibir na biblioteca", selection: $selectedServerID) {
                             Text("Todos os servidores").tag("")
                             ForEach(cache.serverIDs, id: \.self) { id in
