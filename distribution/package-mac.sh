@@ -66,7 +66,14 @@ for product in "$@"; do
     done
     cp distribution/THIRD-PARTY.txt "$STAGE/THIRD-PARTY.txt"
   fi
-  sign_with_timestamp --deep "$STAGE/$NAME.app"
+  SPARKLE="$STAGE/$NAME.app/Contents/Frameworks/Sparkle.framework"
+  if [ -d "$SPARKLE" ]; then
+    for component in Versions/Current/Autoupdate Versions/Current/Updater.app Versions/Current/XPCServices/Downloader.xpc Versions/Current/XPCServices/Installer.xpc; do
+      [ ! -e "$SPARKLE/$component" ] || sign_with_timestamp "$SPARKLE/$component"
+    done
+    sign_with_timestamp "$SPARKLE"
+  fi
+  sign_with_timestamp "$STAGE/$NAME.app"
   codesign --verify --deep --strict "$STAGE/$NAME.app"
   codesign -d -r- "$STAGE/$NAME.app" 2>&1 | /usr/bin/grep -Fq 'certificate leaf[subject.OU] = "5CPG4K9HB5"'
   cp distribution/LEIA-ME.txt "$STAGE/LEIA-ME.txt"
