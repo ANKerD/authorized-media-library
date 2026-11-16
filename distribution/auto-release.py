@@ -260,12 +260,23 @@ def publish(state):
 
 def mobile(state):
     job = state['pending']; work = pathlib.Path(job['work'])
-    result = run(sys.executable, 'distribution/testflight.py', '--refresh-device', cwd=work, check=False)
     phone = HOME / 'Library/Application Support/Bjorn Mobile/registered-installation.json'
     try: registered = json.loads(phone.read_text())
     except (OSError, ValueError): registered = {}
-    job['iphone'] = 'instalado' if registered.get('version') == job['version'] and int(registered.get('build', 0)) >= job['build'] else 'aguardando iPhone; renovação local ativa'
-    if result.returncode: print('iPhone indisponível; renovação local tentará novamente.', flush=True)
+    try:
+        current = (version(registered.get('version', '0.0.0')), int(registered.get('build', 0)))
+        target = (version(job['version']), int(job['build']))
+        already_newer = not registered.get('superseded') and current >= target
+    except (ValueError, TypeError): already_newer = False
+    if not already_newer:
+        result = run(sys.executable, 'distribution/testflight.py', '--refresh-device', cwd=work, check=False)
+        try: registered = json.loads(phone.read_text())
+        except (OSError, ValueError): registered = {}
+        if result.returncode: print('iPhone indisponível; renovação local tentará novamente.', flush=True)
+    try:
+        installed = not registered.get('superseded') and (version(registered.get('version', '0.0.0')), int(registered.get('build', 0))) >= (version(job['version']), int(job['build']))
+    except (ValueError, TypeError): installed = False
+    job['iphone'] = 'instalado' if installed else 'aguardando iPhone; renovação local ativa'
     job['phase'] = 'done'; save(state)
 
 
