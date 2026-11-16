@@ -226,7 +226,6 @@ private final class ServerModel: ObservableObject {
             let previousBuild = try? String(contentsOf: runtime.appendingPathComponent("installed-build.txt"), encoding: .utf8)
             if outdated || previousBuild != installedBuild || !FileManager.default.fileExists(atPath: agent.path) { await install() }
             else { await refresh() }
-            await checkDiskAccess()
         }
     }
 
@@ -244,7 +243,9 @@ private final class ServerModel: ObservableObject {
                 updatedConfiguration.chrome_profile = state.config.chrome_profile ?? ""
             }
             updatedConfiguration.lmstudio_model = state.config.lmstudio_model ?? ""
+            if configuration.root_path != updatedConfiguration.root_path { diskAccess = nil }
             if configuration != updatedConfiguration { configuration = updatedConfiguration }
+            await checkDiskAccess()
             if download != state.download { download = state.download }
             if sharedImports != (state.imports ?? []) { sharedImports = state.imports ?? [] }
             if activeConversion != state.active_conversion { activeConversion = state.active_conversion }
@@ -439,11 +440,16 @@ private final class ServerModel: ObservableObject {
     }
 
     func checkDiskAccess() async {
-        guard !configuration.root_path.isEmpty else { diskAccess = nil; return }
+        let path = configuration.root_path
+        guard !path.isEmpty else { diskAccess = nil; return }
         do {
-            let access: DiskAccess = try await request("access", method: "POST", body: try JSONEncoder().encode(["path": configuration.root_path]))
+            let access: DiskAccess = try await request("access", method: "POST", body: try JSONEncoder().encode(["path": path]))
+            guard configuration.root_path == path else { return }
             diskAccess = access.granted
-        } catch { diskAccess = nil }
+        } catch {
+            guard configuration.root_path == path else { return }
+            diskAccess = nil
+        }
     }
 
     private struct Restart: Decodable { let ok: Bool }
@@ -915,17 +921,17 @@ struct ContentView: View {
         GroupBox("Acesso aos arquivos") {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .top, spacing: 12) {
-                Image(systemName: model.diskAccess == true ? "checkmark.shield.fill" : "lock.shield")
+                Image(systemName: model.diskAccess == true ? "checkmark.shield.fill" : model.diskAccess == false ? "lock.shield" : "clock")
                     .font(.title2)
-                    .foregroundStyle(model.diskAccess == true ? .green : .orange)
+                    .foregroundStyle(model.diskAccess == true ? .green : model.diskAccess == false ? .orange : .secondary)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(model.diskAccess == true ? "Acesso à pasta confirmado" : "Autorize a pasta da biblioteca")
+                    Text(model.diskAccess == true ? "Acesso à pasta confirmado" : model.diskAccess == false ? "Autorize a pasta da biblioteca" : "Verificando acesso à pasta")
                         .fontWeight(.semibold)
-                    Text(model.diskAccess == true ? "O daemon consegue ler a pasta selecionada." : "Selecione a pasta e confirme o acesso no macOS. A autorização é mantida pelo sistema; não é necessária a cada download.")
+                    Text(model.diskAccess == true ? "O daemon consegue ler a pasta selecionada." : model.diskAccess == false ? "Selecione a pasta e confirme o acesso no macOS." : "O Bjorn tentará verificar o acesso novamente.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 }
-                if model.diskAccess != true {
+                if model.diskAccess == false {
                     Button("Autorizar pasta") { chooseFolder() }
                         .buttonStyle(.borderedProminent)
                 }
