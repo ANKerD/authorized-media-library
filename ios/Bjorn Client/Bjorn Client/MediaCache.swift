@@ -14,6 +14,7 @@ struct MediaItem: Codable, Identifiable {
     let thumbnail_id: String?
     let size: Int64?
     var isAvailable: Bool?
+    var missingFromServer: Bool? = nil
     var processing_state: String? = nil
     var revision: String? = nil
     var visual_languages: [String]? = nil
@@ -903,9 +904,12 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     private func mergeServerLibrary(_ library: LibraryResponse, connectedServerIDs: Set<String>) {
         let availableIDs = Set(library.media.map(\.id))
         var available = library.media
-        for index in available.indices { available[index].isAvailable = true }
+        for index in available.indices { available[index].isAvailable = true; available[index].missingFromServer = false }
         let unavailable = items.filter { !availableIDs.contains($0.id) && (!connectedServerIDs.contains($0.server_id) || localURL(for: $0) != nil) }.map { item in
-            var item = item; item.isAvailable = false; return item
+            var item = item
+            item.isAvailable = false
+            if connectedServerIDs.contains(item.server_id) { item.missingFromServer = true }
+            return item
         }
         let folderIDs = Set(library.folders.map(\.id))
         var offlineFolderIDs = Set(unavailable.compactMap(\.folder_id))

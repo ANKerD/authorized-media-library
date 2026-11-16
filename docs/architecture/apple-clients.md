@@ -36,7 +36,7 @@ Miniaturas de vídeos locais são extraídas no dispositivo; vídeos transmitido
 
 O cliente reúne catálogos por identidade de servidor e guarda endereços para reconexão. Consulta mudanças enquanto está ativo e ao voltar ao foreground. A pesquisa e os filtros usam o catálogo local. A biblioteca mostra vídeos com progresso salvo em “Continuar assistindo” e mantém um miniplayer durante a navegação. No Mac, uma barra lateral dá acesso à biblioteca, aos downloads e aos ajustes.
 
-Os arquivos ficam em Application Support, no diretório `AuthorizedMedia`. Índices e preferências ficam em UserDefaults. A restauração reconstrói caminhos quando o container muda após uma atualização do iOS. Os downloads ficam excluídos do backup do sistema.
+Os arquivos ficam em Application Support, no diretório `AuthorizedMedia`. Uma cópia baixada continua disponível quando o servidor conectado deixa de listar o arquivo; o item indica que não está mais no servidor e pode ser removido manualmente. Uma falha de conexão não é tratada como remoção confirmada. Índices e preferências ficam em UserDefaults. A restauração reconstrói caminhos quando o container muda após uma atualização do iOS. Os downloads ficam excluídos do backup do sistema.
 
 URLSession usa sessões distintas para Wi-Fi e dados móveis, com transferências em background no dispositivo e até seis downloads simultâneos. Downloads em lote podem aguardar uma rede não tarifada e sem modo de dados reduzidos; a fila permite liberar arquivos individuais imediatamente, com confirmação para cada arquivo em rede tarifada ou restrita. A restrição de rede dos arquivos pendentes persiste no dispositivo. O cliente valida resposta e tamanho antes de registrar o arquivo. A cota não provoca remoção automática.
 

@@ -263,6 +263,7 @@ struct ContentView: View {
     @State private var isScrubbing = false
     @State private var lastSavedPosition = 0.0
     @State private var removalFolder: Folder?
+    @State private var downloadToRemove: MediaItem?
     @State private var pendingBulkDownload: PendingBulkDownload?
     @State private var pendingMeteredDownload: MediaItem?
     @State private var pendingQueueMeteredDownload: MediaItem?
@@ -375,6 +376,11 @@ struct ContentView: View {
         }
         .onChange(of: playingItem.flatMap { cache.localRevision(for: $0) }) { _, _ in
             useDownloadedPlaybackIfAvailable()
+        }
+        .confirmationDialog("Remover download?", item: $downloadToRemove, titleVisibility: .visible) { item in
+            Button("Remover download", role: .destructive) { cache.removeDownload(item) }
+        } message: { item in
+            Text("\(item.title) não está mais no servidor. A cópia salva neste aparelho será removida.")
         }
         .confirmationDialog("Remover downloads da pasta?", item: $removalFolder, titleVisibility: .visible) { folder in
             Button("Remover", role: .destructive) { folderContents(in: folder).forEach(cache.removeDownload) }
@@ -1921,7 +1927,7 @@ struct ContentView: View {
             .buttonStyle(.plain)
             .disabled(isUnavailable || (!item.isReady && !isDownloaded))
             .accessibilityLabel(isPlaying ? "Pausar ou retomar \(item.title)" : isReaderDocument(item) ? "Abrir \(item.title)" : "Reproduzir \(item.title)")
-            .accessibilityValue(isDownloaded ? "Baixado" : !item.isReady ? (item.processing_state == "failed" ? "Falha no preparo" : item.processing_state == "processing" ? "Preparando" : "Aguardando preparo") : isUnavailable ? "Indisponível" : download.state == .downloading ? "Baixando" : download.state == .queued ? "Na fila de download" : download.state == .failed ? "Falha no download" : "Streaming")
+            .accessibilityValue(isDownloaded ? (item.missingFromServer == true ? "Baixado, não está mais no servidor" : "Baixado") : !item.isReady ? (item.processing_state == "failed" ? "Falha no preparo" : item.processing_state == "processing" ? "Preparando" : "Aguardando preparo") : isUnavailable ? "Indisponível" : download.state == .downloading ? "Baixando" : download.state == .queued ? "Na fila de download" : download.state == .failed ? "Falha no download" : "Streaming")
         }
         .listRowInsets(EdgeInsets())
         .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
@@ -2050,7 +2056,8 @@ struct ContentView: View {
                     .lineLimit(nil)
                     .fixedSize(horizontal: false, vertical: true)
                 if isDownloaded {
-                    Label("Baixado", systemImage: BjornGlyph.completed).font(.caption).foregroundStyle(.secondary)
+                    Label(item.missingFromServer == true ? "Baixado · não está mais no servidor" : "Baixado", systemImage: BjornGlyph.completed)
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 if !item.isReady && !isDownloaded {
                     HStack(spacing: 5) {
@@ -2107,7 +2114,10 @@ struct ContentView: View {
     @ViewBuilder
     private func mediaAction(_ item: MediaItem, _ status: DownloadStatus) -> some View {
         Group {
-            if !item.isReady {
+            if status.state == .downloaded && item.missingFromServer == true {
+                Button(role: .destructive) { downloadToRemove = item } label: { LibraryActionIcon(name: "trash") }
+                    .accessibilityLabel("Remover download de \(item.title)")
+            } else if !item.isReady {
                 EmptyView()
             } else {
             switch status.state {

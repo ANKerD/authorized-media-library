@@ -31,7 +31,7 @@ xcodebuild -project 'ios/Bjorn Client/Bjorn Client.xcodeproj' \
   OTHER_SWIFT_FLAGS='$(inherited) -D TRUST_ANCHOR' build
 ```
 
-O `URLSession` em background permite ao iOS continuar ou retomar transferências a critério do sistema; não há garantia de prazo nem execução contínua. A cota é opcional e bloqueia novos downloads que a excedam, sem apagar arquivos para abrir espaço. Os downloads ficam em Application Support, fora do iCloud e dos backups, e permanecem até a remoção manual. Concluir a reprodução, remover a mídia do servidor ou alterar sua versão não apaga a cópia local.
+O `URLSession` em background permite ao iOS continuar ou retomar transferências a critério do sistema; não há garantia de prazo nem execução contínua. A cota é opcional e bloqueia novos downloads que a excedam, sem apagar arquivos para abrir espaço. Os downloads ficam em Application Support, fora do iCloud e dos backups, e permanecem até a remoção manual. Concluir a reprodução, remover a mídia do servidor ou alterar sua versão não apaga a cópia local. Quando o servidor conectado deixa de listar um arquivo baixado, o item informa que não está mais no servidor e continua disponível até sua remoção manual.
 
 Ao abrir áudio ou vídeo não baixado, o app reproduz por streaming sem iniciar um download. O botão de download salva o arquivo para uso offline. Se um download solicitado terminar durante a reprodução, o player pode passar ao arquivo local, preservando posição e pausa. Downloads HTTP inválidos ou incompletos não são publicados no cache. Se o servidor estiver offline, a biblioteca permanece visível e arquivos locais continuam disponíveis; atualização do app não deve remover o cache. AirPlay utiliza o seletor nativo e a sessão de áudio de reprodução em segundo plano.
 
