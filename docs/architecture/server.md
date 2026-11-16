@@ -46,7 +46,7 @@ Miniaturas de vídeo são geradas sob demanda com FFmpeg e guardadas em `.bjorn-
 
 `POST /api/import` encaminha o pedido ao daemon. Importações compartilhadas persistem em SQLite, com deduplicação, tentativas limitadas e espera entre falhas. O trabalhador baixa para a biblioteca e propaga mudanças pelo catálogo.
 
-`yt-dlp` tenta URLs HTTP e HTTPS, com tratamento específico para YouTube e extratores genéricos. Google Drive depende do acesso ao link e do extrator; não há integração OAuth dedicada. Cookies de um perfil Chrome configurado podem fornecer uma sessão. Torrents usam `aria2c` em um fluxo separado.
+`yt-dlp` tenta URLs HTTP e HTTPS, com tratamento específico para YouTube e extratores genéricos. A versão incluída no runtime usa o cliente incorporado do YouTube e os componentes EJS com Deno para os desafios JavaScript; o pacote inclui Deno. Google Drive depende do acesso ao link e do extrator; não há integração OAuth dedicada. Cookies de um perfil Chrome configurado podem fornecer uma sessão. Torrents usam `aria2c` em um fluxo separado.
 
 Links de áudio e vídeo enviados pela interface entram em uma fila persistente. O servidor consulta os itens e baixa cada um automaticamente em rede não tarifada e sem restrições. Em rede tarifada ou restrita, a consulta do link exige confirmação e cada item exige autorização própria; uma mudança de rede pausa os downloads não autorizados. A fila sobrevive a reinícios e preserva arquivos existentes. Uma playlist colocada em pausa administrativa mantém a liberação individual e oferece retomada dos downloads automáticos pela interface.
 

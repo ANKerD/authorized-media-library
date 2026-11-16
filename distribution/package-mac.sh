@@ -51,7 +51,7 @@ for product in "$@"; do
     # Console entry points from pip embed the build machine's interpreter path.
     printf '#!/bin/sh\nexec "$(dirname "$0")/python3" -m yt_dlp "$@"\n' > "$RUNTIME/python/bin/yt-dlp"
     chmod +x "$RUNTIME/python/bin/yt-dlp"
-    cp "$(command -v ffmpeg)" "$(command -v ffprobe)" "$RUNTIME/python/bin/"
+    cp "$(command -v ffmpeg)" "$(command -v ffprobe)" "$(command -v deno)" "$RUNTIME/python/bin/"
     dylibbundler -od -b -x "$RUNTIME/python/bin/ffmpeg" -x "$RUNTIME/python/bin/ffprobe" -d "$RUNTIME/python/lib/ffmpeg" -p '@executable_path/../lib/ffmpeg/' > "$CACHE/ffmpeg-bundle.log" 2>&1
     # A stable Developer ID preserves code identity when the runtime is replaced.
     find "$RUNTIME/python" -type f -print0 | while IFS= read -r -d '' file; do

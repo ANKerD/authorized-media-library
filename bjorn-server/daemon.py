@@ -1042,8 +1042,10 @@ class BjornDaemon:
 
     def yt_dlp_command(self, profile: str, audio_only=False):
         ffmpeg = self.ffmpeg_path()
-        yt_dlp = shutil.which("yt-dlp") or next((str(path) for path in (Path("/opt/homebrew/bin/yt-dlp"), Path("/usr/local/bin/yt-dlp")) if path.is_file()), None)
-        command = [yt_dlp] if yt_dlp else [PYTHON, "-m", "yt_dlp"]
+        command = [PYTHON, "-m", "yt_dlp"]
+        bundled_deno = Path(PYTHON).parent / 'deno'
+        deno = str(bundled_deno) if bundled_deno.is_file() else shutil.which('deno')
+        if deno: command += ['--js-runtimes', f'deno:{deno}']
         if audio_only:
             if not ffmpeg: raise ValueError("O download apenas de áudio requer o ffmpeg instalado.")
             command += ["--no-warnings", "--ffmpeg-location", ffmpeg, "--format", "bestaudio[ext=m4a]/bestaudio", "--extract-audio", "--audio-format", "m4a"]
@@ -1052,7 +1054,8 @@ class BjornDaemon:
         else:
             command += ["--no-warnings", "--format", "best[ext=mp4][vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]"]
         command.append("--force-overwrites")
-        if profile: command.extend(["--cookies-from-browser", f"chrome:{profile}", "--extractor-args", "youtube:player_client=default,web_embedded"])
+        command.extend(["--extractor-args", "youtube:player_client=web_embedded"])
+        if profile: command.extend(["--cookies-from-browser", f"chrome:{profile}"])
         return command
 
     def clear_playlist_folder(self, folder: Path):

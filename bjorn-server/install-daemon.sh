@@ -15,13 +15,13 @@ else
 fi
 
 mkdir -p "$HOME/Library/LaunchAgents" "$LOG_DIR"
-if [ ! -x "$BUNDLED_PYTHON" ] && { [ ! -x "$PYTHON" ] || ! "$PYTHON" -c 'import sys; assert sys.version_info >= (3, 10)' >/dev/null 2>&1; }; then
+if [ ! -x "$BUNDLED_PYTHON" ] && { [ ! -x "$PYTHON" ] || ! "$PYTHON" -c 'import sys; assert sys.version_info >= (3, 11)' >/dev/null 2>&1; }; then
   BOOTSTRAP_PYTHON="${BJORN_PYTHON:-/opt/homebrew/bin/python3.11}"
   if [ ! -x "$BOOTSTRAP_PYTHON" ]; then BOOTSTRAP_PYTHON="$(command -v python3)"; fi
   rm -rf "$SERVER_DIR/.venv"
   "$BOOTSTRAP_PYTHON" -m venv "$SERVER_DIR/.venv"
 fi
-if [ ! -x "$BUNDLED_PYTHON" ] && ! "$PYTHON" -c 'import fastapi, uvicorn, yt_dlp, zeroconf, send2trash, faster_whisper, pysubs2, srt' >/dev/null 2>&1; then
+if [ ! -x "$BUNDLED_PYTHON" ] && ! "$PYTHON" -c 'import fastapi, uvicorn, yt_dlp, yt_dlp_ejs, zeroconf, send2trash, faster_whisper, pysubs2, srt; from importlib.metadata import version; assert version("yt-dlp") == "2026.10.26"' >/dev/null 2>&1; then
   "$PYTHON" -m pip install -r "$SERVER_DIR/requirements.txt" -r "$SERVER_DIR/requirements-subtitles.txt"
 fi
 cat > "$PLIST" <<EOF

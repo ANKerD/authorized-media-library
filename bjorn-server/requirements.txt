@@ -1,6 +1,6 @@
 fastapi==0.115.12
 uvicorn[standard]==0.34.2
-yt-dlp @ https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest/download/yt-dlp.tar.gz
+yt-dlp[default]==2026.10.26
 zeroconf==0.148.0
 watchfiles==1.1.1
 Send2Trash==2.1.0

@@ -117,6 +117,11 @@ private struct PlaylistItem: Decodable, Identifiable, Equatable {
     let retryable: Int
     let processing_state: String?
     var id: Int { index }
+    var errorMessage: String {
+        if error.localizedCaseInsensitiveContains("page needs to be reloaded") { return "O YouTube recusou este download. Tente novamente." }
+        if error.localizedCaseInsensitiveContains("confirm you’re not a bot") || error.localizedCaseInsensitiveContains("confirm you're not a bot") { return "O YouTube exige verificação da conta ou da conexão para este vídeo." }
+        return error
+    }
 }
 
 private struct PlaylistSelection: Identifiable {
@@ -797,7 +802,7 @@ struct ContentView: View {
                                                         .font(.caption).foregroundStyle(item.state == "failed" ? Color.red : Color.secondary)
                                                 }
                                                 if item.state == "downloading" { downloadProgressRow(item.progress) }
-                                                if !item.error.isEmpty { Text(item.error).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
+                                                if !item.error.isEmpty { Text(item.errorMessage).font(.caption).foregroundStyle(.red).textSelection(.enabled).help(item.error) }
                                             }
                                             .frame(maxWidth: .infinity, alignment: .leading)
                                             if item.retryable == 1 && (item.state == "failed" || ((model.networkPaused || job.state == "paused") && item.approved == 0 && ["queued", "downloading"].contains(item.state))) {
