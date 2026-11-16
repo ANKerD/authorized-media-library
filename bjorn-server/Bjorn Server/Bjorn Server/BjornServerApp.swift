@@ -1,5 +1,4 @@
 import SwiftUI
-import Sparkle
 import Foundation
 import Darwin
 import Network
@@ -54,23 +53,16 @@ enum LibraryAuthorization {
 @main
 struct BjornServerApp: App {
     @NSApplicationDelegateAdaptor(ServerAppDelegate.self) private var appDelegate
-    private let networkPolicy = ServerNetworkPolicy()
-    private let updater: SPUStandardUpdaterController
     init() {
         if CommandLine.arguments.contains("--daemon") { DaemonLauncher.run() }
         ServerInterface.acquire()
-        updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: networkPolicy, userDriverDelegate: nil)
     }
 
     var body: some Scene {
         Window("Bjorn Server", id: "server") { ContentView() }
             .defaultSize(width: 1280, height: 820)
             .windowResizability(.contentSize)
-            .commands {
-                CommandGroup(after: .appInfo) {
-                    Button("Buscar atualizações…") { updater.checkForUpdates(nil) }
-                }
-            }
+
     }
 }
 
@@ -78,7 +70,7 @@ private final class ServerAppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
 
-private final class ServerNetworkPolicy: NSObject, SPUUpdaterDelegate {
+private final class ServerNetworkPolicy: NSObject {
     private let monitor = NWPathMonitor()
     private let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "bjorn.network-state"))
     private let stateURL: URL?
@@ -106,16 +98,7 @@ private final class ServerNetworkPolicy: NSObject, SPUUpdaterDelegate {
         }
     }
 
-    func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
-        if blocked {
-            throw NSError(domain: "Bjorn Network", code: 1, userInfo: [NSLocalizedDescriptionKey: "Atualizações pausadas: rede tarifada, economia de dados ou conexão indisponível."])
-        }
-    }
 
-    func updater(_ updater: SPUUpdater, willDownloadUpdate item: SUAppcastItem, with request: NSMutableURLRequest) {
-        request.allowsExpensiveNetworkAccess = false
-        request.allowsConstrainedNetworkAccess = false
-    }
 }
 
 private enum ServerInterface {

@@ -23,4 +23,4 @@ Um servidor HTTP local entrega arquivos baixados ao player. O progresso pendente
 
 O cliente aplica patches de legenda e usa hls.js para streaming HLS. Ainda não possui o mesmo formulário de geração por IA e overlay de texto visual do cliente Apple.
 
-`electron-updater` atualiza AppImages pelo feed do GCP. A comparação depende da versão semântica em [package.json](../../steamdeck/package.json); outra build com a mesma versão pode não provocar atualização. Veja [distribuição](distribution.md) e o [guia Deck](../../steamdeck/README.md).
+O aplicativo não consulta mais o feed público de atualizações. O AppImage pode ser baixado pela página local do servidor e substituído manualmente; a atualização automática local ainda não está implementada. Veja [distribuição](distribution.md).

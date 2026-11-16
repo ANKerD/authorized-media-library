@@ -21,7 +21,7 @@ STATE = STATE_DIR / 'auto-release.json'
 LOG = HOME / 'Library/Logs/Bjorn Releases/auto-release.log'
 AGENT = HOME / 'Library/LaunchAgents/com.andisodantas.bjorn-auto-release.plist'
 LABEL = 'com.andisodantas.bjorn-auto-release'
-BASE = 'https://storage.googleapis.com/bjorn-app-ankerd-downloads'
+LOCAL = STATE_DIR / 'local'
 
 
 def run(*args, cwd=None, check=True, capture=False, **kwargs):
@@ -42,9 +42,7 @@ def save(state):
 
 
 def public_json(path):
-    result = run('curl', '-4', '-fsSL', '--connect-timeout', '15', '--max-time', '60', BASE + path,
-                 capture=True)
-    return json.loads(result.stdout)
+    return json.loads((LOCAL / path.split('?', 1)[0].lstrip('/')).read_text())
 
 
 def version(value):
@@ -202,7 +200,7 @@ def prepare(state):
             dirty = set(git('diff', '--name-only', cwd=work).splitlines()) | set(git('diff', '--cached', '--name-only', cwd=work).splitlines())
             if dirty - allowed: raise RuntimeError('Checkout isolado contém alterações inesperadas.')
             current = git('show', job['source'] + ':distribution/version.txt', cwd=work)
-            published = public_json('/latest.json?auto-release=' + str(time.time_ns()))['version']
+            published = state.get('last_success', {}).get('version', '0.0.0')
             if version(current) < version(published): raise RuntimeError('A versão local é anterior à publicada.')
             if version(current) == version(published):
                 parts = list(version(current)); parts[-1] += 1
@@ -254,33 +252,20 @@ def publish(state):
     if (manifest.get('version'), manifest.get('build'), manifest.get('commit')) != (job['version'], job['build'], job['commit'][:7]):
         raise RuntimeError('O manifesto público não corresponde à release.')
     for item in manifest['artifacts'].values():
-        run('curl', '-4', '-fsSIL', '--connect-timeout', '15', '--max-time', '60', '-o', '/dev/null', item['url'])
-    for name in ('server', 'client'):
-        feed = run('curl', '-4', '-fsSL', '--max-time', '60', BASE + '/updates/' + name + '/appcast.xml?auto-release=' + str(time.time_ns()), capture=True).stdout
-        if f'sparkle:version="{job["build"]}"' not in feed: raise RuntimeError('Feed do ' + name + ' não corresponde à release.')
+        path = LOCAL / item['url'].removeprefix('/bjorn-releases/')
+        if not path.is_file() or path.stat().st_size != item['size']:
+            raise RuntimeError('Artefato local ausente ou incompleto: ' + str(path))
     job['phase'] = 'mac'; save(state)
 
 
 def mobile(state):
     job = state['pending']; work = pathlib.Path(job['work'])
-    flight = STATE_DIR / 'testflight.json'
-    try: uploaded = json.loads(flight.read_text()).get('lastUpload', {})
-    except (OSError, ValueError): uploaded = {}
-    if uploaded.get('version') != job['version'] or uploaded.get('commit') != job['commit'][:7]:
-        result = run(sys.executable, 'distribution/testflight.py', '--upload', cwd=work, check=False)
-        try: uploaded = json.loads(flight.read_text()).get('lastUpload', {})
-        except (OSError, ValueError): uploaded = {}
-        if result.returncode and (uploaded.get('version') != job['version'] or uploaded.get('commit') != job['commit'][:7]):
-            raise RuntimeError('Envio ao TestFlight interno falhou; será tentado novamente.')
-        if uploaded.get('version') != job['version'] or uploaded.get('commit') != job['commit'][:7]:
-            raise RuntimeError('Envio ao TestFlight ainda não foi confirmado.')
+    result = run(sys.executable, 'distribution/testflight.py', '--refresh-device', cwd=work, check=False)
     phone = HOME / 'Library/Application Support/Bjorn Mobile/registered-installation.json'
     try: registered = json.loads(phone.read_text())
     except (OSError, ValueError): registered = {}
-    if registered.get('superseded'):
-        job['iphone'] = 'instalação substituída; atualização direta desativada'
-    else:
-        job['iphone'] = 'instalado' if registered.get('version') == job['version'] and int(registered.get('build', 0)) >= int(uploaded['build']) else 'aguardando conexão; verificação horária ativa'
+    job['iphone'] = 'instalado' if registered.get('version') == job['version'] and int(registered.get('build', 0)) >= job['build'] else 'aguardando iPhone; renovação local ativa'
+    if result.returncode: print('iPhone indisponível; renovação local tentará novamente.', flush=True)
     job['phase'] = 'done'; save(state)
 
 
@@ -300,7 +285,7 @@ def process(state):
         state.pop('pending'); state.pop('error', None); state.pop('retry_after', None); state.pop('failures', None)
         save(state)
         print('Release concluída:', state['last_success'], flush=True)
-        notify('Release publicada. Confira o estado das instalações no Bjorn.')
+        notify('Release local preparada. Confira o estado das instalações no Bjorn.')
     return True
 
 

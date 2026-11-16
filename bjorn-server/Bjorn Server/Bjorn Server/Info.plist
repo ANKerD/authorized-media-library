@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-    <key>SUFeedURL</key><string>https://storage.googleapis.com/bjorn-app-ankerd-downloads/updates/server/appcast.xml</string>
     <key>SUPublicEDKey</key><string>+oIf2IhCerlJdCEOWHVWnN2XdwndFfJf0pffXAuC7XY=</string>
-    <key>SUEnableAutomaticChecks</key><true/>
-    <key>SUAutomaticallyUpdate</key><true/>
     <key>SUVerifyUpdateBeforeExtraction</key><true/>
 <key>CFBundleDevelopmentRegion</key><string>en</string><key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string><key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string><key>CFBundleInfoDictionaryVersion</key><string>6.0</string><key>CFBundleName</key><string>$(PRODUCT_NAME)</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string><key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string><key>LSMinimumSystemVersion</key><string>26.0</string>
 <key>NSDownloadsFolderUsageDescription</key><string>O Bjorn Server precisa ler, salvar e organizar a biblioteca na pasta Downloads, inclusive em segundo plano.</string>

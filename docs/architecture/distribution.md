@@ -1,62 +1,13 @@
-# Distribuição e atualizações
+# Distribuição local
 
 [Visão geral](README.md)
 
-Os scripts deste Mac compilam os aplicativos. O projeto GCP `bjorn-app-ankerd` hospeda arquivos estáticos no bucket `bjorn-app-ankerd-downloads`. A página lê `latest.json` e apresenta os instaladores. Não há servidor web permanente para essa página.
+Os artefatos são compilados e assinados no Mac e gravados no diretório local de releases, fora da biblioteca. O Bjorn Server oferece os arquivos em `/bjorn-releases/` pela rede local ou Tailscale; não há bucket ou servidor GCP no caminho.
 
-```mermaid
-flowchart LR
-    Source["Commits enviados na main"] --> Auto["LaunchAgent: auto-release.py"]
-    Auto --> Release["release.py em checkout isolado"]
-    Auto --> Mac["Instalações Mac"]
-    Auto --> Weekly["testflight.py: envio interno"]
-    Release --> Binaries["Binários versionados"]
-    Binaries --> GCP["GCP Storage"]
-    GCP --> Feeds["Página, manifesto e feeds"]
-    Feeds --> Clients["Clientes e servidor Mac"]
-    Launch["LaunchAgent: verificação horária"] --> Weekly["testflight.py: prazo de sete dias"]
-    Source --> Weekly
-    Key["Chave API local fora do Git"] --> Weekly
-    Weekly --> Apple["Upload interno à Apple"]
-    Apple --> Processing["Processamento"]
-    Processing --> Group["TestFlight: grupo interno Equipe"]
-    Group --> Device["Atualização no aparelho"]
-```
+[release.py](../../distribution/release.py) gera os DMGs Mac, AppImage, APK Fire TV, extensão Chrome, código-fonte e archive iOS. Os artefatos versionados são preservados por hash e o manifesto só é atualizado após a cópia. [auto-release.py](../../distribution/auto-release.py) acompanha commits enviados à branch principal, prepara os artefatos e instala os apps Mac quando as tarefas do servidor permitem. O iPhone registrado é atualizado diretamente quando acessível, com validação de assinatura e verificação do inventário offline.
 
-## Release automática neste Mac
+A página local usa URLs relativas. Em outro aparelho, abra `http://NOME-DO-SERVIDOR:8081/bjorn-releases/index.html` na LAN ou pelo MagicDNS do Tailscale. O servidor precisa estar ligado. Não exponha a porta à internet.
 
-[auto-release.py](../../distribution/auto-release.py) instala um LaunchAgent da sessão que verifica a cada minuto commits de aplicativos já enviados à `main`. Ele mantém o commit processado e a etapa pendente em estado local; cria um checkout isolado, incrementa a versão quando necessário e envia o commit de versão antes de chamar `release.py`. Uma trava impede workers simultâneos e outra protege a publicação manual. A verificação usa o manifesto público como ponto inicial e não publica arquivos não commitados.
+Os clientes distribuídos anteriormente consultavam feeds no GCP; novos builds não fazem essas consultas. A verificação automática de atualizações no Deck e Fire TV e o menu Sparkle dos apps Mac foram desativados enquanto não há descoberta de feeds locais por cliente. Os instaladores permanecem disponíveis manualmente na página local. A instalação automática no Mac responsável e no iPhone registrado depende do serviço local de release e das credenciais Apple.
 
-Após a publicação e verificação dos links e feeds, instala os DMGs assinados no Mac. O Server aguarda tarefas de conversão e download terminarem antes de reiniciar; o Desktop é encerrado e reaberto para instalar. O upload iOS é somente para TestFlight interno. A instalação direta usa o iPhone registrado e a verificação de identidade, perfil e arquivos offline; se ele estiver indisponível, o job horário existente tenta novamente. O serviço requer sessão iniciada, Mac ativo, rede e credenciais válidas. Falhas ficam no estado e no log locais, com nova tentativa progressiva. Um checkout divergente ou conflito de versão é preservado e bloqueia a etapa até ser corrigido.
-
-## Artefatos e identidade
-
-[release.py](../../distribution/release.py) compila DMGs Mac, AppImage Deck, APK Fire TV, ZIP Chrome, snapshot do código-fonte e um archive iOS sem assinatura de distribuição. Publica artefatos versionados antes dos feeds e da página. O snapshot é um `git archive` sem metadados Git; `source.json` aponta para o ZIP sob licença MIT. Arquivos publicados em caminhos imutáveis só podem ser reutilizados com bytes idênticos.
-
-O projeto e o bucket de releases estão definidos no script. A conta GCP e o ID de faturamento ficam no arquivo local `~/Library/Application Support/Bjorn Releases/release-config.json`; o modelo versionado não contém dados de conta.
-
-[package-mac.sh](../../distribution/package-mac.sh) embute o runtime do servidor e assina com Developer ID estável. Configurações, bookmarks e mídias ficam fora do bundle. Preservar bundle IDs, equipe, grupos de Keychain e chaves de atualização é necessário para manter a identidade das instalações.
-
-| Plataforma | Mecanismo | Limitação |
-|---|---|---|
-| Mac cliente e servidor | Sparkle e feeds separados, assinados com Ed25519 | A notarização ainda não está configurada |
-| Deck | electron-updater e feed AppImage | A versão semântica precisa aumentar |
-| Fire TV | Manifesto, SHA-256 e instalador Android | Exige confirmação; o keystore precisa ser preservado |
-| Chrome | ZIP | Atualização manual |
-| iOS | TestFlight interno | Upload, processamento e instalação são etapas distintas |
-
-## Publicação semanal do iOS
-
-[install-testflight-cron.sh](../../distribution/install-testflight-cron.sh) registra um LaunchAgent local. Executa no login e a cada hora. [testflight.py](../../distribution/testflight.py) publica quando passam sete dias desde o último upload aceito, com trava de execução e reserva crescente de build. Usa o checkout existente, sem `git pull` automático.
-
-O export exige `testFlightInternalTestingOnly=true`. O fluxo não cria grupos externos nem submete à revisão beta externa. TestFlight interno ainda envia o binário à Apple.
-
-[testflight_auth.py](../../distribution/testflight_auth.py) carrega uma chave de API fora do repositório e passa as credenciais ao `xcodebuild`, tanto no archive quanto no envio. O arquivo local de configuração fica em `Application Support/Bjorn Releases/app-store-connect.json`. A chave privada deve ter permissão `600`.
-
-A autenticação sem interface exige acesso à API na conta Apple e uma chave válida instalada neste Mac. A validação precisa comprovar um envio no contexto do LaunchAgent com o Xcode fechado. Uma compilação concluída não comprova autenticação.
-
-O script registra `UPLOAD_ACCEPTED` após sucesso do envio. Ainda não confirma automaticamente todo o processamento, a disponibilidade no grupo e a instalação no aparelho. A distribuição precisa do Mac disponível, sessão iniciada, internet e credenciais válidas.
-
-[renew-registered-iphone.py](../../distribution/renew-registered-iphone.py) trata separadamente a renovação Ad Hoc da instalação registrada. Confere identidade, validade e inventário dos downloads. Precisa alcançar o aparelho e não substitui uma instalação diferente da registrada. Uma falha anterior no upload interrompe essa execução antes da renovação.
-
-Guias operacionais: [release](../../distribution/RELEASE.txt) e [TestFlight interno](../../distribution/testflight/LEIA-ME.txt). Credenciais, logs e metadados locais de execução não pertencem à documentação versionada.
+O Tailscale pode usar relay quando não estabelece conexão direta; esta implementação não bloqueia conexões retransmitidas. O acesso à API e aos instaladores depende das regras da rede e do Tailscale, pois a API não autentica usuários individualmente. O app Android para celular ainda não existe.

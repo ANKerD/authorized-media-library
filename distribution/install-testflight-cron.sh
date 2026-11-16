@@ -20,7 +20,7 @@ agent = pathlib.Path.home() / 'Library/LaunchAgents/com.andisodantas.bjorn-testf
 agent.parent.mkdir(parents=True, exist_ok=True)
 agent.write_bytes(plistlib.dumps({
     'Label': 'com.andisodantas.bjorn-testflight-renewal',
-    'ProgramArguments': ['/usr/bin/python3', str(root / 'distribution/testflight.py'), '--scheduled'],
+    'ProgramArguments': ['/usr/bin/python3', str(root / 'distribution/renew-registered-iphone.py')],
     'WorkingDirectory': str(root),
     'EnvironmentVariables': {'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'DEVELOPER_DIR': '/Applications/Xcode.app/Contents/Developer'},
     'RunAtLoad': True,
@@ -33,5 +33,5 @@ domain = 'gui/' + str(os.getuid())
 subprocess.run(['launchctl', 'bootout', domain, str(agent)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 subprocess.run(['launchctl', 'bootstrap', domain, str(agent)], check=True)
 print('Installed:', agent)
-print('Checks hourly and after login; uploads when seven days have elapsed.')
+print('Verifica a renovação local do iPhone a cada hora; não envia ao TestFlight.')
 PY

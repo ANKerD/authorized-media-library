@@ -21,12 +21,6 @@
       "icon": "../ios/Bjorn Client/Bjorn Client/Assets.xcassets/AppIcon.appiconset/bjorn-viking.png",
       "category": "AudioVideo"
     },
-    "publish": [
-      {
-        "provider": "generic",
-        "url": "https://storage.googleapis.com/bjorn-app-ankerd-downloads/updates/deck/"
-      }
-    ],
     "artifactName": "Bjorn-Deck-${version}-${arch}.${ext}"
   },
   "devDependencies": {

@@ -1,21 +1,8 @@
-Release automática neste Mac: python3 distribution/auto-release.py install
-Depois de commitar e enviar à main uma alteração de aplicativo, o LaunchAgent detecta o commit e publica em segundo plano. Para iniciar a verificação imediatamente, use python3 distribution/auto-release.py wake; para consultar, use python3 distribution/auto-release.py status; para tentar uma falha de novo, use python3 distribution/auto-release.py retry.
-Estado: ~/Library/Application Support/Bjorn Releases/auto-release.json. Log: ~/Library/Logs/Bjorn Releases/auto-release.log. O serviço mantém trabalho não commitado fora da release, usa checkout isolado e aguarda conversões e downloads antes de reiniciar o Server. O Desktop é reaberto para instalar a versão.
+Releases Bjorn locais
 
-Bjorn release
+O serviço local prepara e assina os aplicativos em segundo plano. Os artefatos ficam em Application Support/Bjorn Releases/local e são acessíveis pelo Bjorn Server em /bjorn-releases/index.html, na LAN ou no Tailscale.
 
-Página: https://storage.googleapis.com/bjorn-app-ankerd-downloads/index.html
-Projeto: bjorn-app-ankerd. Bucket: bjorn-app-ankerd-downloads (Standard, us-central1).
-A publicação usa a conta e o faturamento definidos em `~/Library/Application Support/Bjorn Releases/release-config.json`, fora do repositório. O script confere o faturamento antes de enviar arquivos. Não há backend da página.
+Para acompanhar: python3 distribution/auto-release.py status
+Para solicitar verificação: python3 distribution/auto-release.py wake
 
-A skill bjorn-release está em distribution/bjorn-release/SKILL.md, vinculada a ~/.codex/skills/bjorn-release neste Mac.
-Como alternativa manual, aumente distribution/version.txt e a versão de steamdeck/package.json/package-lock.json, faça commit das alterações e execute python3 distribution/release.py --publish.
-Os binários são enviados antes dos appcasts e do manifesto. --skip-build serve somente para retomar a mesma versão/HEAD validada; os caminhos de release são imutáveis.
-
-A chave privada Sparkle fica apenas no Keychain (conta Bjorn-releases); a chave pública está nos plists. Preserve o Keychain e a chave de assinatura APK. Sem eles, interrompa a release em vez de gerar identidades novas.
-
-Cada release inclui `Bjorn-Source.zip`, criado com `git archive` do commit publicado, e atualiza `source.json` antes da página. O snapshot não contém histórico Git nem arquivos locais ignorados.
-
-O archive iOS sem assinatura permanece local; só TestFlight/App Store permitem a distribuição normal para amigos. Chrome ZIP não possui auto-update; o canal oficial no Mac/Windows é a Chrome Web Store. Nenhuma dessas duas lojas foi publicada por este script.
-
-A publicação pode cobrar armazenamento, operações e saída além da faixa gratuita do Google Cloud Storage. Consulte https://cloud.google.com/storage/pricing. Feeds têm cache de cinco minutos e os clientes verificam diariamente.
+O Mac servidor precisa estar ligado. As atualizações automáticas do Deck e Fire TV e o menu de atualização Sparkle estão desativados; baixe a nova versão na página local. O iPhone registrado depende de uma assinatura Apple válida e conexão ao Mac. Não exponha a porta 8081 à internet.

@@ -296,6 +296,13 @@ def create_app(settings: Settings) -> FastAPI:
     def owner(owner_id):
         if owner_id != node_id: raise HTTPException(403, "owner does not match this server")
 
+    @app.get('/bjorn-releases/{relative:path}')
+    def release_file(relative: str):
+        root = (Path.home() / 'Library/Application Support/Bjorn Releases/local').resolve()
+        target = (root / relative).resolve()
+        if not target.is_relative_to(root) or not target.is_file(): raise HTTPException(404, 'Arquivo não encontrado')
+        return FileResponse(target, headers={'Cache-Control': 'no-cache'})
+
     class YouTubeImport(BaseModel):
         id: UUID = Field(default_factory=uuid4)
         url: str = Field(max_length=2048)

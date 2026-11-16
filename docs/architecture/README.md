@@ -4,7 +4,7 @@ O Bjorn reúne bibliotecas de servidores independentes e mantém downloads nos c
 
 No macOS, fechar a janela do Bjorn Server encerra a interface; o daemon iniciado pelo LaunchAgent continua em segundo plano. Abrir o aplicativo inicia novamente a janela.
 
-Os clientes acessam o servidor diretamente pela rede local ou pelo Tailscale. O GCP hospeda a distribuição dos aplicativos e não participa do streaming. O antigo backend Cloud Run e Firebase não fazem parte do runtime atual.
+Os clientes acessam o servidor diretamente pela rede local ou pelo Tailscale. A distribuição local dos aplicativos é servida pelo próprio Bjorn Server. O antigo backend Cloud Run e Firebase não fazem parte do runtime atual.
 
 ```mermaid
 flowchart TB
@@ -18,12 +18,12 @@ flowchart TB
     Apple --> Cache["Arquivos locais em cada cliente"]
     Deck --> Cache
     TV --> Cache
-    Release["Scripts de publicação neste Mac"] --> GCP["GCP Storage: instaladores e feeds"]
-    Release --> TF["TestFlight interno"]
-    GCP -.-> Apple
-    GCP -.-> Deck
-    GCP -.-> TV
-    GCP -.-> Chrome
+    Release["Scripts de publicação neste Mac"] --> Local["Bjorn Server: instaladores locais"]
+    Release --> Phone["Instalação direta no iPhone registrado"]
+    Local -.-> Apple
+    Local -.-> Deck
+    Local -.-> TV
+    Local -.-> Chrome
     TF -.-> Apple
 ```
 

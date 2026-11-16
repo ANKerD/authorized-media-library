@@ -2,7 +2,7 @@
 
 [Visão geral](README.md)
 
-Os dois projetos compartilham SwiftUI, catálogo, downloads e reprodução. O Desktop tem um entry point próprio para Sparkle. AVPlayer executa a reprodução; um observador próprio acompanha seu estado e taxa para manter os controles sincronizados, inclusive após ações nos controles nativos. A interface organiza Biblioteca, Player e Configurações.
+Os dois projetos compartilham SwiftUI, catálogo, downloads e reprodução. O Desktop tem um entry point próprio. AVPlayer executa a reprodução; um observador próprio acompanha seu estado e taxa para manter os controles sincronizados, inclusive após ações nos controles nativos. A interface organiza Biblioteca, Player e Configurações.
 
 ```mermaid
 flowchart LR
@@ -26,7 +26,7 @@ Miniaturas de vídeos locais são extraídas no dispositivo; vídeos transmitido
 - [ContentView.swift](../../ios/Bjorn%20Client/Bjorn%20Client/ContentView.swift) reúne navegação, pesquisa, configurações, fila e controles de reprodução.
 - [MediaCache.swift](../../ios/Bjorn%20Client/Bjorn%20Client/MediaCache.swift) reúne descoberta, rotas, catálogos, downloads, progresso e patches de legendas.
 - [SubtitleSupport.swift](../../ios/Bjorn%20Client/Bjorn%20Client/SubtitleSupport.swift) contém o formulário de geração e o HTML de tradução visual.
-- [BjornDesktopApp.swift](../../ios/Bjorn%20Desktop/Bjorn%20Desktop/BjornDesktopApp.swift) inicializa o cliente macOS e Sparkle.
+- [BjornDesktopApp.swift](../../ios/Bjorn%20Desktop/Bjorn%20Desktop/BjornDesktopApp.swift) inicializa o cliente macOS.
 
 `ContentView` e `MediaCache` concentram responsabilidades de vários fluxos. A implementação ainda não separa completamente interface, reprodução e sincronização.
 

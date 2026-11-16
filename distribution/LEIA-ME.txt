@@ -30,10 +30,10 @@ PARA ACESSAR FORA DE CASA
 Abra o guia abaixo e siga “Acessar o servidor de um amigo, fora da sua casa”.
 
 GUIA COM TODOS OS PASSOS E DOWNLOADS
-https://storage.googleapis.com/bjorn-app-ankerd-downloads/index.html#instalar
+http://NOME-DO-SERVIDOR:8081/bjorn-releases/index.html#instalar
 
 ATUALIZAÇÕES
-O app procura atualizações automaticamente e pode instalá-las quando você o fecha.
+Baixe a versão disponível na página local para atualizar manualmente.
 O instalador substitui o app em /Applications, sem criar uma segunda cópia.
 Feche a interface do app antes de executar o instalador. Não desinstale nem apague os dados.
 A autorização da pasta da biblioteca é salva fora do app. Ao migrar uma versão
@@ -41,6 +41,6 @@ antiga sem assinatura Developer ID, o macOS pode pedir autorização uma única 
 Seus arquivos e a configuração da biblioteca são mantidos.
 
 IPHONE E OUTROS APARELHOS
-O arquivo do Mac não instala no iPhone. O iOS usa somente TestFlight interno
-para desenvolvedores autorizados no App Store Connect. Não há convite público.
+O arquivo do Mac não instala no iPhone. O Mac atualiza diretamente o iPhone
+registrado quando ele estiver acessível e a assinatura Apple for válida.
 Veja os passos para Steam Deck, Fire TV e Chrome no guia acima.

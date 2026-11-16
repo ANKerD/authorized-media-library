@@ -2,10 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>SUFeedURL</key><string>https://storage.googleapis.com/bjorn-app-ankerd-downloads/updates/client/appcast.xml</string>
     <key>SUPublicEDKey</key><string>+oIf2IhCerlJdCEOWHVWnN2XdwndFfJf0pffXAuC7XY=</string>
-    <key>SUEnableAutomaticChecks</key><true/>
-    <key>SUAutomaticallyUpdate</key><true/>
     <key>SUVerifyUpdateBeforeExtraction</key><true/>
 
 	<key>BjornCommit</key>
