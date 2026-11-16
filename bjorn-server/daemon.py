@@ -332,7 +332,7 @@ class BjornDaemon:
         subtitles = ordered_subtitles
         if not videos and not audios: return
         video_ok = all((s["codec_name"] == "h264" and s.get("pix_fmt") == "yuv420p") or (s["codec_name"] == "hevc" and s.get("pix_fmt") in {"yuv420p", "yuv420p10le"}) for s in videos)
-        audio_ok = all(s["codec_name"] == "aac" for s in audios)
+        audio_ok = all(s["codec_name"] == "aac" and (s.get("channels") != 6 or s.get("channel_layout") == "5.1") for s in audios)
         fast_start = True
         if source.suffix.lower() in {".mp4", ".m4v", ".mov", ".m4a"}:
             fast_start = False
@@ -371,7 +371,10 @@ class BjornDaemon:
             for i, stream in enumerate(audios):
                 command += ["-map", f"0:{stream['index']}", f"-disposition:a:{i}", "+default" if i == 0 else "-default"]
             command += ["-c:a", "copy" if audio_ok else "aac"]
-            if not audio_ok: command += ["-b:a", "192k"]
+            if not audio_ok:
+                command += ["-b:a", "192k"]
+                for i, stream in enumerate(audios):
+                    if stream.get("channels") == 6: command += [f"-channel_layout:a:{i}", "5.1"]
             for i, stream in enumerate(subtitles):
                 command += ["-map", f"0:{stream['index']}", f"-disposition:s:{i}", "+default" if i == 0 else "-default"]
             if subtitles: command += ["-c:s", "mov_text"]
