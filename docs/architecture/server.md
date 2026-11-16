@@ -50,6 +50,8 @@ Miniaturas de vídeo são geradas sob demanda com FFmpeg e guardadas em `.bjorn-
 
 Na primeira execução após a atualização do extrator, itens visíveis que falharam com pedido de recarga ou verificação de robô são devolvidos à fila uma única vez. Eles seguem as regras existentes de Wi-Fi, rede tarifada e pausa; uma nova falha permanece visível para o usuário.
 
+A ação “Tentar todas novamente” reenfileira de uma vez as consultas de playlists e os itens com link que falharam. Itens ocultos, em andamento e concluídos não são alterados; a ação não autoriza uso de rede tarifada nem retoma playlists pausadas.
+
 Links de áudio e vídeo enviados pela interface entram em uma fila persistente. O servidor consulta os itens e baixa cada um automaticamente em rede não tarifada e sem restrições. Em rede tarifada ou restrita, a consulta do link exige confirmação e cada item exige autorização própria; uma mudança de rede pausa os downloads não autorizados. A fila sobrevive a reinícios e preserva arquivos existentes. Uma playlist colocada em pausa administrativa mantém a liberação individual e oferece retomada dos downloads automáticos pela interface.
 
 Quando o download falha, LM Studio pode escolher entre URLs de mídia extraídas de uma quantidade limitada do HTML. O fallback não executa código proposto pelo modelo e não garante suporte a qualquer site.

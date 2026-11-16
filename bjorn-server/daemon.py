@@ -519,6 +519,12 @@ class BjornDaemon:
             elif allow_metered and self.playlist_current and network_blocked() and not self.playlist_allow_current:
                 self.playlist_preempt.set()
 
+    def retry_failed_playlists(self):
+        with self.lock, sync_database(self.root_path()) as db:
+            items = db.execute("UPDATE playlist_items SET state='queued',progress=0,approved=0,error='' WHERE state='failed' AND dismissed=0 AND url != ''").rowcount
+            jobs = db.execute("UPDATE playlist_jobs SET state='listing',approved=0,error='' WHERE state='failed'").rowcount
+        return {'items': items, 'playlists': jobs}
+
     def approve_playlist_listing(self, job_id, allow_metered):
         with self.lock, sync_database(self.root_path()) as db:
             changed = db.execute("UPDATE playlist_jobs SET approved=?,state='listing',error='' WHERE id=? AND state IN ('listing','failed')", (int(allow_metered), job_id)).rowcount
@@ -1365,6 +1371,11 @@ def enqueue_playlist(payload: DownloadInput):
     try:
         with daemon.lock: return {'id': daemon.enqueue_playlist(payload)}
     except ValueError as error: raise HTTPException(422, str(error))
+
+
+@app.post('/api/admin/playlist-queue/retry-failed')
+def retry_failed_playlists():
+    return daemon.retry_failed_playlists()
 
 
 @app.post('/api/admin/playlist-queue/{job_id}/{index}/download')

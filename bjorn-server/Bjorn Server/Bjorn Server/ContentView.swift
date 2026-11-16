@@ -366,6 +366,12 @@ private final class ServerModel: ObservableObject {
         }
     }
 
+    func retryFailedPlaylists() async {
+        await work("Reenfileirando itens com falha…") {
+            let _: [String: Int] = try await request("playlist-queue/retry-failed", method: "POST")
+        }
+    }
+
     func resumePlaylist(_ jobID: String) async {
         await work("Atualizando a fila…") {
             let _: [String: Bool] = try await request("playlist-queue/\(jobID)/resume", method: "POST")
@@ -769,7 +775,15 @@ struct ContentView: View {
 
             if !model.playlistQueue.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Fila de playlists").font(.headline)
+                    HStack {
+                        Text("Fila de playlists").font(.headline)
+                        Spacer()
+                        if model.playlistQueue.contains(where: { $0.state == "failed" || $0.items.contains { $0.state == "failed" && $0.retryable == 1 } }) {
+                            Button("Tentar todas novamente") { Task { await model.retryFailedPlaylists() } }
+                                .disabled(model.isWorking)
+                                .help("Reenfileira itens e consultas com falha; aguarda Wi‑Fi em redes tarifadas e respeita playlists pausadas.")
+                        }
+                    }
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 12) {
                             ForEach(model.playlistQueue) { job in
