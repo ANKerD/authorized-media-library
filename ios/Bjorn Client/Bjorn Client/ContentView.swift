@@ -1970,7 +1970,7 @@ struct ContentView: View {
             .buttonStyle(.plain)
             .disabled(isUnavailable || (!item.isReady && !isDownloaded))
             .accessibilityLabel(isPlaying ? "Pausar ou retomar \(item.title)" : isReaderDocument(item) ? "Abrir \(item.title)" : "Reproduzir \(item.title)")
-            .accessibilityValue(isDownloaded ? (item.missingFromServer == true ? "Baixado, não está mais no servidor" : "Baixado") : !item.isReady ? (item.processing_state == "failed" ? "Falha no preparo" : item.processing_state == "processing" ? "Preparando" : "Aguardando preparo") : isUnavailable ? "Indisponível" : download.state == .downloading ? "Baixando" : download.state == .queued ? "Na fila de download" : download.state == .failed ? "Falha no download" : "Streaming")
+            .accessibilityValue(item.processing_state == "failed" ? "Falha no preparo. \(item.processing_error ?? "Causa não registrada. Consulte o Server.")" : isDownloaded ? (item.missingFromServer == true ? "Baixado, não está mais no servidor" : "Baixado") : !item.isReady ? (item.processing_state == "processing" ? "Preparando" : "Aguardando preparo") : isUnavailable ? "Indisponível" : download.state == .downloading ? "Baixando" : download.state == .queued ? "Na fila de download" : download.state == .failed ? "Falha no download" : "Streaming")
         }
         .listRowInsets(EdgeInsets())
         .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
@@ -2102,7 +2102,7 @@ struct ContentView: View {
                     Label(item.missingFromServer == true ? "Baixado · não está mais no servidor" : "Baixado", systemImage: BjornGlyph.completed)
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                if !item.isReady && !isDownloaded {
+                if !item.isReady && (!isDownloaded || item.processing_state == "failed") {
                     HStack(spacing: 5) {
                         if item.processing_state == "processing" {
                             ProgressView().controlSize(.mini)
@@ -2113,6 +2113,16 @@ struct ContentView: View {
                     }
                     .font(.caption)
                     .foregroundStyle(item.processing_state == "failed" ? .red : .secondary)
+                    if item.processing_state == "failed" {
+                        Text(item.processing_error ?? "Causa não registrada. Consulte o Server.")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let retryable = item.processing_retryable {
+                            Text(retryable ? "Pode ser tentado novamente." : "Corrija a causa antes de tentar novamente.")
+                                .font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 } else if item.isAvailable == false && !isDownloaded {
                     Text("Indisponível")
                         .font(.caption)

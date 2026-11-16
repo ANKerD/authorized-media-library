@@ -1,4 +1,5 @@
 import json
+import errno
 import sqlite3
 import hashlib
 import os
@@ -30,6 +31,17 @@ PYTHON = str(SERVER_DIR / ".venv" / "bin" / "python") if (SERVER_DIR / ".venv" /
 CONFIG_PATH = Path.home() / "Library" / "Application Support" / "Bjorn Server" / "settings.json"
 YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}
 CLASSICAL_TOP_100_URL = "https://www.youtube.com/watch?v=-d-h5ZsJNbA"
+
+
+def processing_problem(error):
+    detail = str(error).lower()
+    if any(text in detail for text in ("corrupt decoded frame", "error while decoding", "invalid data found when processing input")):
+        return {"message": "O vídeo contém dados inválidos. Obtenha outra cópia do arquivo.", "retryable": False}
+    if "no space left on device" in detail or isinstance(error, OSError) and error.errno == errno.ENOSPC:
+        return {"message": "O servidor está sem espaço. Libere espaço antes de tentar novamente.", "retryable": False}
+    if isinstance(error, (TimeoutError, subprocess.TimeoutExpired)) or isinstance(error, OSError) and error.errno in (errno.EAGAIN, errno.EBUSY, errno.EINTR):
+        return {"message": "O preparo foi interrompido temporariamente. Tente novamente.", "retryable": True}
+    return {"message": "Não foi possível identificar a causa. Consulte o registro do Server.", "retryable": None}
 
 
 class ConfigInput(BaseModel):
@@ -287,7 +299,7 @@ class BjornDaemon:
                         media_processing(root, result or source, "ready", version=PROCESSING_VERSION)
                         self.library_revision += 1
                 except Exception as error:
-                    if source.exists() and not was_ready: media_processing(root, source, "failed")
+                    if source.exists() and not was_ready: media_processing(root, source, "failed", problem=processing_problem(error))
                     if was_ready: seen[source] = (signature, time.monotonic() + 290, False)
                     self.conversion_status = f"Conversão de {source.name} falhou: {error}. Original preservado."
                     print(self.conversion_status, file=sys.stderr, flush=True)

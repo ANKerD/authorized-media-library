@@ -183,8 +183,8 @@ PROCESSING_EXTENSIONS = {".mkv", ".avi", ".webm", ".flv", ".wmv", ".mpg", ".mpeg
 PROCESSING_VERSION = 1
 
 
-def media_processing(root: Path, path: Path, state=None, *, version=None, details=False):
-    if path.suffix.lower() not in PROCESSING_EXTENSIONS: return "ready"
+def media_processing(root: Path, path: Path, state=None, *, version=None, details=False, problem=None):
+    if path.suffix.lower() not in PROCESSING_EXTENSIONS: return {} if details else "ready"
     stat = path.stat()
     signature = [stat.st_size, stat.st_mtime_ns, stat.st_ino]
     record = root / ".bjorn-processing" / (sha256(str(path.relative_to(root)).encode()).hexdigest() + ".json")
@@ -195,7 +195,7 @@ def media_processing(root: Path, path: Path, state=None, *, version=None, detail
     if state is not None:
         record.parent.mkdir(exist_ok=True)
         temporary = record.with_suffix(".tmp")
-        temporary.write_text(json.dumps({"signature": signature, "state": state, "version": version if version is not None else value.get("version", 0)}))
+        temporary.write_text(json.dumps({"signature": signature, "state": state, "version": version if version is not None else value.get("version", 0), **({"problem": problem} if problem else {})}))
         temporary.replace(record)
         return state
     return value if details else value.get("state", "pending")
@@ -547,7 +547,11 @@ def create_app(settings: Settings) -> FastAPI:
             media.append({"id": identities[path], "server_id": node_id, "title": path.stem, "content_type": content_type, "folder_id": folder_id, "folder": str(folder), "sort_key": str(relative), "size": stat.st_size, "revision": f'{stat.st_ino}:{stat.st_size}:{stat.st_mtime_ns}', "path": path, "hidden": path.stem == "__thumb__" and content_type.startswith("image/")})
         from subtitles import visual_languages
         for item in media:
-            item["processing_state"] = media_processing(settings.root, item["path"])
+            processing = media_processing(settings.root, item["path"], details=True)
+            item["processing_state"] = processing.get("state", "pending") if item['path'].suffix.lower() in PROCESSING_EXTENSIONS else "ready"
+            if item["processing_state"] == "failed" and isinstance(processing.get("problem"), dict):
+                item["processing_error"] = processing["problem"].get("message")
+                item["processing_retryable"] = processing["problem"].get("retryable")
             if item['content_type'].startswith('video/'):
                 item['visual_languages'] = visual_languages(item['path'])
         thumbnails = {item["folder"]: item["id"] for item in media if item["hidden"]}

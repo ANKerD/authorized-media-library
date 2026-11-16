@@ -16,6 +16,8 @@ struct MediaItem: Codable, Identifiable {
     var isAvailable: Bool?
     var missingFromServer: Bool? = nil
     var processing_state: String? = nil
+    var processing_error: String? = nil
+    var processing_retryable: Bool? = nil
     var revision: String? = nil
     var visual_languages: [String]? = nil
     var isReady: Bool { processing_state == nil || processing_state == "ready" }

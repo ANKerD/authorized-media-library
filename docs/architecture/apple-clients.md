@@ -23,6 +23,8 @@ No Desktop, o vídeo pode ocupar a área interna da janela sem acionar a tela ch
 
 Miniaturas de vídeos locais são extraídas no dispositivo; vídeos transmitidos usam a miniatura gerada pelo servidor, com a revisão do arquivo na URL.
 
+Quando o servidor informa uma falha de preparo, a biblioteca mostra a causa resumida e a recomendação de nova tentativa quando disponível. Falhas sem diagnóstico registrado são apresentadas como causa desconhecida.
+
 ## Responsabilidades
 
 - [ContentView.swift](../../ios/Bjorn%20Client/Bjorn%20Client/ContentView.swift) reúne navegação, pesquisa, configurações, fila e controles de reprodução.
