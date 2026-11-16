@@ -280,6 +280,8 @@ struct ContentView: View {
     @StateObject private var playbackPresentation = PlaybackPresentation()
     private var isPlaying: Bool { playbackPresentation.isPlaying }
     @State private var subtitleRequest: MediaItem?
+    @State private var subtitleSubmitted = false
+    @State private var showSubtitleConfirmation = false
     @State private var showVisualText = true
     private var visualSubtitleLanguage: String {
         preferredSubtitleLanguage.split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map { $0.lowercased() } ?? ""
@@ -319,7 +321,16 @@ struct ContentView: View {
                 installationIdentity = identity
             }
         }
-        .sheet(item: $subtitleRequest) { item in SubtitleRequestView(cache: cache, item: item) }
+        .sheet(item: $subtitleRequest, onDismiss: {
+            if subtitleSubmitted { subtitleSubmitted = false; showSubtitleConfirmation = true }
+        }) { item in
+            SubtitleRequestView(cache: cache, item: item) { subtitleSubmitted = true }
+        }
+        .alert("Pedido enviado", isPresented: $showSubtitleConfirmation) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text("A geração está na fila do servidor. Abra Gerar legenda com IA neste vídeo para acompanhar o estado.")
+        }
         .task(id: "\(playingItem?.id ?? "")|\(preferredSubtitleLanguage)|\(cache.connection)") {
             if let item = playingItem { _ = await cache.visualSubtitles(for: item, language: visualSubtitleLanguage) }
         }

@@ -98,9 +98,6 @@ def main():
         if options.publish: upload(feed,f'updates/{key}/appcast.xml')
     latest=OUT/'latest.json';latest.write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n')
     if options.publish:
-        # electron-updater resolves relative URLs from this directory.
-        upload(candidates['deck'],f'updates/deck/{candidates["deck"].name}')
-        upload(ROOT/'steamdeck/dist/latest-linux.yml','updates/deck/latest-linux.yml')
         source_json=OUT/'source.json';source_json.write_text(json.dumps(source_manifest,ensure_ascii=False,indent=2)+'\n')
         upload(source_json,'source.json')
         upload(latest,'latest.json')

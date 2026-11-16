@@ -61,6 +61,7 @@ private enum SubtitleTargetLanguage: String, CaseIterable, Identifiable {
 struct SubtitleRequestView: View {
     @ObservedObject var cache: MediaCache
     let item: MediaItem
+    var onSubmitted: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
     @State private var target = SubtitleTargetLanguage.portuguese
     @State private var customTarget = ""
@@ -127,6 +128,7 @@ struct SubtitleRequestView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(["queued", "processing", "completed"].contains(job.state) ? "Fechar" : "Cancelar") { dismiss() }
+                        .disabled(submitting)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(submitting ? "Enviando…" : "Gerar") {
@@ -134,13 +136,19 @@ struct SubtitleRequestView: View {
                         Task {
                             do {
                                 try await cache.requestSubtitles(for: item, target: requestedTarget, source: source, mode: mode)
-                                job = SubtitleJobStatus(state: "queued", task: "generate")
+                                onSubmitted()
+                                dismiss()
                             } catch { self.error = error.localizedDescription }
                             submitting = false
                         }
                     }
                     .disabled(submitting || requestedTarget.isEmpty || ["queued", "processing"].contains(job.state) || cache.connection == .offline)
                 }
+            }
+            .alert("Não foi possível solicitar a legenda", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+                Button("OK", role: .cancel) { error = nil }
+            } message: {
+                Text(error ?? "")
             }
             .task {
                 while !Task.isCancelled {
@@ -158,6 +166,7 @@ struct SubtitleRequestView: View {
                 }
             }
         }
+        .interactiveDismissDisabled(submitting)
         .tint(BjornDesign.accent)
         #if os(macOS)
         .formStyle(.grouped)
