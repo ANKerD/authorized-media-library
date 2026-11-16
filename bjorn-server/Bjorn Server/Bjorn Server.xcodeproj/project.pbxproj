@@ -6,6 +6,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		B10000000000000000000019 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000000B /* Assets.xcassets */; };
 		C9A100000000000000000003 = {isa = PBXBuildFile; productRef = C9A100000000000000000002; };
 		B10000000000000000000017 = {isa = PBXBuildFile; fileRef = B10000000000000000000009; };
 		B10000000000000000000018 = {isa = PBXBuildFile; fileRef = B1000000000000000000000A; };
@@ -18,6 +19,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		B1000000000000000000000B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Bjorn Server/Assets.xcassets"; sourceTree = SOURCE_ROOT; };
 		B10000000000000000000009 = {isa = PBXFileReference; lastKnownFileType = text.script.python; path = ../subtitles.py; sourceTree = SOURCE_ROOT; };
 		B1000000000000000000000A = {isa = PBXFileReference; lastKnownFileType = text; path = ../requirements-subtitles.txt; sourceTree = SOURCE_ROOT; };
 		B10000000000000000000001 /* BjornServerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Bjorn Server/BjornServerApp.swift"; sourceTree = SOURCE_ROOT; };
@@ -35,7 +37,7 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		B10000000000000000000031 = {isa = PBXGroup; children = (B10000000000000000000001 /* BjornServerApp.swift */, B10000000000000000000002 /* ContentView.swift */, B10000000000000000000003 /* daemon.py */, B10000000000000000000004 /* core.py */, B10000000000000000000005 /* requirements.txt */, B10000000000000000000006 /* install-daemon.sh */, B10000000000000000000007 /* Info.plist */, B10000000000000000000032 /* Products */); sourceTree = "<group>"; };
+		B10000000000000000000031 = {isa = PBXGroup; children = (B1000000000000000000000B /* Assets.xcassets */, B10000000000000000000001 /* BjornServerApp.swift */, B10000000000000000000002 /* ContentView.swift */, B10000000000000000000003 /* daemon.py */, B10000000000000000000004 /* core.py */, B10000000000000000000005 /* requirements.txt */, B10000000000000000000006 /* install-daemon.sh */, B10000000000000000000007 /* Info.plist */, B10000000000000000000032 /* Products */); sourceTree = "<group>"; };
 		B10000000000000000000032 /* Products */ = {isa = PBXGroup; children = (B10000000000000000000008 /* Bjorn Server.app */); name = Products; sourceTree = "<group>"; };
 /* End PBXGroup section */
 
@@ -48,7 +50,7 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
-		B10000000000000000000023 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (B10000000000000000000013 /* daemon.py in Resources */, B10000000000000000000014 /* core.py in Resources */, B10000000000000000000015 /* requirements.txt in Resources */, B10000000000000000000016 /* install-daemon.sh in Resources */, B10000000000000000000017, B10000000000000000000018); runOnlyForDeploymentPostprocessing = 0; };
+		B10000000000000000000023 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (B10000000000000000000019 /* Assets.xcassets in Resources */, B10000000000000000000013 /* daemon.py in Resources */, B10000000000000000000014 /* core.py in Resources */, B10000000000000000000015 /* requirements.txt in Resources */, B10000000000000000000016 /* install-daemon.sh in Resources */, B10000000000000000000017, B10000000000000000000018); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -58,8 +60,8 @@
 /* Begin XCBuildConfiguration section */
 		B10000000000000000000071 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = { CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; CODE_SIGN_STYLE = Automatic; DEBUG_INFORMATION_FORMAT = dwarf; MACOSX_DEPLOYMENT_TARGET = 14.0; SDKROOT = macosx; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)"; SWIFT_VERSION = 5.0; }; name = Debug; };
 		B10000000000000000000072 /* Release */ = {isa = XCBuildConfiguration; buildSettings = { CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; CODE_SIGN_STYLE = Automatic; MACOSX_DEPLOYMENT_TARGET = 14.0; SDKROOT = macosx; SWIFT_COMPILATION_MODE = wholemodule; SWIFT_VERSION = 5.0; }; name = Release; };
-		B10000000000000000000073 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = { CODE_SIGN_STYLE = Manual; CODE_SIGN_IDENTITY = "Apple Development"; DEVELOPMENT_TEAM = 5CPG4K9HB5; CURRENT_PROJECT_VERSION = 1; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = "Bjorn Server/Info.plist"; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks"; MACOSX_DEPLOYMENT_TARGET = 14.0; MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = "com.andisodantas.Bjorn-Server"; PRODUCT_NAME = "Bjorn Server"; SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor; }; name = Debug; };
-		B10000000000000000000074 /* Release */ = {isa = XCBuildConfiguration; buildSettings = { CODE_SIGN_STYLE = Manual; CODE_SIGN_IDENTITY = "Apple Development"; DEVELOPMENT_TEAM = 5CPG4K9HB5; CURRENT_PROJECT_VERSION = 1; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = "Bjorn Server/Info.plist"; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks"; MACOSX_DEPLOYMENT_TARGET = 14.0; MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = "com.andisodantas.Bjorn-Server"; PRODUCT_NAME = "Bjorn Server"; SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor; }; name = Release; };
+		B10000000000000000000073 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = { ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_STYLE = Manual; CODE_SIGN_IDENTITY = "Apple Development"; DEVELOPMENT_TEAM = 5CPG4K9HB5; CURRENT_PROJECT_VERSION = 1; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = "Bjorn Server/Info.plist"; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks"; MACOSX_DEPLOYMENT_TARGET = 14.0; MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = "com.andisodantas.Bjorn-Server"; PRODUCT_NAME = "Bjorn Server"; SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor; }; name = Debug; };
+		B10000000000000000000074 /* Release */ = {isa = XCBuildConfiguration; buildSettings = { ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_STYLE = Manual; CODE_SIGN_IDENTITY = "Apple Development"; DEVELOPMENT_TEAM = 5CPG4K9HB5; CURRENT_PROJECT_VERSION = 1; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = "Bjorn Server/Info.plist"; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks"; MACOSX_DEPLOYMENT_TARGET = 14.0; MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = "com.andisodantas.Bjorn-Server"; PRODUCT_NAME = "Bjorn Server"; SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor; }; name = Release; };
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
