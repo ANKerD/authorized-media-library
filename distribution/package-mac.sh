@@ -12,6 +12,15 @@ if ! security find-identity -v -p codesigning | /usr/bin/grep -Fq "\"$SIGNING_ID
   echo "Certificado Developer ID do Bjorn ausente. Restaure-o no Keychain; não gere uma assinatura ad-hoc." >&2
   exit 1
 fi
+sign_with_timestamp() {
+  local attempt
+  for attempt in 1 2 3; do
+    if codesign --force --timestamp --options runtime --sign "$SIGNING_IDENTITY" "$@"; then return 0; fi
+    [ "$attempt" -eq 3 ] || sleep "$((attempt * 3))"
+  done
+  return 1
+}
+
 mkdir -p "$CACHE" "$OUTPUT"
 if [ ! -x "$CACHE/python/bin/python3" ]; then
   curl -fL 'https://github.com/astral-sh/python-build-standalone/releases/download/20261021/cpython-3.11.17%2B20261021-aarch64-apple-darwin-install_only_stripped.tar.gz' -o "$CACHE/python.tar.gz"
@@ -46,7 +55,7 @@ for product in "$@"; do
     dylibbundler -od -b -x "$RUNTIME/python/bin/ffmpeg" -x "$RUNTIME/python/bin/ffprobe" -d "$RUNTIME/python/lib/ffmpeg" -p '@executable_path/../lib/ffmpeg/' > "$CACHE/ffmpeg-bundle.log" 2>&1
     # A stable Developer ID preserves code identity when the runtime is replaced.
     find "$RUNTIME/python" -type f -print0 | while IFS= read -r -d '' file; do
-      if file -b "$file" | /usr/bin/grep -q 'Mach-O'; then codesign --force --timestamp --options runtime --sign "$SIGNING_IDENTITY" "$file"; fi
+      if file -b "$file" | /usr/bin/grep -q 'Mach-O'; then sign_with_timestamp "$file"; fi
     done
     mkdir -p "$STAGE/FFmpeg-licenses"
     ffmpeg -L > "$STAGE/FFmpeg-licenses/FFmpeg.txt" 2>&1
@@ -57,7 +66,7 @@ for product in "$@"; do
     done
     cp distribution/THIRD-PARTY.txt "$STAGE/THIRD-PARTY.txt"
   fi
-  codesign --force --deep --timestamp --options runtime --sign "$SIGNING_IDENTITY" "$STAGE/$NAME.app"
+  sign_with_timestamp --deep "$STAGE/$NAME.app"
   codesign --verify --deep --strict "$STAGE/$NAME.app"
   codesign -d -r- "$STAGE/$NAME.app" 2>&1 | /usr/bin/grep -Fq 'certificate leaf[subject.OU] = "5CPG4K9HB5"'
   cp distribution/LEIA-ME.txt "$STAGE/LEIA-ME.txt"

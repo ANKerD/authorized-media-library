@@ -309,6 +309,16 @@ def once():
         state = json.loads(STATE.read_text()) if STATE.exists() else {'last_processed': None}
         if state.get('retry_after', 0) > time.time(): return
         try:
+            job = state.get('pending', {})
+            if job.get('phase') in {'prepare', 'publish'}:
+                head = git('rev-parse', 'HEAD')
+                source = job.get('source', head)
+                try: local = public_json('/latest.json')
+                except (OSError, ValueError): local = {}
+                already_published = local.get('commit') == job.get('commit', '')[:7] and local.get('version') == job.get('version')
+                if head != source and not already_published and head == git('rev-parse', 'refs/remotes/origin/main') and run('git', 'merge-base', '--is-ancestor', source, head, check=False, stdout=subprocess.DEVNULL).returncode == 0:
+                    state['pending'] = {'source': head, 'phase': 'prepare'}
+                    save(state)
             if 'pending' not in state:
                 if git('branch', '--show-current') != 'main': return
                 head = git('rev-parse', 'HEAD')
