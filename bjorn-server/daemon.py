@@ -20,7 +20,7 @@ from fastapi import Body, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 from send2trash import send2trash
 from watchfiles import watch
-from core import track_priority, media_processing, PROCESSING_EXTENSIONS, sync_database, network_blocked, require_network, network_process, network_run
+from core import track_priority, media_processing, PROCESSING_EXTENSIONS, PROCESSING_VERSION, sync_database, network_blocked, require_network, network_process, network_run
 from uuid import UUID, uuid4
 import subtitles
 
@@ -265,6 +265,7 @@ class BjornDaemon:
             for source in root.rglob("*"):
                 if stopped.is_set(): return
                 if source.suffix.lower() not in extensions or source.is_symlink() or any(part.startswith(".") for part in source.relative_to(root).parts): continue
+                was_ready = False
                 try:
                     stat = source.stat()
                     signature = (stat.st_size, stat.st_mtime_ns, stat.st_ino)
@@ -275,16 +276,19 @@ class BjornDaemon:
                     if checked or time.monotonic() - since < 10: continue
                     seen[source] = (signature, since, True)
                     with self.lock:
-                        if media_processing(root, source) == "ready": continue
-                        media_processing(root, source, "processing")
+                        processing = media_processing(root, source, details=True)
+                        was_ready = processing.get("state") == "ready"
+                        if was_ready and processing.get("version", 0) == PROCESSING_VERSION: continue
+                        if not was_ready: media_processing(root, source, "processing")
                         self.conversion_status = f"Preparando: {source.name}"
                         self.active_conversion = str(source.relative_to(root))
                     result = self.normalize_media(source, stopped)
                     if not stopped.is_set():
-                        media_processing(root, result or source, "ready")
+                        media_processing(root, result or source, "ready", version=PROCESSING_VERSION)
                         self.library_revision += 1
                 except Exception as error:
-                    if source.exists(): media_processing(root, source, "failed")
+                    if source.exists() and not was_ready: media_processing(root, source, "failed")
+                    if was_ready: seen[source] = (signature, time.monotonic() + 290, False)
                     self.conversion_status = f"Conversão de {source.name} falhou: {error}. Original preservado."
                     print(self.conversion_status, file=sys.stderr, flush=True)
                 finally:
@@ -388,6 +392,8 @@ class BjornDaemon:
             if originals.is_symlink(): raise ValueError("A pasta de originais não pode ser um link simbólico")
             originals.mkdir(exist_ok=True)
             backup = originals / source.name
+            if backup.exists() and not backup.is_symlink() and not backup.samefile(source):
+                backup = originals / f"{source.name}.bjorn-{original.st_mtime_ns}-{original.st_ino}"
             # A hard link preserves the exact original without a second copy during conversion.
             try: os.link(source, backup)
             except FileExistsError:

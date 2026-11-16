@@ -180,24 +180,25 @@ def track_priority(stream):
 
 
 PROCESSING_EXTENSIONS = {".mkv", ".avi", ".webm", ".flv", ".wmv", ".mpg", ".mpeg", ".ts", ".m2ts", ".mp4", ".mov", ".m4v", ".flac", ".ogg", ".opus", ".wma", ".wav", ".aiff", ".m4a", ".mp3", ".aac"}
+PROCESSING_VERSION = 1
 
 
-def media_processing(root: Path, path: Path, state=None):
+def media_processing(root: Path, path: Path, state=None, *, version=None, details=False):
     if path.suffix.lower() not in PROCESSING_EXTENSIONS: return "ready"
     stat = path.stat()
     signature = [stat.st_size, stat.st_mtime_ns, stat.st_ino]
     record = root / ".bjorn-processing" / (sha256(str(path.relative_to(root)).encode()).hexdigest() + ".json")
+    try:
+        value = json.loads(record.read_text())
+        if value.get("signature") != signature: value = {}
+    except (OSError, ValueError, AttributeError): value = {}
     if state is not None:
         record.parent.mkdir(exist_ok=True)
         temporary = record.with_suffix(".tmp")
-        temporary.write_text(json.dumps({"signature": signature, "state": state}))
+        temporary.write_text(json.dumps({"signature": signature, "state": state, "version": version if version is not None else value.get("version", 0)}))
         temporary.replace(record)
         return state
-    try:
-        value = json.loads(record.read_text())
-        if value["signature"] == signature: return value["state"]
-    except (OSError, ValueError, KeyError): pass
-    return "pending"
+    return value if details else value.get("state", "pending")
 
 
 @dataclass(frozen=True)
