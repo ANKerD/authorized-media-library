@@ -16,18 +16,9 @@ private struct Status: Decodable {
     let running: Bool
     let pid: Int?
     let download_status: String
-    let conversion_status: String?
-    let processing_files: [ProcessingFile]?
-    let processing_scan_error: String?
     let download: DownloadState?
     let playlist_queue: [PlaylistJob]?
     let config: SavedConfiguration
-}
-
-private struct ProcessingFile: Decodable, Identifiable, Equatable {
-    let path: String
-    let state: String
-    var id: String { path }
 }
 
 private struct SubtitleRuntime: Decodable, Equatable {
@@ -117,6 +108,7 @@ private struct PlaylistItem: Decodable, Identifiable, Equatable {
     let approved: Int
     let error: String
     let retryable: Int
+    let processing_state: String?
     var id: Int { index }
 }
 
@@ -184,9 +176,6 @@ private final class ServerModel: ObservableObject {
     @Published var playlistQueue: [PlaylistJob] = []
     @Published var networkPaused = false
     @Published var sharedImports: [SharedImportJob] = []
-    @Published var conversionStatus = ""
-    @Published var processingFiles: [ProcessingFile]?
-    @Published var processingScanError = ""
     @Published var subtitles = SubtitleRuntime()
     @Published var chromeProfiles: [ChromeProfile] = []
     @Published var libraryItems: [LibraryItem] = []
@@ -245,9 +234,6 @@ private final class ServerModel: ObservableObject {
             if configuration != updatedConfiguration { configuration = updatedConfiguration }
             if download != state.download { download = state.download }
             if sharedImports != (state.imports ?? []) { sharedImports = state.imports ?? [] }
-            if conversionStatus != (state.conversion_status ?? "") { conversionStatus = state.conversion_status ?? "" }
-            if processingFiles != state.processing_files { processingFiles = state.processing_files }
-            if processingScanError != (state.processing_scan_error ?? "") { processingScanError = state.processing_scan_error ?? "" }
             if subtitles != (state.subtitles ?? SubtitleRuntime()) { subtitles = state.subtitles ?? SubtitleRuntime() }
             let updatedStatus = state.network_paused == true ? "Transferências pausadas: rede tarifada, economia de dados ou conexão indisponível." : state.download_status.isEmpty ? (state.running ? "Biblioteca online" : "Biblioteca parada") : state.download_status
             if status != updatedStatus { status = updatedStatus }
@@ -785,8 +771,12 @@ struct ContentView: View {
                                             Text("\(item.index)").font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 24, alignment: .trailing)
                                             VStack(alignment: .leading, spacing: 2) {
                                                 Text(item.title).lineLimit(2)
-                                                Text(item.state == "downloaded" ? "Baixado" : item.state == "failed" ? "Falhou" : model.networkPaused && item.approved == 0 ? "Aguardando Wi‑Fi" : item.state == "downloading" ? "Baixando" : item.approved == 1 ? "Autorizado" : "Na fila")
-                                                    .font(.caption).foregroundStyle(.secondary)
+                                                if item.state == "downloaded" {
+                                                    processingStatus(item.processing_state)
+                                                } else {
+                                                    Text(item.state == "failed" ? "Falhou" : model.networkPaused && item.approved == 0 ? "Aguardando Wi‑Fi" : item.state == "downloading" ? "Baixando" : item.approved == 1 ? "Autorizado" : "Na fila")
+                                                        .font(.caption).foregroundStyle(.secondary)
+                                                }
                                                 if item.state == "downloading" { downloadProgressRow(item.progress) }
                                                 if !item.error.isEmpty { Text(item.error).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
                                             }
@@ -863,21 +853,6 @@ struct ContentView: View {
                 }
             }
 
-            processingQueue
-
-            if !model.conversionStatus.isEmpty {
-                DisclosureGroup {
-                    Text(model.conversionStatus)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } label: {
-                    let failed = model.conversionStatus.localizedCaseInsensitiveContains("falhou")
-                    Label(failed ? "Falha no processamento" : "Detalhes do processamento", systemImage: failed ? "exclamationmark.triangle" : "info.circle")
-                        .foregroundStyle(failed ? .red : .secondary)
-                }
-            }
             statusLine
             if let download = model.download, download.state == "failed" {
                 Button("Tentar novamente") { model.youtubeURL = download.url; model.mediaKind = download.media_kind ?? "video"; model.includeVideo = download.include_video ?? false; Task { await model.download() } }
@@ -888,47 +863,6 @@ struct ContentView: View {
                 await model.refresh()
                 let active = model.download?.state == "prefetching" || model.download?.state == "downloading" || model.playlistQueue.contains { $0.state == "listing" || $0.items.contains { ["queued", "downloading"].contains($0.state) } }
                 try? await Task.sleep(for: .seconds(active ? 2 : 10))
-            }
-        }
-    }
-
-    private var processingQueue: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Preparo para distribuição").font(.headline)
-                Spacer()
-                if let files = model.processingFiles {
-                    Text("\(files.count)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
-                }
-            }
-            if let files = model.processingFiles {
-                if files.isEmpty {
-                    Text("Nenhum arquivo aguardando ou em processamento.").font(.footnote).foregroundStyle(.secondary)
-                } else {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 8) {
-                            ForEach(files) { file in
-                                HStack(alignment: .top, spacing: 8) {
-                                    if file.state == "processing" { ProgressView().controlSize(.small) }
-                                    else { Image(systemName: file.state == "failed" ? "exclamationmark.circle" : "clock").foregroundStyle(file.state == "failed" ? Color.red : Color.secondary) }
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(URL(fileURLWithPath: file.path).lastPathComponent).lineLimit(2).textSelection(.enabled)
-                                        Text(file.path).lineLimit(1).truncationMode(.middle).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                                    }
-                                    Spacer(minLength: 8)
-                                    Text(file.state == "processing" ? "Preparando" : file.state == "failed" ? "Falhou" : "Aguardando")
-                                        .font(.caption).foregroundStyle(file.state == "failed" ? Color.red : Color.secondary)
-                                }
-                            }
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                    }.frame(maxHeight: 200)
-                }
-            } else {
-                Text("Verificando arquivos…").font(.footnote).foregroundStyle(.secondary)
-            }
-            if !model.processingScanError.isEmpty {
-                Label("Não foi possível verificar toda a biblioteca: \(model.processingScanError)", systemImage: "exclamationmark.triangle")
-                    .font(.caption).foregroundStyle(.red).textSelection(.enabled)
             }
         }
     }
@@ -972,6 +906,16 @@ struct ContentView: View {
             Text(model.status).foregroundStyle(.secondary)
             Spacer()
         }
+    }
+
+    private func processingStatus(_ state: String?) -> some View {
+        HStack(spacing: 5) {
+            if state == "processing" { ProgressView().controlSize(.mini) }
+            else { Image(systemName: state == "failed" ? "exclamationmark.circle" : state == "ready" ? "checkmark.circle" : "clock") }
+            Text(state == "processing" ? "Preparando para distribuição" : state == "pending" ? "Aguardando preparo" : state == "failed" ? "Falha no preparo · original preservado" : state == "ready" ? "Pronto para distribuição" : "Baixado · estado do preparo indisponível")
+        }
+        .font(.caption)
+        .foregroundStyle(state == "failed" ? Color.red : Color.secondary)
     }
 
     private func downloadProgressRow(_ progress: Double) -> some View {
@@ -1095,13 +1039,7 @@ struct ContentView: View {
                                 Text("Carregando…").font(.caption).foregroundStyle(.secondary)
                             }
                             if let state = item.processing_state, state != "ready" {
-                                HStack(spacing: 5) {
-                                    if state == "processing" { ProgressView().controlSize(.mini) }
-                                    else { Image(systemName: state == "failed" ? "exclamationmark.circle" : "clock") }
-                                    Text(state == "failed" ? "Falha no preparo · original preservado" : state == "pending" ? "Aguardando preparo" : "Preparando")
-                                }
-                                .font(.caption)
-                                .foregroundStyle(state == "failed" ? Color.red : Color.secondary)
+                                processingStatus(state)
                             }
                         }
                         Spacer()

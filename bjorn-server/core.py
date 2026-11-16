@@ -247,6 +247,8 @@ def sync_database(root: Path):
     if 'approved' not in {row[1] for row in connection.execute('PRAGMA table_info(playlist_jobs)')}:
         connection.execute('ALTER TABLE playlist_jobs ADD COLUMN approved INTEGER NOT NULL DEFAULT 0')
     connection.execute("CREATE TABLE IF NOT EXISTS playlist_items (job_id TEXT NOT NULL, idx INTEGER NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'queued', progress REAL NOT NULL DEFAULT 0, approved INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '', PRIMARY KEY(job_id, idx))")
+    if 'output_path' not in {row[1] for row in connection.execute('PRAGMA table_info(playlist_items)')}:
+        connection.execute("ALTER TABLE playlist_items ADD COLUMN output_path TEXT NOT NULL DEFAULT ''")
     connection.execute("CREATE TABLE IF NOT EXISTS shared_imports (id TEXT PRIMARY KEY, url TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'queued', attempts INTEGER NOT NULL DEFAULT 0, next_try REAL NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '')")
     columns = {row[1] for row in connection.execute('PRAGMA table_info(shared_imports)')}
     if 'media_kind' not in columns: connection.execute("ALTER TABLE shared_imports ADD COLUMN media_kind TEXT NOT NULL DEFAULT 'video'")

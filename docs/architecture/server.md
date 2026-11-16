@@ -50,7 +50,7 @@ Links de áudio e vídeo enviados pela interface entram em uma fila persistente.
 
 Quando o download falha, Ollama pode escolher entre URLs de mídia extraídas de uma quantidade limitada do HTML. O fallback não executa código proposto pelo modelo e não garante suporte a qualquer site.
 
-O daemon varre a biblioteca em segundo plano para apresentar ao Server os arquivos aguardando preparo, em processamento ou com falha. A lista pode levar alguns segundos para refletir mudanças; falhas de leitura da biblioteca são mostradas na interface. O preparo não fornece percentual de conversão.
+O Server mostra o estado de preparo junto aos arquivos da biblioteca e aos downloads identificados na fila. Downloads novos registram o caminho do arquivo; itens antigos só são associados quando há correspondência inequívoca. O preparo não fornece percentual de conversão.
 
 FFprobe identifica as faixas. FFmpeg reaproveita codecs compatíveis e converte quando necessário. A saída temporária fica na mesma unidade; validações de duração, faixas e decodificação antecedem a publicação atômica. O original permanece em `.bjorn-originals`. Faixas incompatíveis que seriam descartadas exigem tratamento manual.
 
