@@ -44,13 +44,28 @@ private struct LibraryActionIcon: View {
 #if os(macOS)
 private struct AirPlayPicker: NSViewRepresentable {
     let player: AVPlayer
+    let video: Bool
     var prepare: () -> Void = {}
-    func makeNSView(context: Context) -> AVRoutePickerView { AVRoutePickerView() }
-    func updateNSView(_ view: AVRoutePickerView, context: Context) { view.player = player }
+    func makeCoordinator() -> Coordinator { Coordinator(prepare: prepare) }
+    func makeNSView(context: Context) -> AVRoutePickerView {
+        let view = AVRoutePickerView()
+        view.delegate = context.coordinator
+        return view
+    }
+    func updateNSView(_ view: AVRoutePickerView, context: Context) {
+        context.coordinator.prepare = prepare
+        view.player = player
+    }
+    final class Coordinator: NSObject, AVRoutePickerViewDelegate {
+        var prepare: () -> Void
+        init(prepare: @escaping () -> Void) { self.prepare = prepare }
+        func routePickerViewWillBeginPresentingRoutes(_ routePickerView: AVRoutePickerView) { prepare() }
+    }
 }
 #else
 private struct AirPlayPicker: UIViewRepresentable {
     let player: AVPlayer
+    let video: Bool
     var prepare: () -> Void = {}
     func makeCoordinator() -> Coordinator { Coordinator(prepare: prepare) }
     func makeUIView(context: Context) -> AVRoutePickerView {
@@ -61,7 +76,7 @@ private struct AirPlayPicker: UIViewRepresentable {
     }
     func updateUIView(_ view: AVRoutePickerView, context: Context) {
         context.coordinator.prepare = prepare
-        view.prioritizesVideoDevices = true
+        view.prioritizesVideoDevices = video
         view.tintColor = context.environment.colorScheme == .dark ? .white : .label
     }
 
@@ -1264,9 +1279,10 @@ struct ContentView: View {
     }
 
     private func airPlayButton(_ player: AVPlayer) -> some View {
-        AirPlayPicker(player: player, prepare: { prepareAirPlay(player) })
+        let video = playingItem?.content_type.hasPrefix("video/") == true
+        return AirPlayPicker(player: player, video: video, prepare: { prepareAirPlay(player) })
             .frame(width: 44, height: 44)
-            .accessibilityLabel("Transmitir na TV ou dispositivo de áudio")
+            .accessibilityLabel(video ? "Transmitir vídeo para a TV" : "Transmitir áudio")
     }
 
     private func prepareAirPlay(_ player: AVPlayer) {
