@@ -149,7 +149,7 @@ def ask(model, prompt, schema=None, images=None):
     content = [{'type': 'text', 'text': prompt}]
     content += [{'type': 'image_url', 'image_url': {'url': 'data:image/jpeg;base64,' + image}} for image in images or []]
     payload = {'model': model, 'stream': False, 'messages': [{'role': 'user', 'content': content}],
-               'temperature': 0, 'max_tokens': 4096,
+               'temperature': 0, 'max_tokens': 4096, 'reasoning_effort': 'none',
                'response_format': {'type': 'json_schema', 'json_schema': {'name': 'result', 'schema': schema}} if schema else {'type': 'json_object'}}
     request = Request('http://127.0.0.1:1234/v1/chat/completions', data=json.dumps(payload).encode(), headers={'Content-Type': 'application/json'})
     with urlopen(request, timeout=180) as response: result = json.load(response)

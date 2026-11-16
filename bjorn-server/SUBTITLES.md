@@ -10,6 +10,7 @@ dist/bjorn-server/runtime/.venv/bin/python -m pip install -r bjorn-server/requir
 ```
 
 Ative o servidor local do LM Studio e selecione, nas configurações do Bjorn Server, um modelo disponível; para textos na imagem, escolha um modelo com visão.
+Nesta instalação, foi escolhido `prism-ml/bonsai-27b` no LM Studio: o modelo anterior escolhido, `qwen/qwen3.8-27b`, não carregou por falta de memória. A escolha pode ser alterada nas configurações.
 Sem LM Studio ou sem as dependências, o processamento não começa. Não há download
 automático de modelos nem chamadas a modelos pagos.
 
