@@ -1,0 +1,15 @@
+* { box-sizing: border-box; }
+body { margin: 0; color: #202124; font: 14px -apple-system, BlinkMacSystemFont, sans-serif; }
+.shell { display: flex; min-height: 100vh; }
+aside { width: 200px; flex-shrink: 0; padding: 16px; background: #f3f3f3; }
+aside h1 { margin: 0 0 24px; font-size: 22px; }
+aside div { padding: 10px; border-radius: 7px; }
+aside .selected { background: #e2e4e8; font-weight: 600; }
+main { flex: 1; padding: 20px 24px; min-width: 0; }
+h2 { margin: 0; font-size: 22px; } p { color: #666; }
+input { width: 100%; padding: 9px 12px; border: 1px solid #ddd; border-radius: 7px; font: inherit; }
+.filters { display: flex; gap: 8px; margin: 12px 0; }
+button { padding: 8px 14px; border: 0; border-radius: 20px; font: inherit; cursor: pointer; }
+button.active { color: white; background: #345c93; }
+.entry { display: flex; align-items: center; gap: 12px; min-height: 52px; border-bottom: 1px solid #eee; }
+.folder { color: #6984a5; font-size: 20px; }
