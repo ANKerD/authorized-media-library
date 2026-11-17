@@ -657,7 +657,9 @@ class BjornDaemon:
 
     def enqueue_import(self, payload):
         canonical = self.import_url(payload.url)
-        if payload.media_kind not in {'video', 'music', 'podcast'}: raise ValueError('Escolha áudio, podcast ou vídeo.')
+        parsed = urlparse(canonical)
+        torrent = parsed.scheme == 'magnet' or parsed.path.lower().endswith('.torrent')
+        if payload.media_kind not in {'video', 'music', 'podcast'} and not (torrent and payload.media_kind == 'document'): raise ValueError('Escolha áudio, podcast ou vídeo.')
         with sync_database(self.root_path()) as db:
             db.execute("BEGIN IMMEDIATE")
             self.deduplicate_imports(db)
@@ -1377,7 +1379,7 @@ def download(payload: DownloadInput):
         with daemon.lock:
             parsed = urlparse(payload.url)
             if parsed.scheme == 'magnet' or parsed.path.lower().endswith('.torrent'):
-                daemon.enqueue_import(SharedImportInput(url=payload.url))
+                daemon.enqueue_import(SharedImportInput(url=payload.url, media_kind=payload.media_kind))
             else: daemon.download(payload.url, payload.media_kind, payload.include_video, payload.shared, payload.max_height)
         return daemon.status()
     except ValueError as error:
