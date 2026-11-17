@@ -1,4 +1,5 @@
 import asyncio
+import fcntl
 import json
 import ipaddress
 import math
@@ -236,6 +237,35 @@ class PlaybackProgressInput(BaseModel):
 class DeviceDownloadsInput(BaseModel):
     owner_id: str = Field(min_length=1, max_length=128)
     media_ids: list[str] = Field(max_length=10_000)
+
+
+def read_folder_media_kinds(root: Path):
+    try: value = json.loads((root / ".bjorn-folder-media-kinds.json").read_text())
+    except FileNotFoundError: return {}
+    if not isinstance(value, dict): raise ValueError("Classificações de pastas inválidas.")
+    return value
+
+
+@contextmanager
+def edit_folder_media_kinds(root: Path):
+    target = root / ".bjorn-folder-media-kinds.json"
+    lock_path = root / ".bjorn-folder-media-kinds.lock"
+    descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor, "r+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            value = read_folder_media_kinds(root)
+            previous = value.copy()
+            yield value
+            if value != previous:
+                temporary = root / f".bjorn-folder-media-kinds-{uuid4().hex}.tmp"
+                try:
+                    temporary.write_text(json.dumps(value))
+                    os.replace(temporary, target)
+                finally:
+                    temporary.unlink(missing_ok=True)
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
 
 
 @contextmanager
@@ -504,15 +534,6 @@ def create_app(settings: Settings) -> FastAPI:
         temporary = target.with_suffix(".tmp")
         temporary.write_text(json.dumps(value)); temporary.replace(target)
 
-    def folder_media_kinds():
-        try: return json.loads((settings.root / ".bjorn-folder-media-kinds.json").read_text())
-        except (OSError, json.JSONDecodeError): return {}
-
-    def save_folder_media_kinds(value):
-        target = settings.root / ".bjorn-folder-media-kinds.json"
-        temporary = target.with_suffix(".tmp")
-        temporary.write_text(json.dumps(value)); temporary.replace(target)
-
     def addresses():
         return list({sockaddr[0] for *_, sockaddr in socket.getaddrinfo(socket.gethostname(), None) if not sockaddr[0].startswith(("127.", "::1"))}) or ["127.0.0.1"]
 
@@ -532,7 +553,7 @@ def create_app(settings: Settings) -> FastAPI:
             for path in paths:
                 if path.is_file() and not any(part.startswith(".") for part in path.relative_to(settings.root).parts):
                     identities[path] = media_identity(settings.root, node_id, path, db)
-        kinds = folder_media_kinds()
+        kinds = read_folder_media_kinds(settings.root)
         def add_folder(folder: Path):
             if folder == Path("."): return
             folder_id = sha256(f"{node_id}:{folder}".encode()).hexdigest()
@@ -580,12 +601,11 @@ def create_app(settings: Settings) -> FastAPI:
         if payload.media_kind not in {"video", "podcast", "music", "inherit"}: raise HTTPException(422, "invalid media kind")
         folder = Path(payload.path)
         if not folder.parts or folder.is_absolute() or any(part in {"", ".", ".."} or part.startswith(".") for part in folder.parts): raise HTTPException(422, "invalid folder")
-        target = (settings.root / folder).resolve()
-        if not target.is_relative_to(settings.root) or not target.is_dir(): raise HTTPException(404, "folder not found")
-        value = folder_media_kinds()
-        if payload.media_kind == "inherit": value.pop(str(folder), None)
-        else: value[str(folder)] = payload.media_kind
-        save_folder_media_kinds(value)
+        with edit_folder_media_kinds(settings.root) as value:
+            target = (settings.root / folder).resolve()
+            if not target.is_relative_to(settings.root) or not target.is_dir(): raise HTTPException(404, "folder not found")
+            if payload.media_kind == "inherit": value.pop(str(folder), None)
+            else: value[str(folder)] = payload.media_kind
 
     @app.on_event("startup")
     async def advertise():

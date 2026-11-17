@@ -21,7 +21,7 @@ from fastapi import Body, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 from send2trash import send2trash
 from watchfiles import watch
-from core import track_priority, media_processing, PROCESSING_EXTENSIONS, PROCESSING_VERSION, sync_database, network_blocked, require_network, network_process, network_run
+from core import track_priority, media_processing, PROCESSING_EXTENSIONS, PROCESSING_VERSION, sync_database, edit_folder_media_kinds, network_blocked, require_network, network_process, network_run
 from uuid import UUID, uuid4
 import subtitles
 
@@ -898,9 +898,24 @@ class BjornDaemon:
         target = destination_path / name
         if target == source_path: return {"path": str(source)}
         if target.exists(): raise ValueError("Já existe um item com esse nome no destino.")
-        state = None if source_path.is_dir() else media_processing(root, source_path)
-        shutil.move(str(source_path), str(target))
-        if state == "ready": media_processing(root, target, "ready")
+        if source_path.is_dir():
+            source_relative, target_relative = source_path.relative_to(root), target.relative_to(root)
+            moved = False
+            try:
+                with edit_folder_media_kinds(root) as kinds:
+                    updates = {str(target_relative / Path(key).relative_to(source_relative)): value
+                               for key, value in kinds.items() if Path(key).is_relative_to(source_relative)}
+                    shutil.move(str(source_path), str(target)); moved = True
+                    for key in list(kinds):
+                        if Path(key).is_relative_to(source_relative) or Path(key).is_relative_to(target_relative): kinds.pop(key)
+                    kinds.update(updates)
+            except Exception:
+                if moved: shutil.move(str(target), str(source_path))
+                raise
+        else:
+            state = media_processing(root, source_path)
+            shutil.move(str(source_path), str(target))
+            if state == "ready": media_processing(root, target, "ready")
         return {"path": str(target.relative_to(root))}
 
     def delete(self, paths: list[str]):
@@ -1083,12 +1098,9 @@ class BjornDaemon:
             else: child.unlink()
 
     def set_folder_media_kind(self, root: Path, folder: Path, media_kind: str):
-        target = root / ".bjorn-folder-media-kinds.json"
-        try: kinds = json.loads(target.read_text())
-        except (OSError, json.JSONDecodeError): kinds = {}
-        kinds[str(folder.relative_to(root))] = media_kind
-        temporary = target.with_suffix(".tmp")
-        temporary.write_text(json.dumps(kinds)); temporary.replace(target)
+        with edit_folder_media_kinds(root) as kinds:
+            if not folder.is_dir(): raise ValueError("Pasta não encontrada.")
+            kinds[str(folder.relative_to(root))] = media_kind
 
     def normalize_dance_of_death(self, folder: Path, expected_count: int):
         """Keep this known audiobook's filenames stable across replacement downloads."""
