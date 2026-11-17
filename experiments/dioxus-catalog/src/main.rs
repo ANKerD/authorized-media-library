@@ -2159,11 +2159,31 @@ fn App() -> Element {
     let query = search_key(search().trim());
     let current_folder = folder();
     let selected_filter = filter();
+    let mut downloaded_folders = std::collections::HashSet::new();
+    if selected_filter == "Downloads" {
+        let by_id: std::collections::HashMap<_, _> = data
+            .folders
+            .iter()
+            .map(|folder| (folder.id.as_str(), folder))
+            .collect();
+        for item in data.media.iter().filter(|item| local_media(item).is_some()) {
+            let mut parent = item.folder_id.as_deref();
+            for _ in 0..data.folders.len() {
+                let Some(folder) = parent.and_then(|id| by_id.get(id)) else {
+                    break;
+                };
+                if !downloaded_folders.insert(folder.id.as_str()) {
+                    break;
+                }
+                parent = folder.parent_id.as_deref();
+            }
+        }
+    }
     let folders: Vec<_> = data
         .folders
         .iter()
         .filter(|f| {
-            if selected_filter == "Downloads" {
+            if selected_filter == "Downloads" && !downloaded_folders.contains(f.id.as_str()) {
                 return false;
             }
             if query.is_empty() {
@@ -2183,11 +2203,7 @@ fn App() -> Element {
             } else {
                 m
             };
-            (if selected_filter == "Downloads" {
-                query.is_empty()
-                    || m.search_title.contains(&query)
-                    || m.search_sort_key.contains(&query)
-            } else if query.is_empty() {
+            (if query.is_empty() {
                 m.folder_id == current_folder
             } else {
                 m.search_title.contains(&query) || m.search_sort_key.contains(&query)
