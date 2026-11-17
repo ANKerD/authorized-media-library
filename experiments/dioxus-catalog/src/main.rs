@@ -615,7 +615,15 @@ async fn flush_progress(items: Vec<Media>, mut syncing: Signal<bool>, mut notice
 }
 
 fn main() {
-    dioxus::launch(App);
+    dioxus::LaunchBuilder::desktop()
+        .with_cfg(
+            dioxus::desktop::Config::new().with_window(
+                dioxus::desktop::WindowBuilder::new()
+                    .with_title("Bjorn POC")
+                    .with_always_on_top(false),
+            ),
+        )
+        .launch(App);
 }
 
 #[component]
