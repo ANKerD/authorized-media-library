@@ -1,19 +1,61 @@
-use crate::{flush_progress, media_base_for, write_progress, Media, Progress};
+use crate::{
+    data_dir, flush_progress, media_base_for, write_private, write_progress, Media, Progress,
+};
 use dioxus::prelude::*;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
-#[derive(Clone, PartialEq, Deserialize)]
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
 struct Device {
     id: String,
     name: String,
 }
 
-#[derive(Clone, PartialEq)]
-struct Session {
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
+pub(crate) struct Session {
     device: Device,
     item: Media,
     base: String,
+}
+
+pub(crate) fn load_session() -> Result<Option<Session>, String> {
+    let path = data_dir()
+        .ok_or("Pasta de dados indisponível")?
+        .join("tv-session.json");
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|e| format!("Registro de TV inválido: {e}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("Não foi possível ler a sessão de TV: {e}")),
+    }
+}
+
+pub(crate) fn session_media(value: &Result<Option<Session>, String>) -> Option<String> {
+    value
+        .as_ref()
+        .ok()
+        .and_then(Option::as_ref)
+        .map(|session| session.item.id.clone())
+}
+
+fn save_session(session: &Session) -> Result<(), String> {
+    let path = data_dir()
+        .ok_or("Pasta de dados indisponível")?
+        .join("tv-session.json");
+    let bytes = serde_json::to_vec(session).map_err(|e| e.to_string())?;
+    write_private(&path, &bytes)
+}
+
+fn remove_session() -> Result<(), String> {
+    let path = data_dir()
+        .ok_or("Pasta de dados indisponível")?
+        .join("tv-session.json");
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("Não foi possível remover o registro da TV: {e}")),
+    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -65,9 +107,9 @@ pub fn TvControls(
     mut progress_version: Signal<u64>,
     mut remote_playback: Signal<bool>,
     mut stale_local: Signal<Option<String>>,
+    mut session: Signal<Result<Option<Session>, String>>,
 ) -> Element {
     let mut devices = use_signal(Vec::<Device>::new);
-    let mut session = use_signal(|| None::<Session>);
     let mut status = use_signal(|| None::<Status>);
     let mut searching = use_signal(|| false);
     let mut busy = use_signal(|| false);
@@ -77,7 +119,7 @@ pub fn TvControls(
 
     use_future(move || async move {
         loop {
-            if let Some(current) = session() {
+            if let Some(current) = session().ok().flatten() {
                 if !busy() {
                     let result: Result<Status, String> = response(
                         reqwest::Client::new()
@@ -86,7 +128,8 @@ pub fn TvControls(
                             .timeout(Duration::from_secs(5)),
                     )
                     .await;
-                    if session().as_ref() == Some(&current) && !busy() {
+                    if session().as_ref().ok().and_then(Option::as_ref) == Some(&current) && !busy()
+                    {
                         match result {
                             Ok(value) => {
                                 if matches!(value.state.as_str(), "PLAYING" | "PAUSED_PLAYBACK") {
@@ -133,9 +176,15 @@ pub fn TvControls(
     });
 
     rsx! {
-        if item.is_some() || session().is_some() {
-            details { summary { "Reproduzir em TV de rede" }
-                if let Some(current) = session() {
+        if item.is_some() || !matches!(session(), Ok(None)) || !message().is_empty() {
+            details { open: !matches!(session(), Ok(None)) || !message().is_empty(), summary { "Reproduzir em TV de rede" }
+                if let Err(problem) = session() {
+                    p { "{problem} O estado da TV não foi confirmado." }
+                    button { onclick: move |_| match remove_session() {
+                        Ok(()) => { session.set(Ok(None)); remote_playback.set(false); message.set("Registro local removido. A parada da TV não foi confirmada.".into()); }
+                        Err(e) => message.set(e),
+                    }, "Remover registro local da TV" }
+                } else if let Some(current) = session().ok().flatten() {
                     p { "TV: {current.device.name} · {current.item.title}" }
                     if let Some(value) = status() {
                         p { "Estado informado pela TV: " {match value.state.as_str() { "PLAYING" => "reproduzindo", "PAUSED_PLAYBACK" => "pausada", "STOPPED" => "parada", _ => "não reconhecido" }}
@@ -150,7 +199,10 @@ pub fn TvControls(
                                 spawn(async move {
                                     let result = command(&current, action, 0.0).await;
                                     match result {
-                                        Ok(()) if action == "stop" => { session.set(None); remote_playback.set(false); status.set(None); message.set("Pedido para parar aceito pela TV.".into()); }
+                                        Ok(()) if action == "stop" => match remove_session() {
+                                            Ok(()) => { session.set(Ok(None)); remote_playback.set(false); status.set(None); message.set("Pedido para parar aceito pela TV.".into()); }
+                                            Err(e) => message.set(e),
+                                        }
                                         Ok(()) => { status.set(None); message.set("Comando aceito; aguardando estado da TV.".into()); }
                                         Err(e) => { status.set(None); message.set(e); }
                                     }
@@ -169,12 +221,12 @@ pub fn TvControls(
                         spawn(async move { match command(&current, "seek", position).await { Ok(()) => { status.set(None); message.set("Posição solicitada; aguardando estado da TV.".into()); }, Err(e) => message.set(e) } busy.set(false); });
                     } }, "Ir para posição" }
                     button { disabled: busy(), onclick: move |_| {
-                        session.set(None);
-                        remote_playback.set(false);
-                        status.set(None);
-                        message.set("Controle desconectado. A parada da TV não foi confirmada; use o controle da TV se necessário.".into());
+                        match remove_session() {
+                            Ok(()) => { session.set(Ok(None)); remote_playback.set(false); status.set(None); message.set("Controle desconectado. A parada da TV não foi confirmada; use o controle da TV se necessário.".into()); }
+                            Err(e) => message.set(e),
+                        }
                     }, "Desconectar controle da TV" }
-                    p { "Pare a TV antes de escolher outra mídia ou fechar a POC." }
+                    p { "A sessão é restaurada ao reabrir a POC; o estado depende da resposta da TV." }
                 } else if let Some(item) = item.clone() {
                     button { disabled: searching() || busy(), onclick: { let item = item.clone(); move |_| {
                         let item = item.clone(); searching.set(true); message.set(String::new()); devices.write().clear(); sought.set(String::new());
@@ -194,8 +246,10 @@ pub fn TvControls(
                                 spawn(async move {
                                     let base = match media_base_for(&item.server_id) { Ok(value) => value, Err(e) => { message.set(e); busy.set(false); return; } };
                                     let current = Session { device, item: item.clone(), base };
+                                    if let Err(e) = save_session(&current) { message.set(format!("Não foi possível guardar a sessão da TV: {e}")); busy.set(false); return; }
                                     remote_playback.set(true);
                                     stale_local.set(Some(item.id.clone()));
+                                    session.set(Ok(Some(current.clone())));
                                     let eval = document::eval("const id = await dioxus.recv(); const p = document.getElementById('bjorn-player'); if (!p || p.dataset.mediaId !== id) return 0; const position = Number.isFinite(p.currentTime) ? p.currentTime : 0; p.pause(); return position;");
                                     let _ = eval.send(item.id.clone());
                                     let position = eval.await.ok().and_then(|v| v.as_f64()).filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(0.0);
@@ -206,12 +260,15 @@ pub fn TvControls(
                                             let matched = matches!(pause.await, Ok(serde_json::Value::Bool(true)));
                                             if !matched {
                                                 match command(&current, "stop", 0.0).await {
-                                                    Ok(()) => { remote_playback.set(false); message.set("A mídia mudou; foi solicitado parar a TV.".into()); },
-                                                    Err(e) => { session.set(Some(current)); message.set(format!("A mídia mudou e não foi possível confirmar a parada da TV: {e}")); }
+                                                    Ok(()) => match remove_session() {
+                                                        Ok(()) => { session.set(Ok(None)); remote_playback.set(false); message.set("A mídia mudou; foi solicitado parar a TV.".into()); },
+                                                        Err(e) => message.set(e),
+                                                    },
+                                                    Err(e) => { session.set(Ok(Some(current))); message.set(format!("A mídia mudou e não foi possível confirmar a parada da TV: {e}")); }
                                                 }
-                                            } else { session.set(Some(current)); status.set(None); message.set("Reprodução confirmada pela TV; aguarde o estado atualizado.".into()); }
+                                            } else { session.set(Ok(Some(current))); status.set(None); message.set("Reprodução confirmada pela TV; aguarde o estado atualizado.".into()); }
                                         }
-                                        Err(e) => { session.set(Some(current)); status.set(None); message.set(format!("A reprodução não foi confirmada: {e}. Verifique a TV ou solicite a parada.")); },
+                                        Err(e) => { session.set(Ok(Some(current))); status.set(None); message.set(format!("A reprodução não foi confirmada: {e}. Verifique a TV ou solicite a parada.")); },
                                     }
                                     busy.set(false);
                                 });
@@ -220,6 +277,9 @@ pub fn TvControls(
                     }
                 }
                 if !message().is_empty() { p { "{message}" } }
+                if item.is_none() && matches!(session(), Ok(None)) && !message().is_empty() {
+                    button { onclick: move |_| message.set(String::new()), "Dispensar aviso" }
+                }
             }
         }
     }

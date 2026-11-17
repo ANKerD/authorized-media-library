@@ -1812,8 +1812,9 @@ fn App() -> Element {
     let mut filter = use_signal(|| "Todos");
     let mut visible_items = use_signal(|| 30usize);
     let mut player = use_signal(|| None::<(Media, String)>);
-    let remote_playback = use_signal(|| false);
-    let mut stale_local = use_signal(|| None::<String>);
+    let tv_session = use_signal(tv::load_session);
+    let remote_playback = use_signal(|| !matches!(tv_session(), Ok(None)));
+    let mut stale_local = use_signal(|| tv::session_media(&tv_session()));
     let mut playback_speed = use_signal(|| 1.0_f64);
     let mut queue_origin = use_signal(|| None::<Media>);
     let mut queued_extras = use_signal(Vec::<(String, String)>::new);
@@ -2681,7 +2682,7 @@ fn App() -> Element {
                 button { class: if page() { "nav selected" } else { "nav" }, onclick: move |_| page.set(true), "Servidor" }
             }
             main {
-                tv::TvControls { item: player().map(|(item, _)| item), syncing, notice: client_notice, progress_version, remote_playback, stale_local }
+                tv::TvControls { item: player().map(|(item, _)| item), syncing, notice: client_notice, progress_version, remote_playback, stale_local, session: tv_session }
                 if page() {
                     h2 { "Servidor" }
                     if !admin_error().is_empty() { p { class: "error", "{admin_error}" } }
