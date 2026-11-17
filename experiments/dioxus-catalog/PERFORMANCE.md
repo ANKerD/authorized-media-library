@@ -30,3 +30,16 @@ Em outra sessão no mesmo Mac, com as builds Release e o mesmo servidor e catál
 | 0005 | 69 MB | 26 MB | 17 MB | 6 MB | 33 MB | 82 MB |
 
 Os processos auxiliares da WebView surgiram ao iniciar o Dioxus e encerraram ao fechá-lo, enquanto a cópia SwiftUI permanecia aberta. As somas usam valores arredondados fornecidos pelo utilitário e não são uma medição independente de memória exclusiva de todo o aplicativo: regiões compartilhadas e a contabilização do sistema podem afetar o resultado. Também são cinco observações de uma mesma execução, não cinco inicializações independentes; as interfaces e funcionalidades ainda diferem, o catálogo é sintético e a carga do Mac estava alta (aproximadamente 8 a 9 em dez núcleos, com outra compilação em andamento). O crescimento no processo de conteúdo merece investigação, mas esta amostra não prova vazamento nem sustenta uma escolha de arquitetura. Não foram medidos tempo de abertura, rolagem, reprodução ou energia.
+
+## Tentativa de medir abertura com catálogo em cache
+
+Após limitar a lista inicial da POC, foram feitas cinco aberturas válidas de cada build Release no mesmo Mac, em ordem aproximadamente alternada, encerrando o processo de teste entre aberturas. As duas cópias usaram o catálogo local da mesma biblioteca sintética; a verificação exigiu encontrar `Benchmark 0000` na árvore de acessibilidade. O relógio incluiu a chamada da ferramenta que abre ou seleciona a aplicação **e** uma leitura adicional da árvore. As cópias tinham configurações isoladas da instalação em uso. Os caches de disco e do sistema estavam aquecidos.
+
+| Cliente | Tempos observados | Mediana | Faixa |
+| --- | --- | ---: | ---: |
+| SwiftUI | 2.209, 2.353, 2.304, 3.095, 3.187 ms | 2.353 ms | 2.209–3.187 ms |
+| Dioxus | 2.188, 848, 811, 929, 928 ms | 928 ms | 811–2.188 ms |
+
+Uma tentativa adicional da POC foi descartada porque a ferramenta reportou falha de captura antes de terminar a medição; a tentativa seguinte foi incluída acima. Não houve falha de resultado nas cinco observações válidas por cliente. Uma calibração com a janela já aberta levou 152 ms na POC e 870 ms no SwiftUI; são observações individuais, não um custo constante que se possa subtrair. No fim, a carga média era 3,76 em dez núcleos, com outros aplicativos ativos.
+
+**Resultado: inconclusivo.** A chamada usada para iniciar e inspecionar as aplicações também faz trabalho de automação diferente em cada cliente, e a calibração mostra que esse custo não é desprezível. Além disso, uma leitura da árvore confirma que um item está presente, mas não mede de forma equivalente o primeiro quadro visível, nem prova que todas as operações iniciais terminaram. Os clientes ainda diferem em funcionalidades e quantidade de linhas renderizadas. Esses tempos não demonstram que uma implementação abre mais rápido; uma comparação precisa instrumentar pontos de início e apresentação equivalentes e medir também interação e recursos sob cargas representativas.
