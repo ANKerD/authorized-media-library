@@ -115,6 +115,10 @@ fn admin_base() -> String {
 struct Library {
     #[serde(default)]
     server_id: String,
+    #[serde(default)]
+    library_name: String,
+    #[serde(skip)]
+    servers: std::collections::BTreeMap<String, String>,
     folders: Vec<Folder>,
     media: Vec<Media>,
 }
@@ -181,8 +185,33 @@ fn combine_catalogs(
             if preferred.contains(&base) {
                 new_routes.insert(data.server_id.clone(), base);
             }
-            combined.folders.extend(data.folders.clone());
+            let name = data.library_name.trim();
+            combined.servers.insert(
+                data.server_id.clone(),
+                if name.is_empty() {
+                    data.server_id.clone()
+                } else {
+                    name.to_owned()
+                },
+            );
+            combined
+                .folders
+                .extend(data.folders.iter().cloned().map(|mut folder| {
+                    folder.server_id = data.server_id.clone();
+                    folder
+                }));
             combined.media.extend(data.media.clone());
+        }
+    }
+    let names = combined.servers.clone();
+    for (id, name) in &mut combined.servers {
+        if names
+            .values()
+            .filter(|candidate| *candidate == name)
+            .count()
+            > 1
+        {
+            *name = format!("{name} · {id}");
         }
     }
     if let Ok(mut current) = routes().write() {
@@ -193,6 +222,8 @@ fn combine_catalogs(
 
 #[derive(Clone, Deserialize, Serialize)]
 struct Folder {
+    #[serde(default)]
+    server_id: String,
     id: String,
     name: String,
     parent_id: Option<String>,
@@ -217,6 +248,22 @@ struct Media {
     #[serde(default)]
     visual_languages: Vec<String>,
 }
+fn action_label(
+    action: &str,
+    title: &str,
+    owner: &str,
+    servers: &std::collections::BTreeMap<String, String>,
+) -> String {
+    if servers.len() > 1 {
+        format!(
+            "{action} {title} — {}",
+            servers.get(owner).map(String::as_str).unwrap_or(owner)
+        )
+    } else {
+        format!("{action} {title}")
+    }
+}
+
 fn search_key(value: &str) -> String {
     value
         .nfd()
@@ -1584,6 +1631,7 @@ fn App() -> Element {
     let next_item = queue_index.and_then(|index| queue.get(index + 1)).cloned();
     let _ = downloads_version();
     let data = library().unwrap_or_default();
+    let server_names = data.servers.clone();
     let query = search_key(search().trim());
     let current_folder = folder();
     let selected_filter = filter();
@@ -1992,14 +2040,15 @@ fn App() -> Element {
                     if folder().is_none() && query.is_empty() && (filter() == "Todos" || filter() == "Vídeos") && !continuing().is_empty() {
                         section { aria_label: "Continuar assistindo", h3 { "Continuar assistindo" }
                             for (item, fraction) in continuing() {
-                                button { aria_label: "Continuar assistindo {item.title}", onclick: move |_| {
+                                button { aria_label: action_label("Continuar assistindo", &item.title, &item.server_id, &server_names), onclick: move |_| {
                                     start_playback(item.clone(), player, player_epoch, active_player_epoch, visual_language, syncing, client_notice, progress_version);
-                                }, "{item.title} · {(fraction * 100.0).round()}%" }
+                                }, "{item.title} · {(fraction * 100.0).round()}%" if server_names.len() > 1 { if let Some(name) = server_names.get(&item.server_id) { " · {name}" } } }
                             }
                         }
                     }
                     if let Some((item, source)) = player() {
                         div { class: "player", h3 { "{item.title}" }
+                            if server_names.len() > 1 { if let Some(name) = server_names.get(&item.server_id) { p { "Servidor: {name}" } } }
                             if queue.len() > 1 {
                                 div { class: "playback-controls",
                                     button { disabled: previous_item.is_none(), onclick: { let previous = previous_item.clone(); move |_| { if let Some(item) = previous.clone() { start_playback(item, player, player_epoch, active_player_epoch, visual_language, syncing, client_notice, progress_version); } } }, "Anterior" }
@@ -2114,8 +2163,8 @@ fn App() -> Element {
                         }
                         for (item, ancestry) in folders.into_iter().take(folder_limit) {
                             div { key: "{item.id}", class: "media-row",
-                                button { class: "entry", onclick: { let item = item.clone(); move |_| { folder.set(Some(item.id.clone())); path.set(ancestry.clone()); search.set(String::new()); visible_items.set(30); } }, span { aria_hidden: "true", FolderIcon { size: 18 } } span { class: "entry-title", "{item.name}" } }
-                                button { class: "icon-button", aria_label: "Baixar {item.name} e subpastas", title: "Baixar pasta", onclick: { let id = item.id.clone(); move |_| {
+                                button { class: "entry", onclick: { let item = item.clone(); move |_| { folder.set(Some(item.id.clone())); path.set(ancestry.clone()); search.set(String::new()); visible_items.set(30); } }, span { aria_hidden: "true", FolderIcon { size: 18 } } span { class: "entry-title", "{item.name}" } if server_names.len() > 1 { if let Some(name) = server_names.get(&item.server_id) { small { class: "media-status", "{name}" } } } }
+                                button { class: "icon-button", aria_label: action_label("Baixar", &format!("{} e subpastas", item.name), &item.server_id, &server_names), title: "Baixar pasta", onclick: { let id = item.id.clone(); move |_| {
                                     let data = library().unwrap_or_default();
                                     let ids: std::collections::HashSet<_> = data.folders.iter().filter(|entry| folder_path(&data.folders, entry).iter().any(|(ancestor, _)| ancestor == &id)).map(|entry| entry.id.clone()).collect();
                                     let items: Vec<_> = data.media.into_iter().filter(|entry| entry.folder_id.as_ref().is_some_and(|folder_id| ids.contains(folder_id))).collect();
@@ -2144,6 +2193,7 @@ fn App() -> Element {
                                 } },
                                     span { aria_hidden: "true", if item.content_type.starts_with("video/") { FilePlay { size: 18 } } else if item.content_type.starts_with("audio/") { FileMusic { size: 18 } } else { FileText { size: 18 } } }
                                     span { class: "entry-title", "{item.title}" }
+                                    if server_names.len() > 1 { if let Some(name) = server_names.get(&item.server_id) { small { class: "media-status", "{name}" } } }
                                     if let Some(state) = item.processing_state.as_deref().filter(|state| *state != "ready") {
                                         small { class: "media-status", match state { "pending" => "Aguardando preparo", "processing" => "Em preparo", "failed" => "Falha no preparo", _ => "Estado de preparo não reconhecido" } }
                                     }
@@ -2159,18 +2209,18 @@ fn App() -> Element {
                                     span { class: "transfer-progress", "Na fila" }
                                 }
                                 if let Some(file) = media_path(&item).filter(|p| p.is_file()) {
-                                    button { class: "icon-button", aria_label: "Remover download de {item.title}", title: "Remover download", onclick: { let item = item.clone(); move |_| {
+                                    button { class: "icon-button", aria_label: action_label("Remover download de", &item.title, &item.server_id, &server_names), title: "Remover download", onclick: { let item = item.clone(); move |_| {
                                         match download_sync::change(registry, &item, false) {
                                             Ok(()) => match std::fs::remove_file(&file) { Ok(()) => { client_notice.set("Download removido deste dispositivo.".into()); downloads_version += 1; }, Err(e) => client_notice.set(format!("Não foi possível remover o arquivo local: {e}")) },
                                             Err(e) => client_notice.set(e),
                                         }
                                     } }, span { aria_hidden: "true", Trash { size: 18 } } }
                                 } else if download_sync::wanted(&registry(), &item) {
-                                    button { aria_label: "Cancelar download de {item.title}", onclick: { let item = item.clone(); move |_| {
+                                    button { aria_label: action_label("Cancelar download de", &item.title, &item.server_id, &server_names), onclick: { let item = item.clone(); move |_| {
                                         client_notice.set(match download_sync::change(registry, &item, false) { Ok(()) => "Cancelamento solicitado.".into(), Err(e) => e });
                                     } }, "Cancelar download" }
                                 } else {
-                                    button { class: "icon-button", aria_label: "Baixar {item.title}", title: "Baixar", disabled: downloading().is_some() || item.processing_state.as_deref().is_some_and(|state| state != "ready"), onclick: { let item = item.clone(); move |_| {
+                                    button { class: "icon-button", aria_label: action_label("Baixar", &item.title, &item.server_id, &server_names), title: "Baixar", disabled: downloading().is_some() || item.processing_state.as_deref().is_some_and(|state| state != "ready"), onclick: { let item = item.clone(); move |_| {
                                         let item = item.clone();
                                         match download_sync::change(registry, &item, true) {
                                             Ok(()) => { downloading.set(Some(Transfer { id: item.id.clone(), received: 0, total: item.size })); spawn(async move { run_requested_download(item, registry, downloading, downloads_version, client_notice).await; }); }
