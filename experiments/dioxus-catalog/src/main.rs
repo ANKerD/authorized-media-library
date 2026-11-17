@@ -1176,6 +1176,38 @@ fn local_media(item: &Media) -> Option<&Media> {
     }
 }
 
+async fn open_document(item: Media, mut notice: Signal<String>) {
+    let result = tokio::task::spawn_blocking(move || -> Result<(), String> {
+        let local = local_media(&item).ok_or("Documento local não encontrado")?;
+        let path = media_path(local).ok_or("Identificador inválido")?;
+        let ext = media_extension(&local.content_type);
+        let target = if path.extension().is_some_and(|value| value == "media") && ext != "media" {
+            let target = path.with_extension(ext);
+            std::fs::hard_link(&path, &target)
+                .map_err(|e| format!("Não foi possível preparar o documento: {e}"))?;
+            let _ = std::fs::remove_file(path);
+            target
+        } else {
+            path
+        };
+        let status = std::process::Command::new("open")
+            .arg(target)
+            .status()
+            .map_err(|e| format!("Não foi possível abrir o documento: {e}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("Não foi possível abrir o documento: {status}"))
+        }
+    })
+    .await;
+    match result {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => notice.set(e),
+        Err(e) => notice.set(format!("Não foi possível abrir o documento: {e}")),
+    }
+}
+
 fn offline_url(item: &Media) -> Result<Option<(Media, String)>, String> {
     let Some(local) = local_media(item) else {
         return Ok(None);
@@ -1753,6 +1785,7 @@ fn App() -> Element {
     let download_wakeup = use_hook(|| std::sync::Arc::new(tokio::sync::Notify::new()));
     let registry = use_signal(download_sync::load);
     let mut downloads_version = use_signal(|| 0u64);
+    let mut document_to_open = use_signal(|| None::<Media>);
     let progress_version = use_signal(|| 0u64);
     let mut client_notice = use_signal(String::new);
     let mut server_addresses = use_signal(|| {
@@ -1801,6 +1834,29 @@ fn App() -> Element {
     let mut reordering = use_signal(|| false);
     let mut notice = use_signal(String::new);
     let mut refresh = use_signal(|| 0u64);
+    use_effect(move || {
+        let _ = downloads_version();
+        let Some(requested) = document_to_open() else {
+            return;
+        };
+        if !download_sync::wanted(&registry(), &requested) {
+            document_to_open.set(None);
+            return;
+        }
+        let item = library()
+            .and_then(|catalog| {
+                catalog
+                    .media
+                    .iter()
+                    .find(|item| item.id == requested.id && item.server_id == requested.server_id)
+                    .cloned()
+            })
+            .unwrap_or(requested);
+        if local_media(&item).is_some() {
+            document_to_open.set(None);
+            spawn(open_document(item, client_notice));
+        }
+    });
     use_future(move || async move {
         match tokio::task::spawn_blocking(cleanup_media_partials).await {
             Ok(Ok(())) => (),
@@ -2999,6 +3055,10 @@ fn App() -> Element {
                     }
                     if !error().is_empty() { p { class: "error", "{error}" } }
                     if !client_notice().is_empty() { p { "{client_notice}" } }
+                    if let Some(item) = document_to_open() {
+                        p { "Aguardando download para abrir {item.title}." }
+                        button { onclick: move |_| document_to_open.set(None), "Cancelar abertura" }
+                    }
                     if let Err(e) = registry() { p { class: "error", "Não foi possível carregar o registro de downloads: {e}" } }
                     else if download_sync::has_pending(&registry()) { p { "Alterações de downloads aguardam sincronização." } }
                     input { r#type: "search", placeholder: "Buscar na biblioteca", value: "{search}", oninput: move |event| { search.set(event.value()); visible_items.set(30); } }
@@ -3205,22 +3265,27 @@ fn App() -> Element {
                         }
                         for item in media.into_iter().take(media_limit).cloned() {
                             div { key: "{item.id}", class: "media-row",
-                                button { class: "entry", disabled: item.processing_state.as_deref().is_some_and(|state| state != "ready") && local_media(&item).is_none(), onclick: { let item = item.clone(); move |_| {
+                                button { class: "entry", disabled: item.processing_state.as_deref().is_some_and(|state| state != "ready") && local_media(&item).is_none(), onclick: { let item = item.clone(); let download_wakeup = download_wakeup.clone(); move |_| {
+                                    document_to_open.set(None);
                                     let content_type = local_media(&item).unwrap_or(&item).content_type.clone();
                                     if content_type.starts_with("video/") || content_type.starts_with("audio/") { if start_playback(item.clone(), player, player_epoch, active_player_epoch, visual_language, syncing, client_notice, progress_version) { queue_origin.set(Some(local_media(&item).unwrap_or(&item).clone())); queued_extras.write().clear(); queue_excluded.write().clear(); shuffle_enabled.set(false); shuffle_order.write().clear(); } }
                                     else {
-                                        let local = local_media(&item).and_then(media_path);
-                                        let target = if let Some(path) = local {
-                                            let ext = media_extension(&content_type);
-                                            if path.extension().is_some_and(|value| value == "media") && ext != "media" {
-                                                let target = path.with_extension(ext);
-                                                match std::fs::hard_link(&path, &target) {
-                                                    Ok(()) => { let _ = std::fs::remove_file(path); target.into_os_string() }
-                                                    Err(e) => { client_notice.set(format!("Não foi possível preparar o documento local: {e}")); return; }
+                                        if local_media(&item).is_some() {
+                                            spawn(open_document(item.clone(), client_notice));
+                                        } else {
+                                            match download_sync::change(registry, &item, true) {
+                                                Ok(()) => {
+                                                    document_to_open.set(Some(item.clone()));
+                                                    let priority = download_sync::prioritize(registry, &item);
+                                                    download_wakeup.notify_one();
+                                                    client_notice.set(match priority {
+                                                        Ok(()) => format!("{} será aberto após o download.", item.title),
+                                                        Err(e) => format!("Download solicitado, mas não foi possível priorizá-lo: {e}"),
+                                                    });
                                                 }
-                                            } else { path.into_os_string() }
-                                        } else { match media_base_for(&item.server_id) { Ok(base) => format!("{base}/api/media/{}", item.id).into(), Err(e) => { client_notice.set(e); return; } } };
-                                        if let Err(e) = std::process::Command::new("open").arg(target).spawn() { client_notice.set(format!("Não foi possível abrir o arquivo: {e}")); }
+                                                Err(e) => client_notice.set(e),
+                                            }
+                                        }
                                     }
                                 } },
                                     Artwork { item: item.clone(), source: thumbnail_url(&item, refresh()) }
