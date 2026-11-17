@@ -557,9 +557,17 @@ fn offline_url(item: &Media) -> Result<Option<String>, String> {
     Ok(Some(format!("{root}/{name}")))
 }
 
+#[derive(Clone)]
+struct Transfer {
+    id: String,
+    received: u64,
+    total: Option<u64>,
+}
+
 async fn download(
     item: &Media,
     registry: Signal<Result<download_sync::Registry, String>>,
+    mut downloading: Signal<Option<Transfer>>,
 ) -> Result<(), String> {
     let target = media_path(item).ok_or("Identificador de mídia inválido")?;
     tokio::fs::create_dir_all(target.parent().ok_or("Diretório inválido")?)
@@ -579,27 +587,45 @@ async fn download(
             .map_err(|e| e.to_string())?
             .error_for_status()
             .map_err(|e| e.to_string())?;
-        if !download_sync::wanted(&registry(), item) {
+        if !download_sync::wanted(&registry.peek(), item) {
             return Err("Download cancelado.".into());
         }
         let expected = response.content_length();
+        let total = expected.or(item.size);
+        downloading.set(Some(Transfer {
+            id: item.id.clone(),
+            received: 0,
+            total,
+        }));
+        let mut last_update = std::time::Instant::now();
         let mut file = tokio::fs::File::create(&partial)
             .await
             .map_err(|e| e.to_string())?;
         let mut bytes = 0;
         while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
-            if !download_sync::wanted(&registry(), item) {
+            if !download_sync::wanted(&registry.peek(), item) {
                 return Err("Download cancelado.".into());
             }
             file.write_all(&chunk).await.map_err(|e| e.to_string())?;
             bytes += chunk.len() as u64;
+            if bytes == chunk.len() as u64
+                || last_update.elapsed() >= std::time::Duration::from_millis(500)
+                || total == Some(bytes)
+            {
+                downloading.set(Some(Transfer {
+                    id: item.id.clone(),
+                    received: bytes,
+                    total,
+                }));
+                last_update = std::time::Instant::now();
+            }
         }
         if expected.is_some_and(|size| size != bytes) || item.size.is_some_and(|size| size != bytes)
         {
             return Err("O tamanho recebido não corresponde ao arquivo do servidor.".to_owned());
         }
         file.sync_all().await.map_err(|e| e.to_string())?;
-        if !download_sync::wanted(&registry(), item) {
+        if !download_sync::wanted(&registry.peek(), item) {
             return Err("Download cancelado.".into());
         }
         tokio::fs::rename(&partial, &target)
@@ -617,12 +643,12 @@ async fn download(
 async fn run_requested_download(
     item: Media,
     registry: Signal<Result<download_sync::Registry, String>>,
-    mut downloading: Signal<Option<String>>,
+    mut downloading: Signal<Option<Transfer>>,
     mut downloads_version: Signal<u64>,
     mut notice: Signal<String>,
 ) -> bool {
     notice.set(format!("Baixando {}…", item.title));
-    let result = download(&item, registry).await;
+    let result = download(&item, registry, downloading).await;
     let still_wanted = download_sync::wanted(&registry(), &item);
     let completed = still_wanted && result.is_ok();
     if !still_wanted {
@@ -838,7 +864,7 @@ fn App() -> Element {
     let mut subtitle_epoch = use_signal(|| 0u64);
     let syncing = use_signal(|| false);
     let mut last_position = use_signal(std::time::Instant::now);
-    let mut downloading = use_signal(|| None::<String>);
+    let mut downloading = use_signal(|| None::<Transfer>);
     let registry = use_signal(download_sync::load);
     let mut downloads_version = use_signal(|| 0u64);
     let progress_version = use_signal(|| 0u64);
@@ -986,7 +1012,11 @@ fn App() -> Element {
                     .unwrap_or(0);
                 if let Some(item) = candidates.get(index).cloned() {
                     last_attempted = Some(item.id.clone());
-                    downloading.set(Some(item.id.clone()));
+                    downloading.set(Some(Transfer {
+                        id: item.id.clone(),
+                        received: 0,
+                        total: item.size,
+                    }));
                     if run_requested_download(
                         item,
                         registry,
@@ -1621,6 +1651,16 @@ fn App() -> Element {
                                         small { class: "media-status", match state { "pending" => "Aguardando preparo", "processing" => "Em preparo", "failed" => "Falha no preparo", _ => "Estado de preparo não reconhecido" } }
                                     }
                                 }
+                                if let Some(transfer) = downloading().filter(|transfer| transfer.id == item.id) {
+                                    if let Some(total) = transfer.total.filter(|total| *total > 0) {
+                                        div { class: "transfer-progress",
+                                            span { "Recebendo {((transfer.received as u128 * 100) / total as u128).min(100)}%" }
+                                            progress { max: "100", value: "{((transfer.received as u128 * 100) / total as u128).min(100)}", aria_label: "Download de {item.title}" }
+                                        }
+                                    } else { span { class: "transfer-progress", "{transfer.received} bytes recebidos" } }
+                                } else if download_sync::wanted(&registry(), &item) && !media_path(&item).is_some_and(|path| path.is_file()) {
+                                    span { class: "transfer-progress", "Na fila" }
+                                }
                                 if let Some(file) = media_path(&item).filter(|p| p.is_file()) {
                                     button { class: "icon-button", aria_label: "Remover download de {item.title}", title: "Remover download", onclick: { let item = item.clone(); move |_| {
                                         match download_sync::change(registry, &item, false) {
@@ -1636,7 +1676,7 @@ fn App() -> Element {
                                     button { class: "icon-button", aria_label: "Baixar {item.title}", title: "Baixar", disabled: downloading().is_some() || item.processing_state.as_deref().is_some_and(|state| state != "ready"), onclick: { let item = item.clone(); move |_| {
                                         let item = item.clone();
                                         match download_sync::change(registry, &item, true) {
-                                            Ok(()) => { downloading.set(Some(item.id.clone())); spawn(async move { run_requested_download(item, registry, downloading, downloads_version, client_notice).await; }); }
+                                            Ok(()) => { downloading.set(Some(Transfer { id: item.id.clone(), received: 0, total: item.size })); spawn(async move { run_requested_download(item, registry, downloading, downloads_version, client_notice).await; }); }
                                             Err(e) => client_notice.set(e),
                                         }
                                     } }, span { aria_hidden: "true", Download { size: 18 } } }

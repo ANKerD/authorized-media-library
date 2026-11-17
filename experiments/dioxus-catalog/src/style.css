@@ -59,6 +59,8 @@ button.active:hover:not(:disabled) { background: var(--accent); }
 .entry:hover:not(:disabled) { background: var(--control); }
 .media-row { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--border); }
 .media-row .entry { flex: 1; width: auto; border: 0; }
+.transfer-progress { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.transfer-progress progress { width: 80px; accent-color: var(--accent); }
 .queue-job { padding: 12px 0; border-bottom: 1px solid var(--border); }
 .queue-item { padding: 8px 0 8px 16px; }
 .player { margin: 16px 0; }
