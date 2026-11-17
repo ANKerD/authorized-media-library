@@ -54,7 +54,7 @@ O player da POC consulta as faixas de áudio e legenda expostas pela WebView e p
 
 A fila local da POC inicia até seis downloads simultâneos; o cancelamento e o progresso são individuais. Após falha, uma nova tentativa automática aguarda pelo menos 15 segundos; priorizar o item libera a próxima tentativa. A atualização incremental de legendas aguarda a conclusão das transferências ativas.
 
-No macOS, o servidor da POC mantém um monitor de rede próprio. Se o estado não for atualizado, a fila de rede aguarda confirmação; o monitor não depende do Bjorn Server instalado.
+No macOS, o servidor da POC mantém um monitor de rede próprio e tenta reiniciá-lo se ele encerrar. Se o estado não for atualizado, a fila de rede aguarda confirmação; o monitor não depende do Bjorn Server instalado.
 
 Bonjour anuncia `_bjorn._tcp.local.` na rede local. Os clientes associam endereços à identidade retornada pelo servidor e lembram rotas para novas tentativas. Endereços manuais permitem acesso por Tailscale. A conexão persistente significa cadastro e reconexão, sem um socket permanente.
 

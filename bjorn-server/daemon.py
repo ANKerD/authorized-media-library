@@ -1345,15 +1345,35 @@ class BjornDaemon:
 
 daemon = BjornDaemon()
 app = FastAPI(title="Bjorn Server Daemon")
+network_monitor_stop = threading.Event()
+
+
+def supervise_network_monitor(binary, state):
+    while not network_monitor_stop.is_set():
+        try:
+            process = subprocess.Popen([binary, state, str(os.getpid())])
+            while process.poll() is None and not network_monitor_stop.wait(1): pass
+            if process.poll() is None:
+                process.terminate()
+                try: process.wait(timeout=5)
+                except subprocess.TimeoutExpired: process.kill(); process.wait()
+        except OSError as error:
+            print(f'Monitor de rede da POC: {error}', flush=True)
+        try: Path(state).unlink(missing_ok=True)
+        except OSError as error: print(f'Monitor de rede da POC: {error}', flush=True)
+        if network_monitor_stop.wait(2): return
 
 
 @app.on_event("startup")
 def startup():
+    if monitor := os.environ.get('BJORN_NETWORK_MONITOR'):
+        threading.Thread(target=supervise_network_monitor, args=(monitor, os.environ['BJORN_NETWORK_STATE']), daemon=True).start()
     daemon.start()
 
 
 @app.on_event("shutdown")
 def shutdown():
+    network_monitor_stop.set()
     daemon.stop()
 
 

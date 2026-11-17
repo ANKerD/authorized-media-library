@@ -56,7 +56,7 @@ if "BJORN_NETWORK_STATE" not in environment:
                 binary = Path(temporary) / "network-monitor"
                 subprocess.run([swiftc, "-O", str(source), "-o", str(binary)], check=True, capture_output=True, timeout=120)
                 os.replace(binary, monitor)
-        subprocess.Popen([str(monitor), environment["BJORN_NETWORK_STATE"], str(os.getpid())])
+        environment["BJORN_NETWORK_MONITOR"] = str(monitor)
     except (OSError, subprocess.SubprocessError) as error:
         print(f"Monitor de rede da POC não iniciado ({error}); transferências aguardam confirmação.", file=sys.stderr, flush=True)
 daemon = Path(__file__).resolve().parents[2] / "bjorn-server/daemon.py"
