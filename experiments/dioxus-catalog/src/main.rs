@@ -922,6 +922,14 @@ fn App() -> Element {
     });
     use_future(move || async move {
         loop {
+            tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+            if !error.peek().is_empty() {
+                refresh += 1;
+            }
+        }
+    });
+    use_future(move || async move {
+        loop {
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             if page() {
                 match fetch::<Status>(format!("{}/api/admin/status", admin_base())).await {
