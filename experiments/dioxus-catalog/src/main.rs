@@ -2453,6 +2453,10 @@ fn App() -> Element {
                                 });
                             } }, "Iniciar servidor" }
                         }
+                        button { disabled: sending(), onclick: move |_| { sending.set(true); spawn(async move {
+                            notice.set(match queue_action("restart", None).await { Ok(()) => "Reinício solicitado; verificando o estado do servidor.".into(), Err(e) => e });
+                            sending.set(false); refresh += 1;
+                        }); }, "Reiniciar servidor da POC" }
                         if state.network_paused { p { "Transferências pausadas pela rede." } }
                         if !state.download_status.is_empty() { p { "{state.download_status}" } }
                         if !state.conversion_status.is_empty() { p { "{state.conversion_status}" } }
