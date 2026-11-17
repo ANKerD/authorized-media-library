@@ -106,20 +106,26 @@ pub fn has_pending(state: &Result<Registry, String>) -> bool {
 }
 
 pub async fn flush(mut state: Signal<Result<Registry, String>>, items: &[Media]) {
-    for item in items {
-        let Ok(snapshot) = state() else { return };
-        if !snapshot.initialized.contains(&item.server_id)
-            && !snapshot
-                .removed
-                .get(&item.server_id)
-                .is_some_and(|ids| ids.contains(&item.id))
-            && media_path(item).is_some_and(|path| path.is_file())
-            && !wanted(&Ok(snapshot), item)
-        {
-            if change(state, item, true).is_err() {
-                return;
-            }
-        }
+    let Ok(snapshot) = state() else { return };
+    let local: Vec<_> = items
+        .iter()
+        .filter(|item| {
+            !item.server_id.is_empty()
+                && !snapshot.initialized.contains(&item.server_id)
+                && !snapshot
+                    .removed
+                    .get(&item.server_id)
+                    .is_some_and(|ids| ids.contains(&item.id))
+                && !snapshot
+                    .owners
+                    .get(&item.server_id)
+                    .is_some_and(|ids| ids.contains(&item.id))
+                && media_path(item).is_some_and(|path| path.is_file())
+        })
+        .cloned()
+        .collect();
+    if !local.is_empty() && change_many(state, &local, true).is_err() {
+        return;
     }
     let Ok(snapshot) = state() else { return };
     let owners: BTreeSet<_> = items

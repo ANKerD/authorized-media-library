@@ -884,10 +884,11 @@ fn App() -> Element {
             let items = library().map(|value| value.media).unwrap_or_default();
             download_sync::flush(registry, &items).await;
             if downloading().is_none() {
+                let desired = registry();
                 let candidates: Vec<_> = items
                     .into_iter()
                     .filter(|item| {
-                        download_sync::wanted(&registry(), item)
+                        download_sync::wanted(&desired, item)
                             && !media_path(item).is_some_and(|p| p.is_file())
                             && item
                                 .processing_state
