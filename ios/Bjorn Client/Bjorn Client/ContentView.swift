@@ -314,6 +314,14 @@ struct ContentView: View {
         mainLayout
         .tint(BjornDesign.accent)
         .onAppear {
+            #if os(macOS)
+            (NSApp.delegate as? DesktopAppDelegate)?.stopPlayback = {
+                player?.pause()
+                if let selectedNetworkTV, let item = playingItem {
+                    try? await cache.commandTV("stop", device: selectedNetworkTV.id, item: item)
+                }
+            }
+            #endif
             let bundle = Bundle.main
             let attributes = try? FileManager.default.attributesOfItem(atPath: bundle.bundleURL.path)
             let inode = (attributes?[.systemFileNumber] as? NSNumber)?.stringValue ?? ""
