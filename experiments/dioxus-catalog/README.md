@@ -1,6 +1,6 @@
 # POC: Bjorn com Dioxus
 
-Um torrent `.torrent` sintético foi enviado pela interface ao servidor isolado e concluído com o `aria2`; o arquivo apareceu na biblioteca e seu SHA-256 correspondeu ao da origem. O teste usou rastreador e fonte HTTP locais, sem peers externos, com DHT e descoberta local desativados. O `aria2` registrou falha ao associar a porta IPv6, mas concluiu pela fonte HTTP. Links magnet e transferências entre peers ainda não foram verificados de ponta a ponta.
+Um torrent `.torrent` sintético foi enviado pela interface ao servidor isolado e concluído com o `aria2`; o arquivo apareceu na biblioteca e seu SHA-256 correspondeu ao da origem. O teste usou rastreador e fonte HTTP locais, sem peers externos, com DHT e descoberta local desativados. O `aria2` registrou falha ao associar a porta IPv6, mas concluiu pela fonte HTTP. Em outra verificação, um link magnet foi enviado pela interface e o servidor recebeu metadados e conteúdo de um peer local, sem fonte HTTP de conteúdo; o arquivo concluído também correspondeu ao SHA-256 da origem. Conexões com peers externos não foram verificadas.
 
 Protótipo macOS independente para explorar Dioxus 0.7. Usa um Bjorn Server separado: a biblioteca usa `127.0.0.1:18081` e a administração usa `127.0.0.1:18082`. O servidor da POC mantém configuração e pasta de mídia próprias; por padrão escuta apenas no próprio Mac e não anuncia Bonjour. Não substitui os aplicativos atuais.
 
