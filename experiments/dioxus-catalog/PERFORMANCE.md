@@ -1,5 +1,21 @@
 # Comparação exploratória: busca
 
+
+## Lote com a fila independente da WebView
+
+**O ensaio não demonstra que a interface Dioxus seja mais rápida.** Em 17/11/2026, cinco rodadas por cliente foram alternadas no mesmo Mac de dez núcleos, após uma rodada de aquecimento para cada um. As cópias Release usaram o código do Bjorn Desktop 0.2.25 instalado e a POC no commit `2a6818a`, com dados e identificadores isolados. A sequência medida foi Swift–POC, POC–Swift, Swift–POC, POC–Swift e Swift–POC.
+
+A [fixture HTTP](benchmarks/batch_fixture.py), em `127.0.0.1:18081`, serviu oito arquivos sintéticos de 1 MiB, com espera de 50 ms entre blocos de 32 KiB. O relógio começou na primeira requisição de arquivo e terminou quando uma observação externa, a cada aproximadamente 50 ms, encontrou os oito arquivos finais no diretório. Após cada rodada foram verificados tamanho e conteúdo de todos os arquivos, além de oito requisições de download; a POC realizou oito confirmações de revisão por `HEAD`, enquanto o Swift não as realizou. Os [dados por rodada](benchmarks/batch-detached-queue.tsv) incluem aquecimentos e carga do sistema.
+
+| Cliente | Mediana até encontrar os oito arquivos | Faixa | Rodadas |
+| --- | ---: | ---: | ---: |
+| SwiftUI | 3.481,15 ms | 3.395,98–3.639,53 ms | 5 |
+| Dioxus | 3.374,14 ms | 3.314,99–3.549,09 ms | 5 |
+
+As faixas se sobrepõem e a fonte simulada impõe aproximadamente 3,10 s para duas ondas de downloads. A carga média de um minuto variou de 2,78 a 3,67 durante as rodadas medidas, com outros aplicativos ativos. O início da interação não foi medido e encontrar arquivos no diretório não comprova atualização visual nem gravação física definitiva.
+
+As cópias tiveram instrumentações diferentes: o Swift iniciou a fila sem sua interface habitual, usando uma janela vazia oculta; a POC criou a interface Dioxus invisível e solicitou o lote automaticamente. Portanto, as diferenças de inicialização e de verificação de revisão também impedem atribuir a diferença observada à tecnologia da interface. O ensaio não mede responsividade, memória, energia ou rede entre dispositivos.
+
 ## CPU com reprodução em segundo plano
 
 **Resultado limitado: a amostra não demonstra vantagem da POC.** Em 17/11/2026, foram feitas cinco rodadas por cliente no mesmo Mac de dez núcleos lógicos, com processos reiniciados entre rodadas e o mesmo MP4 sintético de 30 segundos, 1280 × 720, H.264, 30 quadros/s e 20.562.956 bytes, servido em loopback pela API isolada. A ordem foi Swift–POC, POC–Swift, Swift–POC, POC–Swift e Swift–POC; os caches do sistema estavam aquecidos.
