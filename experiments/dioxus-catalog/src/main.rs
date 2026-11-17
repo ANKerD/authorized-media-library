@@ -240,6 +240,8 @@ struct Media {
     server_id: String,
     folder_id: Option<String>,
     content_type: String,
+    #[serde(default)]
+    thumbnail_id: Option<String>,
     processing_state: Option<String>,
     #[serde(default)]
     size: Option<u64>,
@@ -261,6 +263,53 @@ fn action_label(
         )
     } else {
         format!("{action} {title}")
+    }
+}
+
+fn thumbnail_url(item: &Media, generation: u64) -> Option<String> {
+    let base = media_base_for(&item.server_id).ok()?;
+    let mut url = if item.content_type.starts_with("video/") {
+        if progress_path(item).is_none()
+            || item
+                .processing_state
+                .as_deref()
+                .is_some_and(|state| state != "ready")
+        {
+            return None;
+        }
+        let mut url =
+            reqwest::Url::parse(&format!("{base}/api/media/{}/thumbnail", item.id)).ok()?;
+        if let Some(revision) = &item.revision {
+            url.query_pairs_mut().append_pair("revision", revision);
+        }
+        url
+    } else {
+        let id = item
+            .thumbnail_id
+            .as_ref()
+            .filter(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_hexdigit()))?;
+        reqwest::Url::parse(&format!("{base}/api/media/{id}")).ok()?
+    };
+    static SESSION: std::sync::OnceLock<uuid::Uuid> = std::sync::OnceLock::new();
+    url.query_pairs_mut().append_pair(
+        "poc_refresh",
+        &format!("{}-{generation}", SESSION.get_or_init(uuid::Uuid::new_v4)),
+    );
+    Some(url.into())
+}
+
+#[component]
+fn Artwork(item: Media, source: Option<String>) -> Element {
+    let mut failed = use_signal(|| None::<String>);
+    let source = source.filter(|source| failed().as_ref() != Some(source));
+    rsx! {
+        span { class: "artwork", aria_hidden: "true",
+            if let Some(source) = source {
+                img { src: "{source}", alt: "", loading: "lazy", onerror: move |_| failed.set(Some(source.clone())) }
+            } else if item.content_type.starts_with("video/") { FilePlay { size: 18 } }
+            else if item.content_type.starts_with("audio/") { FileMusic { size: 18 } }
+            else { FileText { size: 18 } }
+        }
     }
 }
 
@@ -2191,7 +2240,7 @@ fn App() -> Element {
                                         if let Err(e) = std::process::Command::new("open").arg(target).spawn() { client_notice.set(format!("Não foi possível abrir o arquivo: {e}")); }
                                     }
                                 } },
-                                    span { aria_hidden: "true", if item.content_type.starts_with("video/") { FilePlay { size: 18 } } else if item.content_type.starts_with("audio/") { FileMusic { size: 18 } } else { FileText { size: 18 } } }
+                                    Artwork { item: item.clone(), source: thumbnail_url(&item, refresh()) }
                                     span { class: "entry-title", "{item.title}" }
                                     if server_names.len() > 1 { if let Some(name) = server_names.get(&item.server_id) { small { class: "media-status", "{name}" } } }
                                     if let Some(state) = item.processing_state.as_deref().filter(|state| *state != "ready") {

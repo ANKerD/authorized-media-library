@@ -54,6 +54,8 @@ button.active:hover:not(:disabled) { background: var(--accent); }
 .entry { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; text-align: left; background: transparent; border-radius: 0; border-bottom: 1px solid var(--border); }
 .entry:disabled { opacity: 1; color: var(--muted); }
 .entry > span:first-child { display: inline-flex; flex-shrink: 0; color: var(--muted); }
+.artwork { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 36px; overflow: hidden; border-radius: 4px; background: var(--control); }
+.artwork img { width: 100%; height: 100%; object-fit: cover; }
 .entry-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .media-status { margin-left: auto; color: var(--muted); text-align: right; }
 .entry:hover:not(:disabled) { background: var(--control); }
