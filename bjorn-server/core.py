@@ -36,7 +36,7 @@ from zeroconf import ServiceInfo
 from zeroconf.asyncio import AsyncZeroconf
 
 
-NETWORK_PAUSED = "Transferências pausadas: rede tarifada, economia de dados ou conexão indisponível."
+NETWORK_PAUSED = "Transferências pausadas: rede limitada, conexão indisponível ou estado da rede não confirmado."
 THUMBNAIL_SLOTS = threading.BoundedSemaphore(2)
 AIRPLAY_CACHE_LIMIT = 5 * 1024**3
 AIRPLAY_CACHE_GRACE = 24 * 60 * 60

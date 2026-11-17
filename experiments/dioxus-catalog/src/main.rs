@@ -2995,7 +2995,7 @@ fn App() -> Element {
                             notice.set(match queue_action("restart", None).await { Ok(()) => "Reinício solicitado; verificando o estado do servidor.".into(), Err(e) => e });
                             sending.set(false); refresh += 1;
                         }); }, "Reiniciar servidor da POC" }
-                        if state.network_paused { p { "Transferências pausadas pela rede." } }
+                        if state.network_paused { p { "Transferências pausadas: rede limitada, conexão indisponível ou estado da rede não confirmado." } }
                         if !state.download_status.is_empty() { p { "{state.download_status}" } }
                         if let Some(download) = state.download.filter(|job| job.state != "idle") {
                             section { class: "queue-job", aria_label: "Download do servidor",
@@ -3028,7 +3028,7 @@ fn App() -> Element {
                                     button { disabled: sending(), onclick: { let allow_metered = state.network_paused; move |_| { let id = job.id; sending.set(true); spawn(async move {
                                         notice.set(match queue_action(&format!("playlist-queue/{id}/inspect"), Some(serde_json::json!({"allow_metered": allow_metered}))).await { Ok(()) => "Consulta solicitada.".into(), Err(e) => e });
                                         sending.set(false); refresh += 1;
-                                    }); } }, if state.network_paused { "Consultar playlist em rede limitada" } else { "Tentar consulta novamente" } }
+                                    }); } }, if state.network_paused { "Consultar mesmo com rede limitada ou não confirmada" } else { "Tentar consulta novamente" } }
                                 }
                                 if job.state == "paused" {
                                     button { disabled: sending(), onclick: move |_| { let id = job.id; sending.set(true); spawn(async move {
@@ -3045,7 +3045,7 @@ fn App() -> Element {
                                             button { disabled: sending(), onclick: { let allow_metered = state.network_paused || job.state == "paused"; move |_| { let id = job.id; let index = item.index; sending.set(true); spawn(async move {
                                                 notice.set(match queue_action(&format!("playlist-queue/{id}/{index}/download"), Some(serde_json::json!({"allow_metered": allow_metered}))).await { Ok(()) => "Download solicitado.".into(), Err(e) => e });
                                                 sending.set(false); refresh += 1;
-                                            }); } }, if state.network_paused { "Baixar agora em rede limitada" } else if job.state == "paused" { "Baixar agora" } else { "Tentar novamente" } }
+                                            }); } }, if state.network_paused { "Baixar mesmo com rede limitada ou não confirmada" } else if job.state == "paused" { "Baixar agora" } else { "Tentar novamente" } }
                                         }
                                     }
                                 }
