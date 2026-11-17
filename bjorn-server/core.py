@@ -782,6 +782,20 @@ def create_app(settings: Settings) -> FastAPI:
         media_id: str | None = None
         position: float = Field(default=0, ge=0, allow_inf_nan=False)
 
+    @app.get("/api/tv/status")
+    async def tv_status(device_id: str):
+        device = tv_devices.get(device_id)
+        if not device: raise HTTPException(404, "TV não encontrada. Busque novamente.")
+        try:
+            service = device.profile_device.service("urn:schemas-upnp-org:service:AVTransport:1")
+            state = await service.action("GetTransportInfo").async_call(InstanceID=0)
+            position = await service.action("GetPositionInfo").async_call(InstanceID=0)
+            def seconds(value):
+                match = re.fullmatch(r"(\d+):(\d+):(\d+(?:\.\d+)?)", value or "")
+                return int(match[1]) * 3600 + int(match[2]) * 60 + float(match[3]) if match else None
+            return {"state": state["CurrentTransportState"], "position": seconds(position.get("RelTime")), "duration": seconds(position.get("TrackDuration"))}
+        except Exception as error: raise HTTPException(502, "Não foi possível consultar a reprodução na TV.") from error
+
     @app.post("/api/tv")
     async def control_tv(command: TVCommand):
         device = tv_devices.get(command.device_id)
@@ -811,6 +825,9 @@ def create_app(settings: Settings) -> FastAPI:
             elif command.action == "play": await device.async_play()
             elif command.action == "pause": await device.async_pause()
             elif command.action == "stop": await device.async_stop()
+            elif command.action == "seek":
+                from datetime import timedelta
+                await device.async_seek_rel_time(timedelta(seconds=command.position))
             else: raise HTTPException(400, "Comando desconhecido.")
         except HTTPException: raise
         except Exception as error: raise HTTPException(502, "A TV não confirmou o comando. Tente novamente ou use o controle da TV.") from error

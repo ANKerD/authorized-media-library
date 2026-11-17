@@ -282,7 +282,7 @@ struct ContentView: View {
     @State private var selectedTab = 0
     @State private var libraryFilter: LibraryFilter = .all
     @StateObject private var playbackPresentation = PlaybackPresentation()
-    private var isPlaying: Bool { playbackPresentation.isPlaying }
+    private var isPlaying: Bool { selectedNetworkTV == nil ? playbackPresentation.isPlaying : (networkTVPlaying ?? false) }
     @State private var subtitleRequest: MediaItem?
     @State private var subtitleSubmitted = false
     @State private var showSubtitleConfirmation = false
@@ -304,6 +304,8 @@ struct ContentView: View {
     @State private var airPlayFileServer = AirPlayFileServer()
     @State private var showsNetworkTV = false
     @State private var selectedNetworkTV: MediaCache.NetworkTV?
+    @State private var networkTVPlaying: Bool?
+    @State private var networkTVStatusError = false
     @State private var airPlayRouteActive = false
     @State private var resetPlaybackAfterAirPlay = false
     @State private var playbackError: String?
@@ -421,7 +423,20 @@ struct ContentView: View {
             Button("Ativar") { syncOnCellular = true }
             Button("Cancelar", role: .cancel) { }
         } message: { Text("Isso pode consumir uma quantidade significativa do seu plano de dados.") }
-        .onChange(of: playingItem?.id) { _, _ in selectedNetworkTV = nil }
+        .task(id: selectedNetworkTV?.id) {
+            guard let device = selectedNetworkTV, let item = playingItem else { networkTVPlaying = nil; return }
+            while !Task.isCancelled {
+                do {
+                    let status = try await cache.networkTVStatus(device.id, item: item)
+                    guard !Task.isCancelled else { return }
+                    networkTVStatusError = false
+                    networkTVPlaying = status.state == "PLAYING" ? true : status.state == "PAUSED_PLAYBACK" || status.state == "STOPPED" ? false : nil
+                    if !isScrubbing, let position = status.position { playbackPosition = position }
+                    if let duration = status.duration, duration > 0 { playbackDuration = duration }
+                } catch { networkTVPlaying = nil; networkTVStatusError = true }
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
         .sheet(isPresented: $showsNetworkTV) {
             if let item = playingItem, let player { NetworkTVView(cache: cache, item: item, player: player, selected: $selectedNetworkTV, prepareAirPlay: { prepareAirPlay(player) }) }
         }
@@ -1572,7 +1587,16 @@ struct ContentView: View {
         VStack(spacing: 0) {
             ZStack {
                 VideoSurface(player: player)
-                if showVisualText, let visualTrack, !airPlayRouteActive {
+                if let device = selectedNetworkTV {
+                    Color.black
+                    VStack(spacing: 8) {
+                        Image(systemName: "tv").font(.title2)
+                        Text(device.name).font(.headline)
+                        if networkTVStatusError { Text("Não foi possível consultar a TV.").font(.caption).foregroundStyle(.secondary) }
+                    }
+                    .foregroundStyle(.white)
+                }
+                if showVisualText, let visualTrack, !airPlayRouteActive, selectedNetworkTV == nil {
                     VisualSubtitleOverlay(track: visualTrack, time: playbackPosition).allowsHitTesting(false)
                 }
                 if isBuffering { ProgressView().tint(.white).allowsHitTesting(false) }
@@ -1599,12 +1623,14 @@ struct ContentView: View {
                         Image(systemName: isPlaying ? "pause.fill" : "play.fill").frame(width: 36, height: 44)
                     }
                     .accessibilityLabel(isPlaying ? "Pausar" : "Reproduzir")
+                    .disabled(selectedNetworkTV != nil && networkTVPlaying == nil)
                     Button { showsDesktopVolume.toggle() } label: {
                         Image(systemName: desktopMuted || desktopVolume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
                             .frame(width: 36, height: 44)
                     }
                     .accessibilityLabel("Volume")
-                    .help("Volume")
+                    .help(selectedNetworkTV == nil ? "Volume" : "Controle o volume pelo controle da TV")
+                    .disabled(selectedNetworkTV != nil)
                     .popover(isPresented: $showsDesktopVolume) {
                         HStack {
                             Button {
@@ -1629,8 +1655,8 @@ struct ContentView: View {
                         .font(.caption.monospacedDigit())
                         .fixedSize()
                     Spacer(minLength: 0)
-                    audioTracksButton(player)
-                    subtitlesButton(player, item)
+                    audioTracksButton(player).disabled(selectedNetworkTV != nil)
+                    subtitlesButton(player, item).disabled(selectedNetworkTV != nil)
                     Menu {
                         Menu("Velocidade de reprodução") {
                             ForEach([0.5, 1, 1.25, 1.5, 2, 3, 4], id: \.self) { rate in
@@ -1650,6 +1676,7 @@ struct ContentView: View {
                     }
                     .accessibilityLabel("Configurações de reprodução")
                     .help("Configurações de reprodução")
+                    .disabled(selectedNetworkTV != nil)
                     castButton()
                     Button { isDesktopVideoExpanded.toggle() } label: {
                         Image(systemName: isDesktopVideoExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
@@ -1690,6 +1717,7 @@ struct ContentView: View {
         timeObserver = nil; endObserver = nil; stateObserver = nil; itemObserver = nil; externalPlaybackObserver = nil
         player = nil; playingItem = nil; playbackSource = nil; pendingSeek = nil
         preloadedItem = nil; preloadedID = nil
+        selectedNetworkTV = nil; networkTVPlaying = nil
         isBuffering = false; preparingAirPlay = false; preparingSpeed = false; airPlayRouteActive = false
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         isDesktopVideoExpanded = false
@@ -1891,6 +1919,13 @@ struct ContentView: View {
     }
 
     private func seek(_ player: AVPlayer, at seconds: Double) {
+        if let device = selectedNetworkTV, let item = playingItem {
+            Task {
+                do { try await cache.commandTV("seek", device: device.id, item: item, position: seconds) }
+                catch { playbackError = error.localizedDescription }
+            }
+            return
+        }
         playbackPosition = seconds
         pendingSeek = seconds
         airPlayFileServer.update(position: seconds)
@@ -2282,6 +2317,11 @@ struct ContentView: View {
     }
 
     private func playOrStream(_ item: MediaItem) async {
+        if let device = selectedNetworkTV, let previous = playingItem, previous.id != item.id {
+            do { try await cache.commandTV("stop", device: device.id, item: previous) }
+            catch { playbackError = error.localizedDescription; return }
+            selectedNetworkTV = nil
+        }
         guard item.isReady || cache.localURL(for: item) != nil else { cache.status = "Arquivo ainda não está pronto para iPhone"; return }
         if cache.localURL(for: item) == nil { await stream(item) }
         else { await play(item) }
@@ -2336,6 +2376,14 @@ struct ContentView: View {
 
     private func togglePlayback() {
         guard let player else { return }
+        if let device = selectedNetworkTV, let item = playingItem {
+            guard let playing = networkTVPlaying else { return }
+            Task {
+                do { try await cache.commandTV(playing ? "pause" : "play", device: device.id, item: item); networkTVPlaying = !playing }
+                catch { playbackError = error.localizedDescription }
+            }
+            return
+        }
         if player.timeControlStatus != .paused { player.pause(); savePosition() }
         else { player.defaultRate = Float(airPlayRouteActive ? 1 : speed); player.play() }
         playbackPresentation.refresh(player)
@@ -2560,7 +2608,7 @@ struct ContentView: View {
             }
         }
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [cache] time in
-            guard player.currentItem === itemToPlay else { return }
+            guard player.currentItem === itemToPlay, selectedNetworkTV == nil else { return }
             let seconds = time.seconds * timeScale
             let duration = (player.currentItem?.duration.seconds ?? 0) * timeScale
             guard seconds.isFinite else { return }
@@ -2763,15 +2811,6 @@ private struct NetworkTVView: View {
                 .frame(height: CGFloat(min(devices.count, 4)) * 44)
             }
 
-            if selected != nil {
-                Divider().padding(.vertical, 8)
-                HStack(spacing: 8) {
-                    Button("Reproduzir") { if let selected { send("play", to: selected) } }
-                    Button("Pausar") { if let selected { send("pause", to: selected) } }
-                    Button("Parar") { if let selected { send("stop", to: selected) } }
-                }
-                .disabled(loading)
-            }
             if let error {
                 Text(error).font(.callout).foregroundStyle(.secondary).padding(.top, 8)
             }
@@ -2800,7 +2839,7 @@ private struct NetworkTVView: View {
             do {
                 let current = player.currentTime().seconds
                 try await cache.commandTV(action, device: device.id, item: item, position: action == "start" && current.isFinite ? max(0, current) : 0)
-                if action == "start" { selected = device; player.pause() }
+                if action == "start" { player.pause(); selected = device; dismiss() }
                 if action == "stop" { selected = nil }
             } catch { self.error = error.localizedDescription }
             loading = false
