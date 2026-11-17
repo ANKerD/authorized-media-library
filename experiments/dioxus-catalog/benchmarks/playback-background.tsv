@@ -1,0 +1,15 @@
+serie	rodada	cliente	cpu_percentual	intervalo_segundos	leituras	inicio_reproducao_s	ultimo_progresso_s	processos_contados
+exploratoria	1	swift	7.792	7.957	39	1.908	9.178	1
+exploratoria	2	poc	9.205	7.931	38	2.01	7.22	4
+exploratoria	3	poc	9.577	7.936	38	1.973	7.621	4
+exploratoria	4	swift	8.902	7.976	39	1.726	8.956	1
+principal	1	swift	8.417	7.96	39	1.762	9.93	1
+principal	2	poc	9.349	7.915	38	1.784	7.231	4
+principal	3	poc	9.433	7.951	38	1.719	7.154	4
+principal	4	swift	8.272	7.979	39	1.681	9.879	1
+principal	5	swift	8.878	7.997	39	1.726	9.905	1
+principal	6	poc	8.209	7.918	38	1.647	7.178	4
+principal	7	poc	9.189	7.944	38	1.719	7.146	4
+principal	8	swift	7.16	7.961	39	1.621	8.948	1
+principal	9	swift	8.63	7.996	39	1.63	9.786	1
+principal	10	poc	9.804	7.956	38	1.764	7.199	4

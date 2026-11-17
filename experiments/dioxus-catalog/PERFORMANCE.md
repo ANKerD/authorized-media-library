@@ -1,5 +1,24 @@
 # Comparação exploratória: busca
 
+## CPU com reprodução em segundo plano
+
+**Resultado limitado: a amostra não demonstra vantagem da POC.** Em 17/11/2026, foram feitas cinco rodadas por cliente no mesmo Mac de dez núcleos lógicos, com processos reiniciados entre rodadas e o mesmo MP4 sintético de 30 segundos, 1280 × 720, H.264, 30 quadros/s e 20.562.956 bytes, servido em loopback pela API isolada. A ordem foi Swift–POC, POC–Swift, Swift–POC, POC–Swift e Swift–POC; os caches do sistema estavam aquecidos.
+
+A cópia Swift Release usou o código do Desktop 0.2.25 instalado, com identificadores, sessões, diretório de downloads e rota de servidor próprios. A cópia Dioxus Release usou o código da POC em `f223d9f`; os arquivos Rust do cliente permaneciam iguais em `1166f9f`. Nenhuma instalação em uso foi alterada. As cópias foram instrumentadas para iniciar a mesma mídia automaticamente, com as janelas ocultas. O Swift carregou o catálogo explicitamente e ocultou sua janela; a POC criou a janela invisível, iniciou o player a partir do catálogo salvo e não inicializou a fila pela interação habitual. A POC acrescentou `crossorigin` ao vídeo e o servidor temporário aceitou CORS para a verificação do quadro.
+
+Antes de cada leitura, o Swift confirmou um buffer de vídeo com `AVPlayerItemVideoOutput`, que foi removido antes da medição. A POC desenhou um quadro em um canvas e leu um pixel não preto; ambas confirmaram reprodução em andamento. Depois da leitura, o Swift informou avanço pelo estado do player e a POC pelo último progresso local salvo. Isso confirma pelo menos um quadro decodificado antes de cada amostra e avanço durante ela, mas não confirma apresentação no monitor nem decodificação contínua de todos os quadros.
+
+O mesmo [amostrador de CPU](benchmarks/sample_cpu.py) leu os processos a cada aproximadamente 200 ms durante oito segundos; 100% representa um núcleo lógico. Os intervalos efetivos foram de 7,915 a 7,997 segundos. Os [dados por rodada](benchmarks/playback-background.tsv) incluem os estados de início e fim. Uma série exploratória anterior teve quatro leituras válidas, mas foi interrompida porque a próxima inicialização Swift não confirmou reprodução; elas estão identificadas separadamente no arquivo. Outra tentativa inicial terminou sem leitura válida. A sequência principal foi reiniciada com identificadores temporários distintos para as aberturas Swift.
+
+| Processos medidos | Mediana de CPU | Faixa | Rodadas |
+| --- | ---: | ---: | ---: |
+| SwiftUI, processo principal | 8,42% | 7,16–8,88% | 5 |
+| Dioxus, principal e WebKit de conteúdo, GPU e rede | 9,35% | 8,21–9,80% | 5 |
+
+Os três processos WebKit contabilizados apareceram com a POC e encerraram depois dela. Os registros agregados da sessão, incluindo aquecimento e tentativas interrompidas, registraram 35 respostas `206` para a mídia e sete respostas `404` para tradução visual ausente; não foram separados por rodada. A carga média de um minuto era cerca de 3,4 antes e 3,2 depois, com outros aplicativos ativos.
+
+As faixas se sobrepõem, o limitador não foi identificado e as instrumentações e comportamentos em segundo plano diferem. A leitura não inclui GPU, decodificadores ou serviços compartilhados, nem mede energia, apresentação visual ou interação. Portanto, ela não demonstra que um cliente completo seja mais rápido ou mais econômico; a comparação de interface visível continua pendente.
+
 ## Download de lote com rede simulada
 
 **Resultado limitado: não houve diferença mensurável neste cenário dominado pela fonte.** Em 17/11/2026, foram feitas cinco rodadas independentes por cliente no mesmo Mac de dez núcleos lógicos. A cópia Swift Release é a descrita em [CPU na reprodução com a base atualizada](#cpu-na-reprodução-com-a-base-atualizada); a POC Release usa o commit `ad430ba`. As cópias usaram dados e identificadores separados dos aplicativos instalados. A sequência foi Swift–POC, Swift–POC, POC–Swift, Swift–POC e POC–Swift.
