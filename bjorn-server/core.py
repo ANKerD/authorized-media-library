@@ -577,12 +577,15 @@ def create_app(settings: Settings) -> FastAPI:
         value = orders(); value[folder] = payload.media_ids; save_orders(value)
 
     def update_folder_media_kind(payload: FolderMediaKindInput):
-        if payload.media_kind not in {"video", "podcast", "music"}: raise HTTPException(422, "invalid media kind")
+        if payload.media_kind not in {"video", "podcast", "music", "inherit"}: raise HTTPException(422, "invalid media kind")
         folder = Path(payload.path)
-        if folder.is_absolute() or any(part in {"", ".", ".."} or part.startswith(".") for part in folder.parts): raise HTTPException(422, "invalid folder")
+        if not folder.parts or folder.is_absolute() or any(part in {"", ".", ".."} or part.startswith(".") for part in folder.parts): raise HTTPException(422, "invalid folder")
         target = (settings.root / folder).resolve()
         if not target.is_relative_to(settings.root) or not target.is_dir(): raise HTTPException(404, "folder not found")
-        value = folder_media_kinds(); value[str(folder)] = payload.media_kind; save_folder_media_kinds(value)
+        value = folder_media_kinds()
+        if payload.media_kind == "inherit": value.pop(str(folder), None)
+        else: value[str(folder)] = payload.media_kind
+        save_folder_media_kinds(value)
 
     @app.on_event("startup")
     async def advertise():

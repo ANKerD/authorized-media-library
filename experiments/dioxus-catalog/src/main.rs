@@ -2756,6 +2756,34 @@ fn App() -> Element {
                         div { class: "media-row",
                             if item.kind == "folder" { button { class: "entry", onclick: { let path = item.path.clone(); move |_| server_path.set(path.clone()) }, "▸ {item.name}" } }
                             else { span { class: "entry", "{item.name}" } }
+                            if item.kind == "folder" {
+                                details { summary { "Classificar {item.name}" }
+                                    if let Some(kind) = status().and_then(|state| {
+                                        let id = format!("{:x}", Sha256::digest(format!("{}:{}", state.config.server_id, item.path).as_bytes()));
+                                        data.folders.iter().find(|folder| folder.id == id && folder.server_id == state.config.server_id).map(|folder| folder.media_kind.clone())
+                                    }) {
+                                        p { "Último catálogo — tipo próprio: " {match kind.as_deref() { Some("video") => "Vídeo", Some("music") => "Música", Some("podcast") => "Podcast", None => "Herdado", Some(_) => "Outro" }} }
+                                    } else { p { "Tipo da pasta ainda não verificado no catálogo." } }
+                                    p { "Subpastas sem tipo próprio herdam esta classificação." }
+                                    for (label, kind) in [("Herdar", "inherit"), ("Vídeo", "video"), ("Música", "music"), ("Podcast", "podcast")] {
+                                        button { disabled: sending() || status().is_none() || !admin_error().is_empty(), aria_label: "{label}: {item.name}", onclick: { let path = item.path.clone(); move |_| {
+                                            let path = path.clone(); let owner = status().map(|value| value.config.server_id).unwrap_or_default(); sending.set(true);
+                                            spawn(async move {
+                                                let result = match media_base_for(&owner) {
+                                                    Ok(base) => reqwest::Client::new().put(format!("{base}/api/library/folder-media-kind")).json(&serde_json::json!({"path": path, "media_kind": kind})).timeout(std::time::Duration::from_secs(5)).send().await.map_err(|e| e.to_string()),
+                                                    Err(e) => Err(e),
+                                                };
+                                                notice.set(match result {
+                                                    Ok(response) if response.status().is_success() => "Classificação da pasta atualizada.".into(),
+                                                    Ok(response) => format!("Servidor recusou a classificação: {}", response.status()),
+                                                    Err(e) => format!("Não foi possível confirmar a classificação: {e}"),
+                                                });
+                                                sending.set(false); refresh += 1;
+                                            });
+                                        } }, "{label}" }
+                                    }
+                                }
+                            }
                             if item.kind != "folder" && std::path::Path::new(&item.path).extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ["mp4", "mov", "m4v"].iter().any(|supported| ext.eq_ignore_ascii_case(supported))) {
                                 button { disabled: sending(), onclick: { let path = item.path.clone(); move |_| { let path = path.clone(); sending.set(true); spawn(async move {
                                     notice.set(match queue_action("subtitles/search", Some(serde_json::json!({"path": path}))).await { Ok(()) => "Busca de legendas solicitada ao servidor.".into(), Err(e) => e });
