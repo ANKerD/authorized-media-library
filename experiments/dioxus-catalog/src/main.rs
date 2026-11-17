@@ -1404,15 +1404,20 @@ fn cleanup_media_partials() -> Result<(), String> {
 
 #[derive(Clone)]
 struct Transfer {
-    id: String,
     received: u64,
     total: Option<u64>,
+}
+
+type Transfers = std::collections::HashMap<(String, String), Transfer>;
+
+fn transfer_key(item: &Media) -> (String, String) {
+    (item.server_id.clone(), item.id.clone())
 }
 
 async fn download(
     item: &Media,
     registry: Signal<Result<download_sync::Registry, String>>,
-    mut downloading: Signal<Option<Transfer>>,
+    mut downloading: Signal<Transfers>,
 ) -> Result<(), String> {
     let target = media_path(item).ok_or("Identificador de mídia inválido")?;
     tokio::fs::create_dir_all(target.parent().ok_or("Diretório inválido")?)
@@ -1441,11 +1446,9 @@ async fn download(
         }
         let expected = response.content_length();
         let total = expected.or(item.size);
-        downloading.set(Some(Transfer {
-            id: item.id.clone(),
-            received: 0,
-            total,
-        }));
+        downloading
+            .write()
+            .insert(transfer_key(item), Transfer { received: 0, total });
         let mut last_update = std::time::Instant::now();
         let (path, file) = create_media_partial(&target)?;
         partial = Some(path.clone());
@@ -1461,11 +1464,13 @@ async fn download(
                 || last_update.elapsed() >= std::time::Duration::from_millis(500)
                 || total == Some(bytes)
             {
-                downloading.set(Some(Transfer {
-                    id: item.id.clone(),
-                    received: bytes,
-                    total,
-                }));
+                downloading.write().insert(
+                    transfer_key(item),
+                    Transfer {
+                        received: bytes,
+                        total,
+                    },
+                );
                 last_update = std::time::Instant::now();
             }
         }
@@ -1494,14 +1499,13 @@ async fn download(
 async fn run_requested_download(
     item: Media,
     registry: Signal<Result<download_sync::Registry, String>>,
-    mut downloading: Signal<Option<Transfer>>,
+    mut downloading: Signal<Transfers>,
     mut downloads_version: Signal<u64>,
     mut notice: Signal<String>,
-) -> bool {
+) {
     notice.set(format!("Baixando {}…", item.title));
     let result = download(&item, registry, downloading).await;
     let still_wanted = download_sync::wanted(&registry(), &item);
-    let completed = still_wanted && result.is_ok();
     if !still_wanted {
         notice.set("Download cancelado.".into());
         if result.is_ok() {
@@ -1531,8 +1535,7 @@ async fn run_requested_download(
             )),
         }
     }
-    downloading.set(None);
-    completed
+    downloading.write().remove(&transfer_key(&item));
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -2026,7 +2029,7 @@ fn App() -> Element {
     let mut subtitle_epoch = use_signal(|| 0u64);
     let syncing = use_signal(|| false);
     let mut last_position = use_signal(std::time::Instant::now);
-    let mut downloading = use_signal(|| None::<Transfer>);
+    let mut downloading = use_signal(Transfers::new);
     let mut show_download_queue = use_signal(|| false);
     let mut download_queue_limit = use_signal(|| 30usize);
     let download_wakeup = use_hook(|| std::sync::Arc::new(tokio::sync::Notify::new()));
@@ -2341,7 +2344,10 @@ fn App() -> Element {
         move || {
             let wakeup = wakeup.clone();
             async move {
-                let mut last_attempted = None::<String>;
+                let mut attempted = std::collections::HashMap::<
+                    (String, String, Option<String>),
+                    std::time::Instant,
+                >::new();
                 let mut patch_attempted = std::collections::HashMap::<
                     (String, String, Option<String>),
                     std::time::Instant,
@@ -2351,59 +2357,68 @@ fn App() -> Element {
                         .map(|value| value.media.clone())
                         .unwrap_or_default();
                     download_sync::flush(registry, &items).await;
-                    if downloading().is_none() {
+                    {
                         let desired = registry();
-                        let candidates: Vec<_> = items
+                        let mut candidates: Vec<_> = items
                             .iter()
-                            .cloned()
                             .filter(|item| {
                                 download_sync::wanted(&desired, item)
                                     && !item.missing_from_server
                                     && media_base_for(&item.server_id).is_ok()
+                                    && !downloading.peek().contains_key(&transfer_key(item))
                                     && !media_path(item).is_some_and(|p| p.is_file())
                                     && local_media(item).is_none()
                                     && item
                                         .processing_state
                                         .as_deref()
                                         .is_none_or(|state| state == "ready")
+                                    && attempted
+                                        .get(&(
+                                            item.server_id.clone(),
+                                            item.id.clone(),
+                                            item.revision.clone(),
+                                        ))
+                                        .is_none_or(|time| time.elapsed().as_secs() >= 15)
                             })
+                            .cloned()
                             .collect();
-                        let index = candidates
-                            .iter()
-                            .position(|item| download_sync::is_priority(&desired, item))
-                            .or_else(|| {
-                                last_attempted
-                                    .as_ref()
-                                    .and_then(|id| {
-                                        candidates.iter().position(|item| &item.id == id)
-                                    })
-                                    .map(|index| (index + 1) % candidates.len())
-                            })
-                            .unwrap_or(0);
-                        if let Some(item) = candidates.get(index).cloned() {
-                            last_attempted = Some(item.id.clone());
-                            downloading.set(Some(Transfer {
-                                id: item.id.clone(),
-                                received: 0,
-                                total: item.size,
-                            }));
-                            let completed = run_requested_download(
-                                item.clone(),
-                                registry,
-                                downloading,
-                                downloads_version,
-                                client_notice,
-                            )
-                            .await;
-                            if let Err(e) = download_sync::clear_priority(registry, &item) {
-                                client_notice
-                                    .set(format!("Não foi possível atualizar a prioridade: {e}"));
-                            }
-                            if completed || !download_sync::wanted(&registry(), &item) {
-                                continue;
-                            }
+                        candidates.sort_by_key(|item| !download_sync::is_priority(&desired, item));
+                        let slots = 6usize.saturating_sub(downloading.peek().len());
+                        for item in candidates.into_iter().take(slots) {
+                            attempted.insert(
+                                (
+                                    item.server_id.clone(),
+                                    item.id.clone(),
+                                    item.revision.clone(),
+                                ),
+                                std::time::Instant::now(),
+                            );
+                            downloading.write().insert(
+                                transfer_key(&item),
+                                Transfer {
+                                    received: 0,
+                                    total: item.size,
+                                },
+                            );
+                            let wakeup = wakeup.clone();
+                            spawn(async move {
+                                run_requested_download(
+                                    item.clone(),
+                                    registry,
+                                    downloading,
+                                    downloads_version,
+                                    client_notice,
+                                )
+                                .await;
+                                if let Err(e) = download_sync::clear_priority(registry, &item) {
+                                    client_notice.set(format!(
+                                        "Não foi possível atualizar a prioridade: {e}"
+                                    ));
+                                }
+                                wakeup.notify_one();
+                            });
                         }
-                        if downloading().is_none() {
+                        if downloading.peek().is_empty() {
                             if let Some(item) = items.into_iter().find(|item| {
                                 let key = (
                                     item.server_id.clone(),
@@ -2439,11 +2454,13 @@ fn App() -> Element {
                                     ),
                                     std::time::Instant::now(),
                                 );
-                                downloading.set(Some(Transfer {
-                                    id: item.id.clone(),
-                                    received: 0,
-                                    total: None,
-                                }));
+                                downloading.write().insert(
+                                    transfer_key(&item),
+                                    Transfer {
+                                        received: 0,
+                                        total: None,
+                                    },
+                                );
                                 client_notice
                                     .set(format!("Atualizando legendas de {}…", item.title));
                                 match subtitle_patch::prepare(&item).await {
@@ -2459,7 +2476,7 @@ fn App() -> Element {
                             }
                             Err(e) => client_notice.set(format!("Não foi possível atualizar as legendas de {}; cópia anterior preservada: {e}", item.title)),
                         }
-                                downloading.set(None);
+                                downloading.write().remove(&transfer_key(&item));
                             }
                         }
                     }
@@ -2767,10 +2784,7 @@ fn App() -> Element {
         data.media
             .iter()
             .filter(|item| {
-                (download_sync::wanted(&desired, item)
-                    || active
-                        .as_ref()
-                        .is_some_and(|transfer| transfer.id == item.id))
+                (download_sync::wanted(&desired, item) || active.contains_key(&transfer_key(item)))
                     && local_media(item).is_none()
             })
             .take(download_queue_limit().saturating_add(1))
@@ -3387,7 +3401,7 @@ fn App() -> Element {
                             for item in pending_downloads.iter().take(download_queue_limit()).cloned() {
                                 div { class: "media-row",
                                     span { class: "entry", "{item.title}" if server_names.len() > 1 { if let Some(name) = server_names.get(&item.server_id) { small { class: "media-status", "{name}" } } } }
-                                    if let Some(transfer) = downloading().filter(|transfer| transfer.id == item.id) {
+                                    if let Some(transfer) = downloading().get(&transfer_key(&item)).cloned() {
                                         if !download_sync::wanted(&registry(), &item) { span { "Cancelamento solicitado" } }
                                         else if let Some(total) = transfer.total.filter(|total| *total > 0) {
                                             progress { max: "100", value: "{((transfer.received as u128 * 100) / total as u128).min(100)}", aria_label: "Download de {item.title}" }
@@ -3398,10 +3412,10 @@ fn App() -> Element {
                                     else if item.processing_state.as_deref() == Some("processing") { span { "Em preparo" } }
                                     else if item.processing_state.as_deref().is_some_and(|state| state != "ready") { span { "Aguardando preparo" } }
                                     else { span { "Aguardando download" } }
-                                    if downloading().as_ref().is_none_or(|transfer| transfer.id != item.id) && download_sync::wanted(&registry(), &item) {
+                                    if !downloading().contains_key(&transfer_key(&item)) && download_sync::wanted(&registry(), &item) {
                                         if download_sync::is_priority(&registry(), &item) { span { "Prioridade solicitada" } }
                                         else { button { aria_label: action_label("Priorizar download de", &item.title, &item.server_id, &server_names), onclick: { let item = item.clone(); let wakeup = download_wakeup.clone(); move |_| {
-                                            client_notice.set(match download_sync::prioritize(registry, &item) { Ok(()) => { wakeup.notify_one(); "Prioridade solicitada; o download ativo continuará.".into() }, Err(e) => e });
+                                            client_notice.set(match download_sync::prioritize(registry, &item) { Ok(()) => { wakeup.notify_one(); "Prioridade solicitada; os downloads ativos continuarão.".into() }, Err(e) => e });
                                         } }, "Priorizar" } }
                                     }
                                     button { disabled: !download_sync::wanted(&registry(), &item), aria_label: action_label("Cancelar download de", &item.title, &item.server_id, &server_names), onclick: { let item = item.clone(); let wakeup = download_wakeup.clone(); move |_| {
@@ -3751,7 +3765,7 @@ fn App() -> Element {
                                         }
                                     }
                                 }
-                                if let Some(transfer) = downloading().filter(|transfer| transfer.id == item.id) {
+                                if let Some(transfer) = downloading().get(&transfer_key(&item)).cloned() {
                                     if let Some(total) = transfer.total.filter(|total| *total > 0) {
                                         div { class: "transfer-progress",
                                             span { "Recebendo {((transfer.received as u128 * 100) / total as u128).min(100)}%" }
@@ -3764,9 +3778,9 @@ fn App() -> Element {
                                 }
                                 if local_media(&item).is_some() {
                                     if !item.missing_from_server && local_media(&item).is_some_and(|local| local.revision != item.revision) {
-                                        button { disabled: downloading().is_some() || item.processing_state.as_deref().is_some_and(|state| state != "ready"), onclick: { let item = item.clone(); let wakeup = download_wakeup.clone(); move |_| {
+                                        button { disabled: !downloading().is_empty() || item.processing_state.as_deref().is_some_and(|state| state != "ready"), onclick: { let item = item.clone(); let wakeup = download_wakeup.clone(); move |_| {
                                             let item = item.clone(); let wakeup = wakeup.clone();
-                                            downloading.set(Some(Transfer { id: item.id.clone(), received: 0, total: item.size }));
+                                            downloading.write().insert(transfer_key(&item), Transfer { received: 0, total: item.size });
                                             spawn(async move { run_requested_download(item, registry, downloading, downloads_version, client_notice).await; wakeup.notify_one(); });
                                         } }, "Baixar nova versão completa" }
                                     }
