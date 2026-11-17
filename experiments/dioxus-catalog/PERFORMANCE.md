@@ -61,3 +61,18 @@ As cópias foram instrumentadas apenas para o diagnóstico. No SwiftUI, o relóg
 A carga média no início era 16,01 em dez núcleos, com outros trabalhos ativos. Houve uma busca preliminar em cada cliente para verificar a instrumentação; ela não está na tabela. Os resultados da tabela foram confirmados para as cinco buscas em cada cliente.
 
 **Resultado: inconclusivo.** A dispersão é grande e os pontos finais não são equivalentes: atualizar uma view AppKit e observar uma mutação do DOM não comprovam a apresentação do quadro ao usuário, e os pontos de entrada também pertencem a camadas diferentes. Uma tentativa de usar `requestAnimationFrame` na WebView não chamou o callback nessa condição de execução, embora o DOM tenha sido atualizado; não foi descartada seletivamente nenhuma amostra da tabela. Esta medição não justifica afirmar que uma interface é mais rápida, nem substitui uma medição com pontos de apresentação equivalentes, cargas representativas e repetição em condições menos ruidosas.
+
+## Memória após aberturas independentes
+
+Em outra sessão no mesmo Mac, foram abertas cinco vezes as cópias Release do cliente SwiftUI 0.2.25 e da POC no commit `212c71b`, com um servidor de teste em `127.0.0.1:18081` e o mesmo servidor com catálogo sintético. Os clientes foram encerrados entre as observações, com a ordem de abertura alternada quando possível. A árvore de acessibilidade confirmou `Benchmark 0000` em ambas as janelas antes de cada leitura. O servidor respondeu às consultas de biblioteca. Em uma abertura, o macOS retornou erro ao abrir o SwiftUI; a abertura foi repetida, e a tabela inclui a execução que abriu e exibiu o catálogo.
+
+O comando `footprint -p` forneceu o campo `phys_footprint` de cada processo. A tabela soma o processo principal da POC e os três processos WebKit observados nessa sessão: GPU, rede e conteúdo. Eles encerraram ao fechar a POC na última observação. Os valores são aproximados e convertidos para MB; cada coluna abaixo representa uma abertura independente.
+
+| Cliente | 1 | 2 | 3 | 4 | 5 | Mediana | Faixa |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| SwiftUI, processo principal | 89 | 89 | 82 | 91 | 91 | 89 | 82–91 |
+| Dioxus, principal e WebKit somados | 65 | 65 | 67 | 75 | 76 | 67 | 65–76 |
+
+Os componentes da POC variaram entre 23–26 MB no processo principal, 11–14 MB na GPU, aproximadamente 5 MB na rede e 25–34 MB no conteúdo. As leituras ocorreram após a verificação pela árvore de acessibilidade, sem intervalo idêntico desde cada abertura; a carga média de um minuto variou de 3,87 a 2,19 em dez núcleos, com outros aplicativos em uso.
+
+**Interpretação limitada:** nesta amostra, a soma observada para a POC foi menor, mas somar footprints pode contar regiões compartilhadas mais de uma vez; não é uma medida de memória exclusiva. A POC exibe 30 entradas inicialmente e o SwiftUI usa sua própria lista virtualizada, e as funcionalidades não são idênticas. Os dados não demonstram menor memória para cargas equivalentes, nem velocidade melhor. Não foram medidos tempo até o quadro visível, rolagem, reprodução ou energia.
