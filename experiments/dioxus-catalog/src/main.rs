@@ -81,13 +81,35 @@ struct ServerConfig {
     lmstudio_model: String,
 }
 
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    let parent = path.parent().ok_or("Pasta de dados inválida")?;
+    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let temp = parent.join(format!(".{}.tmp", uuid::Uuid::new_v4()));
+    let result = (|| {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temp).map_err(|e| e.to_string())?;
+        file.write_all(bytes).map_err(|e| e.to_string())?;
+        file.sync_all().map_err(|e| e.to_string())?;
+        std::fs::rename(&temp, path).map_err(|e| e.to_string())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(temp);
+    }
+    result
+}
+
 fn save_config_draft(config: &ServerConfig) -> Result<(), String> {
-    let dir = data_dir().ok_or("Pasta de dados indisponível")?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let temp = dir.join("server-config-draft.tmp");
+    let path = data_dir()
+        .ok_or("Pasta de dados indisponível")?
+        .join("server-config-draft.json");
     let bytes = serde_json::to_vec(config).map_err(|e| e.to_string())?;
-    std::fs::write(&temp, bytes).map_err(|e| e.to_string())?;
-    std::fs::rename(temp, dir.join("server-config-draft.json")).map_err(|e| e.to_string())
+    write_private(&path, &bytes)
 }
 
 #[derive(Clone, Deserialize)]
@@ -318,11 +340,8 @@ fn read_progress(item: &Media) -> Option<Progress> {
 
 fn write_progress(item: &Media, value: &Progress) -> Result<(), String> {
     let path = progress_path(item).ok_or("Identificador inválido")?;
-    std::fs::create_dir_all(path.parent().ok_or("Pasta inválida")?).map_err(|e| e.to_string())?;
-    let temp = path.with_extension("tmp");
     let bytes = serde_json::to_vec(value).map_err(|e| e.to_string())?;
-    std::fs::write(&temp, bytes).map_err(|e| e.to_string())?;
-    std::fs::rename(temp, path).map_err(|e| e.to_string())
+    write_private(&path, &bytes)
 }
 
 async fn resume(item: &Media) -> f64 {
@@ -342,6 +361,9 @@ async fn resume(item: &Media) -> f64 {
     if let Ok(response) = response {
         if let Ok(response) = response.error_for_status() {
             if let Ok(value) = response.json::<serde_json::Value>().await {
+                if let Some(current) = read_progress(item).filter(|progress| progress.pending) {
+                    return current.seconds;
+                }
                 if let Some(seconds) = value
                     .get("seconds")
                     .and_then(|s| s.as_f64())
@@ -494,7 +516,9 @@ fn App() -> Element {
         async move {
             match fetch::<Library>(format!("{}/api/library", media_base())).await {
             Ok(data) => {
-                if let Some(dir) = data_dir() { if std::fs::create_dir_all(&dir).is_ok() { if let Ok(bytes) = serde_json::to_vec(&data) { let _ = std::fs::write(dir.join("library.json"), bytes); } } }
+                let cached = data_dir().ok_or("Pasta de dados indisponível".to_owned())
+                    .and_then(|dir| serde_json::to_vec(&data).map_err(|e| e.to_string()).and_then(|bytes| write_private(&dir.join("library.json"), &bytes)));
+                if let Err(e) = cached { client_notice.set(format!("Não foi possível atualizar a biblioteca offline: {e}")); }
                 library.set(Some(data));
                 error.set(String::new());
             }
@@ -703,8 +727,8 @@ fn App() -> Element {
                     h3 { "Baixar mídia" }
                     input { r#type: "url", placeholder: "Link do vídeo ou áudio", value: "{draft}", oninput: move |event| {
                         let value = event.value(); draft.set(value.clone());
-                        if let Some(file) = draft_path() { if let Some(parent) = file.parent() { let _ = std::fs::create_dir_all(parent); } let _ = std::fs::write(&file, value);
-                            #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let _ = std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600)); } }
+                        let result = draft_path().ok_or("Pasta de dados indisponível".to_owned()).and_then(|file| write_private(&file, value.as_bytes()));
+                        if let Err(e) = result { notice.set(format!("Não foi possível guardar o rascunho: {e}")); }
                     } }
                     div { class: "filters", for (label, value) in [("Vídeo", "video"), ("Música", "music"), ("Podcast", "podcast"), ("Documento", "document")] { button { class: if kind() == value { "active" } else { "" }, onclick: move |_| kind.set(value), "{label}" } } }
                     button { disabled: sending() || draft().trim().is_empty(), onclick: move |_| {
@@ -726,7 +750,8 @@ fn App() -> Element {
                     h3 { "Arquivos do servidor" }
                     input { placeholder: "Nome da nova pasta", value: "{new_folder}", oninput: move |event| {
                         let value = event.value(); new_folder.set(value.clone());
-                        if let Some(dir) = data_dir() { if std::fs::create_dir_all(&dir).is_ok() { let _ = std::fs::write(dir.join("folder-draft"), value); } }
+                        let result = data_dir().ok_or("Pasta de dados indisponível".to_owned()).and_then(|dir| write_private(&dir.join("folder-draft"), value.as_bytes()));
+                        if let Err(e) = result { notice.set(format!("Não foi possível guardar o rascunho: {e}")); }
                     } }
                     button { disabled: sending() || new_folder().trim().is_empty(), onclick: move |_| {
                         let name = new_folder(); let parent = server_path();
