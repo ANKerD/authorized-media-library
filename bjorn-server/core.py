@@ -296,6 +296,8 @@ def sync_database(root: Path):
         connection.execute("ALTER TABLE playlist_items ADD COLUMN output_path TEXT NOT NULL DEFAULT ''")
     if 'dismissed' not in {row[1] for row in connection.execute('PRAGMA table_info(playlist_items)')}:
         connection.execute("ALTER TABLE playlist_items ADD COLUMN dismissed INTEGER NOT NULL DEFAULT 0")
+    if 'referer' not in {row[1] for row in connection.execute('PRAGMA table_info(playlist_items)')}:
+        connection.execute("ALTER TABLE playlist_items ADD COLUMN referer TEXT NOT NULL DEFAULT ''")
     connection.execute("CREATE TABLE IF NOT EXISTS shared_imports (id TEXT PRIMARY KEY, url TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'queued', attempts INTEGER NOT NULL DEFAULT 0, next_try REAL NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '')")
     columns = {row[1] for row in connection.execute('PRAGMA table_info(shared_imports)')}
     if 'dismissed' not in columns: connection.execute("ALTER TABLE shared_imports ADD COLUMN dismissed INTEGER NOT NULL DEFAULT 0")

@@ -63,6 +63,7 @@ Por padrão, a API de mídia usa TCP `8081`; a administração usa `127.0.0.1:80
 Importações de torrent mantêm na fila o tipo de mídia escolhido; música e podcast também classificam a pasta resultante no catálogo.
 Links individuais de música e podcast também recebem uma pasta própria com a classificação escolhida.
 Cada nova playlist recebe uma pasta própria, mesmo quando outra tem o mesmo título.
+Ao listar mídias HTML incorporadas, o servidor conserva o endereço de origem indicado pelo extrator para as requisições dos itens.
 Quando necessário, o servidor extrai áudio de uma mídia que combina vídeo e áudio.
 Na POC, podcasts podem ser enviados como áudio ou com vídeo; a opção é persistida na fila do servidor.
 

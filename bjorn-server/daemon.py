@@ -572,17 +572,19 @@ class BjornDaemon:
             youtube = (urlparse(url).hostname or '').lower() in YOUTUBE_HOSTS
             for index, entry in enumerate(entries, 1):
                 if not entry:
-                    items.append((job_id, index, f'Item {index}', '', 'failed', 'Item indisponível na playlist.'))
+                    items.append((job_id, index, f'Item {index}', '', 'failed', 'Item indisponível na playlist.', ''))
                     continue
                 item_url = (entry.get('url') if entry.get('extractor_key') == 'HTML5MediaEmbed' else entry.get('webpage_url') or entry.get('url')) or ''
                 if youtube and re.fullmatch(r'[A-Za-z0-9_-]{11}', str(entry.get('id', ''))):
                     item_url = 'https://www.youtube.com/watch?v=' + entry['id']
                 parsed = urlparse(item_url)
                 valid = parsed.scheme in {'http', 'https'} and bool(parsed.hostname)
-                items.append((job_id, index, str(entry.get('title') or f'Item {index}'), item_url if valid else '', 'queued' if valid else 'failed', '' if valid else 'Não foi possível obter o link deste item.'))
+                referer = (entry.get('http_headers') or {}).get('Referer', '') if entry.get('extractor_key') == 'HTML5MediaEmbed' else ''
+                if not isinstance(referer, str) or len(referer) > 4096 or any(c in referer for c in '\r\n') or urlparse(referer).scheme not in {'http', 'https'}: referer = ''
+                items.append((job_id, index, str(entry.get('title') or f'Item {index}'), item_url if valid else '', 'queued' if valid else 'failed', '' if valid else 'Não foi possível obter o link deste item.', referer))
             if not items: raise ValueError('Nenhum item disponível para enfileirar.')
             with sync_database(root) as db:
-                db.executemany('INSERT OR IGNORE INTO playlist_items(job_id,idx,title,url,state,error) VALUES (?,?,?,?,?,?)', items)
+                db.executemany('INSERT OR IGNORE INTO playlist_items(job_id,idx,title,url,state,error,referer) VALUES (?,?,?,?,?,?,?)', items)
                 db.execute("UPDATE playlist_jobs SET title=?,folder=?,state='ready',error='' WHERE id=?", (title, folder, job_id))
         except Exception as error:
             if not cancelled() and not (network_blocked() and not self.playlist_allow_current):
@@ -594,7 +596,7 @@ class BjornDaemon:
                 self.playlist_allow_current = False
 
     def download_playlist_item(self, root, row, stop):
-        job_id, index, title, url, folder, kind, height, approved, include_video = row
+        job_id, index, title, url, folder, kind, height, approved, include_video, referer = row
         with self.lock, sync_database(root) as db:
             self.playlist_current = (job_id, index)
             self.playlist_allow_current = bool(db.execute('SELECT approved FROM playlist_items WHERE job_id=? AND idx=?', (job_id, index)).fetchone()[0])
@@ -607,6 +609,7 @@ class BjornDaemon:
             if folder: self.set_folder_media_kind(root, destination, kind)
             command = self.yt_dlp_command(self.settings().get('chrome_profile', ''), kind != 'video' and not include_video)
             command.remove('--force-overwrites')
+            if referer: command += ['--referer', referer]
             if height and kind == 'video':
                 command += ['--format', f'bestvideo[ext=mp4][height<={int(height)}]+bestaudio[ext=m4a]/best[ext=mp4][height<={int(height)}]/best[height<=?{int(height)}]']
             command += ['--no-overwrites', '--no-playlist', '--paths', str(destination), '--paths', f'temp:{root / ".bjorn-download-tmp"}', '--output', f'{index:03d} - %(title)s.%(ext)s', '--newline', '--no-color', '--progress', '--progress-template', 'download:bjorn-progress:%(progress._percent_str)s', '--print', 'after_move:bjorn-file:%(filepath)s', url]
@@ -648,7 +651,7 @@ class BjornDaemon:
             try:
                 with sync_database(root) as db:
                     listing = db.execute("SELECT id,url,media_kind,max_height,include_video FROM playlist_jobs WHERE state='listing' AND (?=0 OR approved=1) ORDER BY rowid LIMIT 1", (int(network_blocked()),)).fetchone()
-                    item = None if listing else db.execute("SELECT i.job_id,i.idx,i.title,i.url,j.folder,j.media_kind,j.max_height,i.approved,j.include_video FROM playlist_items i JOIN playlist_jobs j ON j.id=i.job_id WHERE i.state='queued' AND (j.state='ready' OR (j.state='paused' AND i.approved=1)) AND (?=0 OR i.approved=1) ORDER BY i.approved DESC,j.rowid,i.idx LIMIT 1", (int(network_blocked()),)).fetchone()
+                    item = None if listing else db.execute("SELECT i.job_id,i.idx,i.title,i.url,j.folder,j.media_kind,j.max_height,i.approved,j.include_video,i.referer FROM playlist_items i JOIN playlist_jobs j ON j.id=i.job_id WHERE i.state='queued' AND (j.state='ready' OR (j.state='paused' AND i.approved=1)) AND (?=0 OR i.approved=1) ORDER BY i.approved DESC,j.rowid,i.idx LIMIT 1", (int(network_blocked()),)).fetchone()
                 if listing: self.list_playlist(root, listing, stop)
                 elif item: self.download_playlist_item(root, item, stop)
             except Exception as error:
