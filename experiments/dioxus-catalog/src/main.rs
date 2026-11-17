@@ -266,7 +266,7 @@ fn action_label(
     }
 }
 
-fn thumbnail_url(item: &Media, generation: u64) -> Option<String> {
+fn online_thumbnail_url(item: &Media, generation: u64) -> Option<String> {
     let base = media_base_for(&item.server_id).ok()?;
     let mut url = if item.content_type.starts_with("video/") {
         if progress_path(item).is_none()
@@ -296,6 +296,114 @@ fn thumbnail_url(item: &Media, generation: u64) -> Option<String> {
         &format!("{}-{generation}", SESSION.get_or_init(uuid::Uuid::new_v4)),
     );
     Some(url.into())
+}
+
+fn thumbnail_path(item: &Media, ext: &str) -> Option<std::path::PathBuf> {
+    let identity = if item.content_type.starts_with("video/") {
+        "video"
+    } else {
+        item.thumbnail_id
+            .as_deref()
+            .filter(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_hexdigit()))?
+    };
+    Some(media_path(item)?.with_extension(format!("art-{identity}.{ext}")))
+}
+
+fn cached_thumbnail(item: &Media) -> Option<std::path::PathBuf> {
+    ["jpg", "png", "gif", "webp"]
+        .into_iter()
+        .filter_map(|ext| thumbnail_path(item, ext))
+        .find(|path| path.is_file())
+}
+
+fn thumbnail_url(item: &Media, generation: u64) -> Option<String> {
+    if media_path(item).is_some_and(|path| path.is_file()) {
+        if let Some(path) = cached_thumbnail(item) {
+            if let Ok(url) = local_file_url(&path) {
+                return Some(url);
+            }
+        }
+    }
+    online_thumbnail_url(item, generation)
+}
+
+async fn cache_thumbnail(item: &Media) -> Result<bool, String> {
+    if cached_thumbnail(item).is_some() || !media_path(item).is_some_and(|path| path.is_file()) {
+        return Ok(false);
+    }
+    let Some(url) = online_thumbnail_url(item, 0) else {
+        return Ok(false);
+    };
+    let mut response = reqwest::Client::new()
+        .get(url)
+        .timeout(std::time::Duration::from_secs(45))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .error_for_status()
+        .map_err(|e| e.to_string())?;
+    let ext = match response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+    {
+        Some("image/jpeg") => "jpg",
+        Some("image/png") => "png",
+        Some("image/gif") => "gif",
+        Some("image/webp") => "webp",
+        _ => return Err("Formato de imagem não suportado.".into()),
+    };
+    const LIMIT: usize = 8 * 1024 * 1024;
+    if response
+        .content_length()
+        .is_some_and(|length| length > LIMIT as u64)
+    {
+        return Err("Imagem excede o limite de tamanho.".into());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+        if bytes.len() + chunk.len() > LIMIT {
+            return Err("Imagem excede o limite de tamanho.".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let valid = match ext {
+        "jpg" => bytes.starts_with(&[0xff, 0xd8, 0xff]),
+        "png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "gif" => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
+        "webp" => bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP",
+        _ => false,
+    };
+    if !valid {
+        return Err("Imagem inválida.".into());
+    }
+    if !media_path(item).is_some_and(|path| path.is_file()) {
+        return Ok(false);
+    }
+    let path = thumbnail_path(item, ext).ok_or("Identificador de imagem inválido")?;
+    let written = path.clone();
+    tokio::task::spawn_blocking(move || write_private(&written, &bytes))
+        .await
+        .map_err(|e| e.to_string())??;
+    if !media_path(item).is_some_and(|path| path.is_file()) {
+        let _ = tokio::fs::remove_file(path).await;
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+fn remove_cached_thumbnail(item: &Media) -> Result<(), String> {
+    for ext in ["jpg", "png", "gif", "webp"] {
+        if let Some(path) = thumbnail_path(item, ext) {
+            match std::fs::remove_file(path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+    }
+    Ok(())
 }
 
 #[component]
@@ -796,9 +904,13 @@ fn media_path(item: &Media) -> Option<std::path::PathBuf> {
 }
 
 fn offline_url(item: &Media) -> Result<Option<String>, String> {
-    let Some(path) = media_path(item).filter(|p| p.is_file()) else {
-        return Ok(None);
-    };
+    media_path(item)
+        .filter(|path| path.is_file())
+        .map(|path| local_file_url(&path))
+        .transpose()
+}
+
+fn local_file_url(path: &std::path::Path) -> Result<String, String> {
     static SERVER: std::sync::OnceLock<Result<String, String>> = std::sync::OnceLock::new();
     let root = SERVER
         .get_or_init(|| {
@@ -835,7 +947,7 @@ fn offline_url(item: &Media) -> Result<Option<String>, String> {
         .file_name()
         .and_then(|s| s.to_str())
         .ok_or("Nome de arquivo inválido")?;
-    Ok(Some(format!("{root}/{name}")))
+    Ok(format!("{root}/{name}"))
 }
 
 #[derive(Clone)]
@@ -952,6 +1064,12 @@ async fn run_requested_download(
             Ok(()) => {
                 notice.set(format!("Download concluído: {}", item.title));
                 downloads_version += 1;
+                let item = item.clone();
+                spawn(async move {
+                    if cache_thumbnail(&item).await.unwrap_or(false) {
+                        downloads_version += 1;
+                    }
+                });
             }
             Err(e) => notice.set(format!(
                 "Não foi possível baixar {}; nova tentativa pendente: {e}",
@@ -1433,6 +1551,44 @@ fn App() -> Element {
         loop {
             let items = library().map(|value| value.media).unwrap_or_default();
             flush_progress(items, syncing, client_notice).await;
+            tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+        }
+    });
+    use_future(move || async move {
+        let mut attempted = std::collections::BTreeMap::<String, std::time::Instant>::new();
+        loop {
+            let items = library().map(|value| value.media).unwrap_or_default();
+            let desired = registry();
+            for item in items {
+                if !download_sync::wanted(&desired, &item) {
+                    continue;
+                }
+                let key = format!(
+                    "{}:{}:{}",
+                    item.server_id,
+                    item.id,
+                    item.revision.as_deref().unwrap_or_default()
+                );
+                if attempted
+                    .get(&key)
+                    .is_some_and(|time| time.elapsed() < std::time::Duration::from_secs(300))
+                {
+                    continue;
+                }
+                if !media_path(&item).is_some_and(|path| path.is_file())
+                    || online_thumbnail_url(&item, 0).is_none()
+                {
+                    continue;
+                }
+                attempted.insert(key, std::time::Instant::now());
+                if cached_thumbnail(&item).is_some() {
+                    continue;
+                }
+                if cache_thumbnail(&item).await.unwrap_or(false) {
+                    downloads_version += 1;
+                }
+                break;
+            }
             tokio::time::sleep(std::time::Duration::from_secs(15)).await;
         }
     });
@@ -2260,7 +2416,7 @@ fn App() -> Element {
                                 if let Some(file) = media_path(&item).filter(|p| p.is_file()) {
                                     button { class: "icon-button", aria_label: action_label("Remover download de", &item.title, &item.server_id, &server_names), title: "Remover download", onclick: { let item = item.clone(); move |_| {
                                         match download_sync::change(registry, &item, false) {
-                                            Ok(()) => match std::fs::remove_file(&file) { Ok(()) => { client_notice.set("Download removido deste dispositivo.".into()); downloads_version += 1; }, Err(e) => client_notice.set(format!("Não foi possível remover o arquivo local: {e}")) },
+                                            Ok(()) => match std::fs::remove_file(&file) { Ok(()) => { client_notice.set(match remove_cached_thumbnail(&item) { Ok(()) => "Download removido deste dispositivo.".into(), Err(e) => format!("Download removido, mas não foi possível remover a miniatura: {e}") }); downloads_version += 1; }, Err(e) => client_notice.set(format!("Não foi possível remover o arquivo local: {e}")) },
                                             Err(e) => client_notice.set(e),
                                         }
                                     } }, span { aria_hidden: "true", Trash { size: 18 } } }
