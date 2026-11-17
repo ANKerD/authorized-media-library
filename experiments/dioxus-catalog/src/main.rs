@@ -635,6 +635,29 @@ fn folder_path(folders: &[Folder], selected: &Folder) -> Vec<(String, String)> {
     path
 }
 
+fn folder_media(data: &Library, id: &str) -> Vec<Media> {
+    let ids: std::collections::HashSet<_> = data
+        .folders
+        .iter()
+        .filter(|entry| {
+            folder_path(&data.folders, entry)
+                .iter()
+                .any(|(ancestor, _)| ancestor == id)
+        })
+        .map(|entry| entry.id.as_str())
+        .collect();
+    data.media
+        .iter()
+        .filter(|entry| {
+            entry
+                .folder_id
+                .as_deref()
+                .is_some_and(|folder_id| ids.contains(folder_id))
+        })
+        .cloned()
+        .collect()
+}
+
 #[derive(Clone, Deserialize)]
 struct Status {
     running: bool,
@@ -1598,6 +1621,7 @@ fn App() -> Element {
     });
     let mut trash_selection = use_signal(|| None::<AdminItem>);
     let mut failed_import_removal = use_signal(|| None::<uuid::Uuid>);
+    let mut folder_download_removal = use_signal(|| None::<String>);
     let mut server_items = use_signal(Vec::<AdminItem>::new);
     let mut server_error = use_signal(String::new);
     let mut sending = use_signal(|| false);
@@ -2620,10 +2644,30 @@ fn App() -> Element {
                                 button { class: "entry", onclick: { let item = item.clone(); move |_| { folder.set(Some(item.id.clone())); path.set(ancestry.clone()); search.set(String::new()); visible_items.set(30); } }, span { aria_hidden: "true", FolderIcon { size: 18 } } span { class: "entry-title", "{item.name}" } if server_names.len() > 1 { if let Some(name) = server_names.get(&item.server_id) { small { class: "media-status", "{name}" } } } }
                                 button { class: "icon-button", aria_label: action_label("Baixar", &format!("{} e subpastas", item.name), &item.server_id, &server_names), title: "Baixar pasta", onclick: { let id = item.id.clone(); move |_| {
                                     let data = library().unwrap_or_default();
-                                    let ids: std::collections::HashSet<_> = data.folders.iter().filter(|entry| folder_path(&data.folders, entry).iter().any(|(ancestor, _)| ancestor == &id)).map(|entry| entry.id.clone()).collect();
-                                    let items: Vec<_> = data.media.iter().filter(|entry| entry.folder_id.as_ref().is_some_and(|folder_id| ids.contains(folder_id))).cloned().collect();
+                                    let items = folder_media(&data, &id);
                                     client_notice.set(if items.is_empty() { "Nenhuma mídia nesta pasta ou nas subpastas.".into() } else { match download_sync::change_many(registry, &items, true) { Ok(()) => format!("{} itens adicionados aos downloads.", items.len()), Err(e) => e } });
                                 } }, span { aria_hidden: "true", Download { size: 18 } } }
+                                if folder_download_removal().as_deref() == Some(item.id.as_str()) {
+                                    div { role: "alert",
+                                        p { "Remover os downloads de {item.name} e suas subpastas deste dispositivo?" }
+                                        button { onclick: { let id = item.id.clone(); move |_| {
+                                            let items: Vec<_> = folder_media(&library().unwrap_or_default(), &id).into_iter().filter(|entry| download_sync::wanted(&registry(), entry) || local_media(entry).is_some()).collect();
+                                            match download_sync::change_many(registry, &items, false) {
+                                                Ok(()) => {
+                                                    let errors: Vec<_> = items.iter().filter_map(|entry| remove_download_files(entry).err()).collect();
+                                                    downloads_version += 1;
+                                                    if items.iter().any(|entry| entry.missing_from_server) { refresh += 1; }
+                                                    client_notice.set(if errors.is_empty() { format!("Downloads de {} itens removidos ou cancelados.", items.len()) } else { format!("Não foi possível remover todos os arquivos locais: {}", errors.join("; ")) });
+                                                    folder_download_removal.set(None);
+                                                }
+                                                Err(e) => client_notice.set(e),
+                                            }
+                                        } }, "Confirmar remoção" }
+                                        button { onclick: move |_| folder_download_removal.set(None), "Cancelar" }
+                                    }
+                                } else {
+                                    button { class: "icon-button", aria_label: action_label("Remover downloads de", &format!("{} e subpastas", item.name), &item.server_id, &server_names), title: "Remover downloads da pasta", onclick: { let id = item.id.clone(); move |_| folder_download_removal.set(Some(id.clone())) }, span { aria_hidden: "true", Trash { size: 18 } } }
+                                }
                             }
                         }
                         for item in media.into_iter().take(media_limit) {
