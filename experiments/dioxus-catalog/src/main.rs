@@ -1627,6 +1627,8 @@ fn App() -> Element {
     let mut playback_speed = use_signal(|| 1.0_f64);
     let mut queue_origin = use_signal(|| None::<Media>);
     let mut queued_extras = use_signal(Vec::<(String, String)>::new);
+    let mut shuffle_enabled = use_signal(|| false);
+    let mut shuffle_order = use_signal(Vec::<(String, String)>::new);
     let mut queue_excluded =
         use_signal(std::collections::HashMap::<String, std::collections::HashSet<String>>::new);
     let mut player_epoch = use_signal(|| 0u64);
@@ -2253,6 +2255,20 @@ fn App() -> Element {
                 }
             }
         }
+        let order = shuffle_order();
+        if !order.is_empty() {
+            let positions: std::collections::HashMap<_, _> = order
+                .iter()
+                .enumerate()
+                .map(|(index, key)| (key, index))
+                .collect();
+            queue.sort_by_key(|item| {
+                positions
+                    .get(&(item.server_id.clone(), item.id.clone()))
+                    .copied()
+                    .unwrap_or(usize::MAX)
+            });
+        }
         queue
     });
     let queue = playback_queue();
@@ -2767,7 +2783,7 @@ fn App() -> Element {
                         section { aria_label: "Continuar assistindo", h3 { "Continuar assistindo" }
                             for (item, fraction) in continuing() {
                                 button { aria_label: action_label("Continuar assistindo", &item.title, &item.server_id, &server_names), onclick: move |_| {
-                                    if start_playback(item.clone(), player, player_epoch, active_player_epoch, visual_language, syncing, client_notice, progress_version) { queue_origin.set(Some(local_media(&item).unwrap_or(&item).clone())); queued_extras.write().clear(); queue_excluded.write().clear(); }
+                                    if start_playback(item.clone(), player, player_epoch, active_player_epoch, visual_language, syncing, client_notice, progress_version) { queue_origin.set(Some(local_media(&item).unwrap_or(&item).clone())); queued_extras.write().clear(); queue_excluded.write().clear(); shuffle_enabled.set(false); shuffle_order.write().clear(); }
                                 }, "{item.title} · {(fraction * 100.0).round()}%" if server_names.len() > 1 { if let Some(name) = server_names.get(&item.server_id) { " · {name}" } } }
                             }
                         }
@@ -2782,7 +2798,7 @@ fn App() -> Element {
                                     button { disabled: next_item.is_none(), onclick: { let next = next_item.clone(); move |_| { if let Some(item) = next.clone() { start_playback(item, player, player_epoch, active_player_epoch, visual_language, syncing, client_notice, progress_version); } } }, "Próxima" }
                                 }
                             }
-                            button { onclick: { let item = item.clone(); move |_| { let item = item.clone(); player_epoch += 1; let epoch = player_epoch(); spawn(async move { save_position(item, syncing, client_notice, progress_version).await; if player_epoch() == epoch { player.set(None); queue_origin.set(None); queued_extras.write().clear(); queue_excluded.write().clear(); } }); } }, "Fechar reprodução" }
+                            button { onclick: { let item = item.clone(); move |_| { let item = item.clone(); player_epoch += 1; let epoch = player_epoch(); spawn(async move { save_position(item, syncing, client_notice, progress_version).await; if player_epoch() == epoch { player.set(None); queue_origin.set(None); queued_extras.write().clear(); queue_excluded.write().clear(); shuffle_enabled.set(false); shuffle_order.write().clear(); } }); } }, "Fechar reprodução" }
                             label { "Velocidade"
                                 select { value: "{playback_speed}", onchange: { let id = item.id.clone(); move |event| { let id = id.clone(); let epoch = active_player_epoch();
                                     if let Ok(rate) = event.value().parse::<f64>() { if [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0].contains(&rate) { spawn(async move {
@@ -2793,6 +2809,16 @@ fn App() -> Element {
                             }
                             if !queue.is_empty() {
                                 details { summary { "Fila de reprodução ({queue.len()})" }
+                                    if playback_kind.as_deref() == Some("music") {
+                                        button { aria_pressed: "{shuffle_enabled}", onclick: { let queue = queue.clone(); move |_| {
+                                            if shuffle_enabled() { shuffle_enabled.set(false); }
+                                            else {
+                                                let mut order = queue.iter().map(|item| (item.server_id.clone(), item.id.clone())).collect::<Vec<_>>();
+                                                if let Some(index) = queue_index { order[index + 1..].sort_by_cached_key(|_| uuid::Uuid::new_v4()); }
+                                                shuffle_order.set(order); shuffle_enabled.set(true);
+                                            }
+                                        } }, if shuffle_enabled() { "Desativar ordem aleatória" } else { "Ativar ordem aleatória" } }
+                                    }
                                     for queued in queue.iter() {
                                         div { class: "queue-item", button { class: "entry", aria_label: action_label("Reproduzir da fila", &queued.title, &queued.server_id, &server_names), onclick: { let queued = queued.clone(); move |_| { start_playback(queued.clone(), player, player_epoch, active_player_epoch, visual_language, syncing, client_notice, progress_version); } }, "{queued.title}" }
                                             if queued.id == item.id && queued.server_id == item.server_id { span { "Em reprodução" } }
@@ -2953,7 +2979,7 @@ fn App() -> Element {
                             div { key: "{item.id}", class: "media-row",
                                 button { class: "entry", disabled: item.processing_state.as_deref().is_some_and(|state| state != "ready") && local_media(&item).is_none(), onclick: { let item = item.clone(); move |_| {
                                     let content_type = local_media(&item).unwrap_or(&item).content_type.clone();
-                                    if content_type.starts_with("video/") || content_type.starts_with("audio/") { if start_playback(item.clone(), player, player_epoch, active_player_epoch, visual_language, syncing, client_notice, progress_version) { queue_origin.set(Some(local_media(&item).unwrap_or(&item).clone())); queued_extras.write().clear(); queue_excluded.write().clear(); } }
+                                    if content_type.starts_with("video/") || content_type.starts_with("audio/") { if start_playback(item.clone(), player, player_epoch, active_player_epoch, visual_language, syncing, client_notice, progress_version) { queue_origin.set(Some(local_media(&item).unwrap_or(&item).clone())); queued_extras.write().clear(); queue_excluded.write().clear(); shuffle_enabled.set(false); shuffle_order.write().clear(); } }
                                     else {
                                         let local = local_media(&item).and_then(media_path);
                                         let target = if let Some(path) = local {
