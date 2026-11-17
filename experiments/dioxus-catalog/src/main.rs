@@ -996,6 +996,7 @@ fn App() -> Element {
             .and_then(|bytes| serde_json::from_slice::<MoveDraft>(&bytes).ok())
     });
     let mut trash_selection = use_signal(|| None::<AdminItem>);
+    let mut failed_import_removal = use_signal(|| None::<uuid::Uuid>);
     let mut server_items = use_signal(Vec::<AdminItem>::new);
     let mut server_error = use_signal(String::new);
     let mut sending = use_signal(|| false);
@@ -1388,6 +1389,21 @@ fn App() -> Element {
                                         notice.set(match queue_action(&format!("imports/{id}/retry"), None).await { Ok(()) => "Link reenfileirado.".into(), Err(e) => e });
                                         sending.set(false); refresh += 1;
                                     }); }, "Tentar novamente" }
+                                    if failed_import_removal() == Some(job.id) {
+                                        p { role: "alert", "Remover este link com falha da fila?" }
+                                        button { disabled: sending(), onclick: move |_| { let id = job.id; sending.set(true); spawn(async move {
+                                            let result = reqwest::Client::new().delete(format!("{}/api/admin/imports/{id}", admin_base())).timeout(std::time::Duration::from_secs(5)).send().await;
+                                            match result {
+                                                Ok(response) if response.status().is_success() => { failed_import_removal.set(None); notice.set("Link removido da fila.".into()); refresh += 1; }
+                                                Ok(response) => { let code = response.status(); let detail = response.json::<serde_json::Value>().await.ok().and_then(|v| v.get("detail").and_then(|x| x.as_str()).map(str::to_owned)); notice.set(detail.unwrap_or_else(|| format!("Servidor recusou a operação: {code}"))); }
+                                                Err(e) => notice.set(format!("Não foi possível confirmar a operação: {e}")),
+                                            }
+                                            sending.set(false);
+                                        }); }, "Confirmar remoção" }
+                                        button { disabled: sending(), onclick: move |_| failed_import_removal.set(None), "Cancelar" }
+                                    } else {
+                                        button { disabled: sending(), onclick: move |_| failed_import_removal.set(Some(job.id)), "Remover da fila" }
+                                    }
                                 }
                             }
                         }
