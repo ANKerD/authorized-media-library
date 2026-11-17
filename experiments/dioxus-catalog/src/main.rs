@@ -128,6 +128,46 @@ fn save_config_draft(config: &ServerConfig) -> Result<(), String> {
     write_private(&path, &bytes)
 }
 
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct ImportOptions {
+    url: String,
+    kind: String,
+    height: Option<u32>,
+}
+
+impl Default for ImportOptions {
+    fn default() -> Self {
+        Self {
+            url: String::new(),
+            kind: "video".into(),
+            height: None,
+        }
+    }
+}
+
+fn save_import_options(options: &ImportOptions) -> Result<(), String> {
+    let path = data_dir()
+        .ok_or("Pasta de dados indisponível")?
+        .join("import-options.json");
+    write_private(
+        &path,
+        &serde_json::to_vec(options).map_err(|e| e.to_string())?,
+    )
+}
+
+#[derive(Clone, Deserialize)]
+struct ImportPreview {
+    title: String,
+    count: usize,
+    resolutions: Vec<ImportResolution>,
+}
+
+#[derive(Clone, Deserialize)]
+struct ImportResolution {
+    height: u32,
+    estimated_bytes: Option<u64>,
+}
+
 #[derive(Clone, Deserialize)]
 struct PlaylistJob {
     id: uuid::Uuid,
@@ -810,7 +850,15 @@ fn App() -> Element {
             .and_then(|dir| std::fs::read(dir.join("server-config-draft.json")).ok())
             .and_then(|bytes| serde_json::from_slice::<ServerConfig>(&bytes).ok())
     });
-    let mut kind = use_signal(|| "video");
+    let mut import_options = use_signal(|| {
+        data_dir()
+            .and_then(|dir| std::fs::read(dir.join("import-options.json")).ok())
+            .and_then(|bytes| serde_json::from_slice::<ImportOptions>(&bytes).ok())
+            .unwrap_or_default()
+    });
+    let mut preview = use_signal(|| None::<(String, ImportPreview)>);
+    let mut preview_loading = use_signal(|| false);
+    let mut preview_epoch = use_signal(|| 0u64);
     let mut server_path = use_signal(|| ".".to_owned());
     let mut new_folder = use_signal(|| {
         data_dir()
@@ -1252,20 +1300,68 @@ fn App() -> Element {
                     }
                     h3 { "Baixar mídia" }
                     input { r#type: "url", placeholder: "Link do vídeo ou áudio", value: "{draft}", oninput: move |event| {
-                        let value = event.value(); draft.set(value.clone());
+                        let value = event.value(); draft.set(value.clone()); preview.set(None); preview_epoch += 1; preview_loading.set(false);
+                        let mut options = import_options(); options.url = value.clone(); options.height = None;
+                        if let Err(e) = save_import_options(&options) { notice.set(format!("Não foi possível guardar as opções: {e}")); }
+                        import_options.set(options);
                         let result = draft_path().ok_or("Pasta de dados indisponível".to_owned()).and_then(|file| write_private(&file, value.as_bytes()));
                         if let Err(e) = result { notice.set(format!("Não foi possível guardar o rascunho: {e}")); }
                     } }
-                    div { class: "filters", for (label, value) in [("Vídeo", "video"), ("Música", "music"), ("Podcast", "podcast"), ("Documento", "document")] { button { class: if kind() == value { "active" } else { "" }, onclick: move |_| kind.set(value), "{label}" } } }
+                    div { class: "filters", for (label, value) in [("Vídeo", "video"), ("Música", "music"), ("Podcast", "podcast"), ("Documento", "document")] { button { class: if import_options().kind == value { "active" } else { "" }, onclick: move |_| {
+                        let mut options = import_options(); options.kind = value.into(); options.height = None; options.url = draft();
+                        if let Err(e) = save_import_options(&options) { notice.set(format!("Não foi possível guardar as opções: {e}")); }
+                        import_options.set(options); preview.set(None); preview_epoch += 1; preview_loading.set(false);
+                    }, "{label}" } } }
+                    if import_options().kind == "video" && reqwest::Url::parse(draft().trim()).ok().is_some_and(|url| ["http", "https"].contains(&url.scheme()) && !url.path().to_ascii_lowercase().ends_with(".torrent")) {
+                        button { disabled: preview_loading(), onclick: move |_| {
+                            let url = draft(); preview_epoch += 1; let epoch = preview_epoch(); preview_loading.set(true); preview.set(None); notice.set(String::new());
+                            spawn(async move {
+                                let result = async {
+                                    reqwest::Client::new().post(format!("{}/api/admin/imports/preview", admin_base()))
+                                        .json(&serde_json::json!({"url": url.trim(), "media_kind": "video"}))
+                                        .timeout(std::time::Duration::from_secs(180)).send().await?
+                                        .error_for_status()?.json::<ImportPreview>().await
+                                }.await;
+                                if preview_epoch() == epoch && draft() == url && import_options().kind == "video" {
+                                    match result {
+                                        Ok(value) => preview.set(Some((url, value))),
+                                        Err(e) => notice.set(format!("Não foi possível consultar as resoluções: {e}")),
+                                    }
+                                }
+                                if preview_epoch() == epoch { preview_loading.set(false); }
+                            });
+                        }, if preview_loading() { "Consultando resoluções…" } else { "Consultar resoluções" } }
+                        if let Some((url, value)) = preview().filter(|(url, _)| url == &draft()) {
+                            p { "{value.title} · {value.count} item(ns). As estimativas podem variar." }
+                            if value.resolutions.is_empty() { p { "Nenhuma resolução foi retornada. Você pode tentar a melhor disponível." } }
+                            label { "Resolução máxima"
+                                select { value: import_options().height.map(|v| v.to_string()).unwrap_or_default(), onchange: move |event| {
+                                    let mut options = import_options(); options.url = url.clone(); options.height = event.value().parse().ok();
+                                    if let Err(e) = save_import_options(&options) { notice.set(format!("Não foi possível guardar as opções: {e}")); }
+                                    import_options.set(options);
+                                },
+                                    option { value: "", "Melhor disponível" }
+                                    if let Some(height) = import_options().height.filter(|height| !value.resolutions.iter().any(|resolution| &resolution.height == height)) {
+                                        option { value: "{height}", "{height}p · escolha salva, não retornada na consulta" }
+                                    }
+                                    for resolution in value.resolutions {
+                                        option { value: "{resolution.height}", if let Some(bytes) = resolution.estimated_bytes { "{resolution.height}p · aproximadamente {(bytes as f64 / 1_000_000.0):.1} MB" } else { "{resolution.height}p · tamanho não estimado" } }
+                                    }
+                                }
+                            }
+                        } else if let Some(height) = import_options().height.filter(|_| import_options().url == draft()) {
+                            p { "Resolução máxima salva no rascunho: {height}p. Consulte as resoluções para alterá-la." }
+                        }
+                    }
                     button { disabled: sending() || draft().trim().is_empty(), onclick: move |_| {
-                        let url = draft(); let media_kind = kind(); sending.set(true); notice.set(String::new());
+                        let url = draft(); let options = import_options(); let media_kind = options.kind.clone(); let height = if options.url == url && media_kind == "video" { options.height } else { None }; sending.set(true); notice.set(String::new());
                         spawn(async move {
                             let trimmed = url.trim();
                             let torrent = reqwest::Url::parse(trimmed).ok().is_some_and(|parsed| parsed.scheme() == "magnet" || parsed.path().to_ascii_lowercase().ends_with(".torrent"));
                             let endpoint = if media_kind == "document" || torrent { "download" } else { "playlist-queue" };
-                            let result = reqwest::Client::new().post(format!("{}/api/admin/{endpoint}", admin_base())).json(&serde_json::json!({"url": trimmed, "media_kind": media_kind})).send().await;
+                            let result = reqwest::Client::new().post(format!("{}/api/admin/{endpoint}", admin_base())).json(&serde_json::json!({"url": trimmed, "media_kind": media_kind, "max_height": height})).timeout(std::time::Duration::from_secs(30)).send().await;
                             match result {
-                                Ok(response) if response.status().is_success() => { notice.set("Pedido enviado ao servidor.".into()); if draft() == url { draft.set(String::new()); if let Some(file) = draft_path() { let _ = std::fs::remove_file(file); } } refresh += 1; },
+                                Ok(response) if response.status().is_success() => { notice.set("Pedido enviado ao servidor.".into()); if draft() == url && import_options() == options { draft.set(String::new()); preview.set(None); if let Some(file) = draft_path() { let _ = std::fs::remove_file(file); } let mut options = import_options(); options.url.clear(); options.height = None; if let Err(e) = save_import_options(&options) { notice.set(format!("Pedido enviado, mas não foi possível limpar as opções: {e}")); } import_options.set(options); } refresh += 1; },
                                 Ok(response) => notice.set(format!("Servidor recusou o pedido: {}", response.status())),
                                 Err(e) => notice.set(format!("Não foi possível confirmar o pedido: {e}")),
                             }
