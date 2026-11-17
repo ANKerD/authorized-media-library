@@ -216,15 +216,18 @@ class BjornDaemon:
                     self.subtitle_status = 'Indisponível: verifique modelo e dependências locais para ' + ('geração Beta.' if task == 'generate' else 'busca de legendas.')
                     continue
                 try:
-                    video = (root / self.relative_path(relative)).resolve()
-                    if not video.is_relative_to(root.resolve()): raise ValueError('Vídeo fora da biblioteca.')
-                    if media_processing(root, video) != 'ready': continue
-                    stat = video.stat()
-                    relative = str(video.relative_to(root))
-                    signature = json.dumps([stat.st_ino, stat.st_size, stat.st_mtime_ns, model])
-                    self.subtitle_status = 'Preparando legendas: ' + video.name
-                    with sync_database(root) as db:
-                        db.execute("UPDATE subtitle_jobs SET signature=?,state='processing',error='' WHERE path=?", (signature, relative))
+                    with self.lock:
+                        video = (root / self.relative_path(relative)).resolve()
+                        if not video.is_relative_to(root.resolve()): raise ValueError('Vídeo fora da biblioteca.')
+                        with sync_database(root) as db:
+                            current = db.execute("SELECT task,target,source FROM subtitle_jobs WHERE path=? AND requested=1 AND state='queued'", (relative,)).fetchone()
+                            if current != (task, target, source): continue
+                            if media_processing(root, video) != 'ready': continue
+                            stat = video.stat()
+                            relative = str(video.relative_to(root))
+                            signature = json.dumps([stat.st_ino, stat.st_size, stat.st_mtime_ns, model])
+                            db.execute("UPDATE subtitle_jobs SET signature=?,state='processing',error='' WHERE path=?", (signature, relative))
+                        self.subtitle_status = 'Preparando legendas: ' + video.name
                     try:
                         if task != 'visual': media_processing(root, video, 'processing')
                         update = lambda message: setattr(self, 'subtitle_status', message)
@@ -256,27 +259,28 @@ class BjornDaemon:
                         db.execute("UPDATE subtitle_jobs SET state='failed',error=?,requested=0 WHERE path=?", (str(failure), relative))
 
     def request_subtitles(self, raw, task='search', target='pt', source='auto'):
-        if task != 'search': target = subtitles.resolve_language(target).language
-        root = self.root_path()
-        relative = self.relative_path(raw)
-        video = (root / relative).resolve()
-        if not video.is_relative_to(root.resolve()): raise ValueError('Vídeo fora da biblioteca.')
-        if video.suffix.lower() not in {'.mp4', '.mov', '.m4v'} or not video.is_file(): raise ValueError('Selecione um vídeo MP4 pronto para reprodução.')
-        if media_processing(root, video) != 'ready': raise ValueError('Aguarde o processamento do vídeo antes de solicitar legendas.')
-        capabilities = self.subtitle_capabilities()
-        if task in {'generate', 'generate_visual'} and not capabilities.get('generation_available', False):
-            raise ValueError('Instale requirements-subtitles.txt no runtime para habilitar geração Beta.')
-        if task in {'visual', 'generate_visual'} and not capabilities.get('visual_available', False):
-            raise ValueError('Tradução da imagem requer Apple Vision e um modelo visual no LM Studio.')
-        needs_model = task == 'search'
-        if (task == 'search' and not capabilities['available']) or (needs_model and self.settings().get('lmstudio_model', '') not in capabilities['models']):
-            raise ValueError('Inicie o LM Studio com o modelo selecionado e instale as dependências de legendas.')
-        with sync_database(root) as db:
-            db.execute('BEGIN IMMEDIATE')
-            changed = db.execute("INSERT INTO subtitle_jobs(path,signature,state,requested,task,target,source) VALUES (?,'','queued',1,?,?,?) ON CONFLICT(path) DO UPDATE SET state='queued',error='',requested=1,task=excluded.task,target=excluded.target,source=excluded.source WHERE subtitle_jobs.state NOT IN ('queued','processing')", (str(video.relative_to(root)), task, target, source)).rowcount
-            if not changed: raise ValueError('Já há um pedido de legendas na fila ou em andamento para este vídeo.')
-        self.subtitle_status = ('Geração Beta solicitada: ' if task == 'generate' else 'Busca solicitada: ') + video.name
-        return {'ok': True}
+        with self.lock:
+            if task != 'search': target = subtitles.resolve_language(target).language
+            root = self.root_path()
+            relative = self.relative_path(raw)
+            video = (root / relative).resolve()
+            if not video.is_relative_to(root.resolve()): raise ValueError('Vídeo fora da biblioteca.')
+            if video.suffix.lower() not in {'.mp4', '.mov', '.m4v'} or not video.is_file(): raise ValueError('Selecione um vídeo MP4 pronto para reprodução.')
+            if media_processing(root, video) != 'ready': raise ValueError('Aguarde o processamento do vídeo antes de solicitar legendas.')
+            capabilities = self.subtitle_capabilities()
+            if task in {'generate', 'generate_visual'} and not capabilities.get('generation_available', False):
+                raise ValueError('Instale requirements-subtitles.txt no runtime para habilitar geração Beta.')
+            if task in {'visual', 'generate_visual'} and not capabilities.get('visual_available', False):
+                raise ValueError('Tradução da imagem requer Apple Vision e um modelo visual no LM Studio.')
+            needs_model = task == 'search'
+            if (task == 'search' and not capabilities['available']) or (needs_model and self.settings().get('lmstudio_model', '') not in capabilities['models']):
+                raise ValueError('Inicie o LM Studio com o modelo selecionado e instale as dependências de legendas.')
+            with sync_database(root) as db:
+                db.execute('BEGIN IMMEDIATE')
+                changed = db.execute("INSERT INTO subtitle_jobs(path,signature,state,requested,task,target,source) VALUES (?,'','queued',1,?,?,?) ON CONFLICT(path) DO UPDATE SET state='queued',error='',requested=1,task=excluded.task,target=excluded.target,source=excluded.source WHERE subtitle_jobs.state NOT IN ('queued','processing')", (str(video.relative_to(root)), task, target, source)).rowcount
+                if not changed: raise ValueError('Já há um pedido de legendas na fila ou em andamento para este vídeo.')
+            self.subtitle_status = ('Geração Beta solicitada: ' if task == 'generate' else 'Busca solicitada: ') + video.name
+            return {'ok': True}
 
     def normalize_library(self, root: Path, stopped: threading.Event):
         seen = {}
@@ -894,35 +898,60 @@ class BjornDaemon:
         return {"path": str(path)}
 
     def move(self, source_raw: str, destination_raw: str, new_name: Optional[str] = None):
-        root, source, destination = self.root_path(), self.relative_path(source_raw), self.relative_path(destination_raw, allow_root=True)
-        source_path, destination_path = (root / source).resolve(), (root / destination).resolve()
-        if not source_path.is_relative_to(root) or not destination_path.is_relative_to(root): raise ValueError("Os caminhos devem ficar dentro da biblioteca.")
-        if not source_path.exists() or not destination_path.is_dir(): raise ValueError("Origem ou pasta de destino não encontrada.")
-        if source_path == root or source_path == destination_path or destination_path.is_relative_to(source_path): raise ValueError("Não é possível mover uma pasta para dentro dela mesma.")
-        name = source_path.name if new_name is None else new_name.strip()
-        if not name or self.relative_path(name).name != name or "\x00" in name: raise ValueError("Use apenas o nome do arquivo, sem pastas.")
-        target = destination_path / name
-        if target == source_path: return {"path": str(source)}
-        if target.exists(): raise ValueError("Já existe um item com esse nome no destino.")
-        if source_path.is_dir():
+        with self.lock:
+            root, source, destination = self.root_path(), self.relative_path(source_raw), self.relative_path(destination_raw, allow_root=True)
+            source_path, destination_path = (root / source).resolve(), (root / destination).resolve()
+            if not source_path.is_relative_to(root) or not destination_path.is_relative_to(root): raise ValueError("Os caminhos devem ficar dentro da biblioteca.")
+            if not source_path.exists() or not destination_path.is_dir(): raise ValueError("Origem ou pasta de destino não encontrada.")
+            if source_path == root or source_path == destination_path or destination_path.is_relative_to(source_path): raise ValueError("Não é possível mover uma pasta para dentro dela mesma.")
+            name = source_path.name if new_name is None else new_name.strip()
+            if not name or self.relative_path(name).name != name or "\x00" in name: raise ValueError("Use apenas o nome do arquivo, sem pastas.")
+            target = destination_path / name
+            if target == source_path: return {"path": str(source)}
+            if target.exists(): raise ValueError("Já existe um item com esse nome no destino.")
+            is_folder = source_path.is_dir()
             source_relative, target_relative = source_path.relative_to(root), target.relative_to(root)
-            moved = False
+            moved, original_kinds, moved_visual = False, None, []
             try:
-                with edit_folder_media_kinds(root) as kinds:
-                    updates = {str(target_relative / Path(key).relative_to(source_relative)): value
-                               for key, value in kinds.items() if Path(key).is_relative_to(source_relative)}
-                    shutil.move(str(source_path), str(target)); moved = True
-                    for key in list(kinds):
-                        if Path(key).is_relative_to(source_relative) or Path(key).is_relative_to(target_relative): kinds.pop(key)
-                    kinds.update(updates)
+                with sync_database(root) as db:
+                    jobs = db.execute("SELECT path,state FROM subtitle_jobs").fetchall()
+                    affected = [(path, state) for path, state in jobs if Path(path) == source_relative or (is_folder and Path(path).is_relative_to(source_relative))]
+                    if any(state == 'processing' for _, state in affected):
+                        raise ValueError("Aguarde a conclusão da geração de legendas antes de mover este item.")
+                    paths = {path for path, _ in jobs}
+                    updates = [(path, str(target_relative / Path(path).relative_to(source_relative)) if is_folder else str(target_relative)) for path, _ in affected]
+                    if any(new in paths and new != old for old, new in updates):
+                        raise ValueError("Já existe um pedido de legenda para o caminho de destino.")
+                    if is_folder:
+                        with edit_folder_media_kinds(root) as kinds:
+                            original_kinds = kinds.copy()
+                            classifications = {str(target_relative / Path(key).relative_to(source_relative)): value
+                                               for key, value in kinds.items() if Path(key).is_relative_to(source_relative)}
+                            shutil.move(str(source_path), str(target)); moved = True
+                            for key in list(kinds):
+                                if Path(key).is_relative_to(source_relative) or Path(key).is_relative_to(target_relative): kinds.pop(key)
+                            kinds.update(classifications)
+                    else:
+                        state = media_processing(root, source_path)
+                        visual = [(subtitles.visual_path(source_path, language), subtitles.visual_path(target, language)) for language in subtitles.visual_languages(source_path)]
+                        if any(destination.exists() for _, destination in visual):
+                            raise ValueError("Já existe uma tradução visual para o arquivo de destino.")
+                        shutil.move(str(source_path), str(target)); moved = True
+                        for old, new in visual:
+                            new.parent.mkdir(parents=True, exist_ok=True)
+                            shutil.move(str(old), str(new)); moved_visual.append((old, new))
+                        if state == "ready": media_processing(root, target, "ready")
+                    db.execute("BEGIN IMMEDIATE")
+                    db.executemany("UPDATE subtitle_jobs SET path=? WHERE path=?", [(new, old) for old, new in updates])
             except Exception:
-                if moved: shutil.move(str(target), str(source_path))
+                if moved:
+                    for old, new in reversed(moved_visual): shutil.move(str(new), str(old))
+                    shutil.move(str(target), str(source_path))
+                    if original_kinds is not None:
+                        with edit_folder_media_kinds(root) as kinds:
+                            kinds.clear(); kinds.update(original_kinds)
                 raise
-        else:
-            state = media_processing(root, source_path)
-            shutil.move(str(source_path), str(target))
-            if state == "ready": media_processing(root, target, "ready")
-        return {"path": str(target.relative_to(root))}
+            return {"path": str(target.relative_to(root))}
 
     def delete(self, paths: list[str]):
         root = self.root_path()
