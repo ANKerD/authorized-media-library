@@ -1,0 +1,13 @@
+rodada	cliente	aquecimento	transferencia_ms	arquivos_disponiveis_ms	arquivos	confirmacoes_head
+1	swift	sim	3562.575	3616.096	8	0
+2	poc	sim	3420.310	3476.327	8	8
+3	swift	não	3648.961	3857.708	8	0
+4	poc	não	3418.593	3564.584	8	8
+5	poc	não	3352.202	3407.822	8	8
+6	swift	não	3577.630	3890.253	8	0
+7	swift	não	3589.077	3691.787	8	0
+8	poc	não	3453.180	3503.765	8	8
+9	poc	não	3431.680	3553.720	8	8
+10	swift	não	3493.005	3630.982	8	0
+11	swift	não	3543.134	3655.644	8	0
+12	poc	não	3320.951	3407.034	8	8

@@ -21,6 +21,19 @@ Nas cinco rodadas principais da POC, o processo GPU do WebKit acumulou entre 0,5
 
 As faixas se sobrepõem, o limitador não foi identificado e as instrumentações e comportamentos em segundo plano diferem. A leitura não inclui GPU, decodificadores ou serviços compartilhados, nem mede energia, apresentação visual ou interação. Portanto, ela não demonstra que um cliente completo seja mais rápido ou mais econômico; a comparação de interface visível continua pendente.
 
+## Download de lote até os arquivos estarem disponíveis
+
+**Resultado diagnóstico: a amostra não estabelece uma vantagem geral da POC.** Em 17/11/2026, após uma rodada de aquecimento por cliente, foram realizadas cinco rodadas independentes para cada um, alternando a ordem em pares. A cópia SwiftUI Release usou o código do Desktop 0.2.25 instalado, com sessões, identificadores e diretórios isolados; a POC Release usou `c8a9e4c`. As duas cópias foram instrumentadas para solicitar automaticamente os mesmos oito downloads e mantiveram suas janelas ocultas. A fixture local de [lote](benchmarks/batch_fixture.py) forneceu oito arquivos sintéticos de 1 MiB, com cabeçalhos de revisão habilitados e atraso de 50 ms entre blocos de 32 KiB. Os dados estão em [batch-persisted.tsv](benchmarks/batch-persisted.tsv).
+
+O relógio começou na primeira requisição de arquivo à fixture. Para a POC, terminou quando a observação externa encontrou os oito arquivos finais; para Swift, quando encontrou um registro temporário escrito após o cliente confirmar as oito URLs locais. A POC foi observada aproximadamente a cada 50 ms; o registro Swift foi escrito após verificações aproximadamente a cada 100 ms e observado a cada 50 ms. Depois, o conteúdo completo dos oito arquivos foi conferido em todas as rodadas. A POC fez oito requisições `HEAD` de confirmação por rodada; o Swift não fez essas verificações adicionais. Esse ponto final não mede o momento em que a interface informa a conclusão.
+
+| Cliente | Mediana até arquivos disponíveis | Faixa | Rodadas |
+| --- | ---: | ---: | ---: |
+| SwiftUI | 3.691,79 ms | 3.630,98–3.890,25 ms | 5 |
+| Dioxus | 3.503,76 ms | 3.407,03–3.564,58 ms | 5 |
+
+O atraso configurado e o limite de transferências simultâneas impõem aproximadamente 3,10 s para duas ondas, antes dos demais custos. A carga média de um minuto passou de 32,96 antes do ensaio para 20,57 depois, em dez núcleos lógicos, com outros aplicativos ativos. As diferenças na observação, na confirmação de revisão e na instrumentação impedem atribuir a diferença entre os tempos à tecnologia da interface. O ensaio não mede interface visível, energia ou rede real e precisa ser repetido sob carga controlada antes de embasar uma escolha de arquitetura.
+
 ## Download de lote com rede simulada
 
 **Resultado limitado: não houve diferença mensurável neste cenário dominado pela fonte.** Em 17/11/2026, foram feitas cinco rodadas independentes por cliente no mesmo Mac de dez núcleos lógicos. A cópia Swift Release é a descrita em [CPU na reprodução com a base atualizada](#cpu-na-reprodução-com-a-base-atualizada); a POC Release usa o commit `ad430ba`. As cópias usaram dados e identificadores separados dos aplicativos instalados. A sequência foi Swift–POC, Swift–POC, POC–Swift, Swift–POC e POC–Swift.
