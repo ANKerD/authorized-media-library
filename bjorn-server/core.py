@@ -979,7 +979,9 @@ def create_app(settings: Settings) -> FastAPI:
         if path is None or not path.resolve().is_relative_to(root): raise HTTPException(404, "media not found")
         if media_processing(settings.root, path) != "ready": raise HTTPException(409, "Media is still being prepared for iPhone")
         content_type = media_type(path)
-        return FileResponse(path, media_type=content_type)
+        stat = path.stat()
+        revision = f'{stat.st_ino}:{stat.st_size}:{stat.st_mtime_ns}'
+        return FileResponse(path, media_type=content_type, stat_result=stat, headers={"X-Bjorn-Revision": revision, "X-Bjorn-Server-ID": node_id})
 
     @app.get("/api/airplay/{media_id}/{filename}")
     async def airplay(media_id: str, filename: str):

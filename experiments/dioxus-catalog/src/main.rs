@@ -1474,12 +1474,10 @@ async fn download(
             .read_timeout(std::time::Duration::from_secs(30))
             .build()
             .map_err(|e| e.to_string())?;
+        let base = media_base_for(&item.server_id)?;
+        let url = format!("{base}/api/media/{}", item.id);
         let mut response = client
-            .get(format!(
-                "{}/api/media/{}",
-                media_base_for(&item.server_id)?,
-                item.id
-            ))
+            .get(&url)
             .send()
             .await
             .map_err(|e| e.to_string())?
@@ -1488,6 +1486,11 @@ async fn download(
         if !download_sync::wanted(&registry.peek(), item) {
             return Err("Download cancelado.".into());
         }
+        let revision_headers = response.headers().get("x-bjorn-revision").and_then(|v| v.to_str().ok()).zip(response.headers().get("x-bjorn-server-id").and_then(|v| v.to_str().ok()));
+        if revision_headers.is_some_and(|(revision, owner)| Some(revision) != item.revision.as_deref() || owner != item.server_id) {
+            return Err("A mídia mudou no servidor; atualize a biblioteca e tente novamente.".into());
+        }
+        let supports_revision = revision_headers.is_some();
         let expected = response.content_length();
         let total = expected.or(item.size);
         downloading
@@ -1523,6 +1526,19 @@ async fn download(
             return Err("O tamanho recebido não corresponde ao arquivo do servidor.".to_owned());
         }
         file.sync_all().await.map_err(|e| e.to_string())?;
+        if supports_revision {
+            let head = client.head(&url).timeout(std::time::Duration::from_secs(5)).send().await.map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?;
+            let revision = head.headers().get("x-bjorn-revision").and_then(|v| v.to_str().ok());
+            let owner = head.headers().get("x-bjorn-server-id").and_then(|v| v.to_str().ok());
+            if revision != item.revision.as_deref() || owner != Some(item.server_id.as_str()) {
+                return Err("A mídia mudou no servidor; atualize a biblioteca e tente novamente.".into());
+            }
+        } else {
+            let catalog: Library = fetch(format!("{base}/api/library")).await?;
+            if catalog.server_id != item.server_id || !catalog.media.iter().any(|entry| entry.id == item.id && entry.revision == item.revision) {
+                return Err("Não foi possível confirmar a revisão da mídia no servidor.".into());
+            }
+        }
         if !download_sync::wanted(&registry.peek(), item) {
             return Err("Download cancelado.".into());
         }
