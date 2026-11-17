@@ -712,6 +712,17 @@ struct ServerConfig {
     lmstudio_model: String,
 }
 
+#[derive(Clone, Deserialize)]
+struct ChromeProfile {
+    id: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct ChromeProfiles {
+    profiles: Vec<ChromeProfile>,
+}
+
 fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     let parent = path.parent().ok_or("Pasta de dados inválida")?;
     std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -1805,6 +1816,7 @@ fn App() -> Element {
     let mut status = use_signal(|| None::<Status>);
     let mut error = use_signal(String::new);
     let mut admin_error = use_signal(String::new);
+    let mut chrome_profiles = use_signal(|| None::<Result<Vec<ChromeProfile>, String>>);
     let mut page = use_signal(|| false);
     let mut folder = use_signal(|| None::<String>);
     let mut path = use_signal(Vec::<(String, String)>::new);
@@ -2079,6 +2091,19 @@ fn App() -> Element {
                 }
             }
             tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        }
+    });
+    use_resource(move || {
+        let active = page();
+        let _ = refresh();
+        async move {
+            if active {
+                chrome_profiles.set(Some(
+                    fetch::<ChromeProfiles>(format!("{}/api/admin/chrome-profiles", admin_base()))
+                        .await
+                        .map(|data| data.profiles),
+                ));
+            }
         }
     });
     use_future(move || async move {
@@ -2852,11 +2877,25 @@ fn App() -> Element {
                             } } }
                         }
                         label { "Perfil do Chrome"
-                            input { value: "{current.chrome_profile}", oninput: { let mut value = current.clone(); move |event| {
-                                value.chrome_profile = event.value(); config.set(Some(value.clone()));
-                                if let Err(e) = save_config_draft(&value) { notice.set(format!("Não foi possível guardar o rascunho: {e}")); }
-                            } } }
+                            if let Some(Ok(profiles)) = chrome_profiles() {
+                                select { value: "{current.chrome_profile}", onchange: { let mut value = current.clone(); move |event| {
+                                    value.chrome_profile = event.value(); config.set(Some(value.clone()));
+                                    if let Err(e) = save_config_draft(&value) { notice.set(format!("Não foi possível guardar o rascunho: {e}")); }
+                                } },
+                                    option { value: "", "Sem perfil" }
+                                    if !current.chrome_profile.is_empty() && !profiles.iter().any(|profile| profile.id == current.chrome_profile) {
+                                        option { value: "{current.chrome_profile}", "{current.chrome_profile} · perfil salvo não encontrado" }
+                                    }
+                                    for profile in profiles { option { value: "{profile.id}", "{profile.name} ({profile.id})" } }
+                                }
+                            } else {
+                                input { value: "{current.chrome_profile}", oninput: { let mut value = current.clone(); move |event| {
+                                    value.chrome_profile = event.value(); config.set(Some(value.clone()));
+                                    if let Err(e) = save_config_draft(&value) { notice.set(format!("Não foi possível guardar o rascunho: {e}")); }
+                                } } }
+                            }
                         }
+                        if let Some(Err(e)) = chrome_profiles() { p { "Não foi possível consultar os perfis do Chrome: {e}" } }
                         label { "Modelo configurado para legendas"
                             input { value: "{current.lmstudio_model}", oninput: { let mut value = current.clone(); move |event| {
                                 value.lmstudio_model = event.value(); config.set(Some(value.clone()));
