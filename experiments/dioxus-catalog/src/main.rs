@@ -2294,7 +2294,6 @@ fn App() -> Element {
     use_resource(move || {
         let wakeup = catalog_download_wakeup.clone();
         let _ = refresh();
-        let selected_path = server_path();
         let found = discovered();
         async move {
             let mut cached = cached_catalogs();
@@ -2395,6 +2394,12 @@ fn App() -> Element {
                 }
                 Err(e) => admin_error.set(format!("Não foi possível verificar o servidor: {e}")),
             }
+        }
+    });
+    use_resource(move || {
+        let _ = refresh();
+        let selected_path = server_path();
+        async move {
             let result = reqwest::Client::new()
                 .post(format!("{}/api/admin/library", admin_base()))
                 .json(&serde_json::json!({"path": selected_path, "include_tree": false}))
