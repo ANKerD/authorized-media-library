@@ -984,7 +984,10 @@ class BjornDaemon:
                             subtitles.refresh_visual_revisions(video, old_revision, restored)
                     if original_kinds is not None:
                         with edit_folder_media_kinds(root) as kinds:
-                            kinds.clear(); kinds.update(original_kinds)
+                            for key in list(kinds):
+                                if Path(key).is_relative_to(source_relative) or Path(key).is_relative_to(target_relative): kinds.pop(key)
+                            kinds.update({key: value for key, value in original_kinds.items()
+                                          if Path(key).is_relative_to(source_relative) or Path(key).is_relative_to(target_relative)})
                 raise
             return {"path": str(target.relative_to(root))}
 
