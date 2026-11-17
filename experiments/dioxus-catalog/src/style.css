@@ -3,13 +3,15 @@ body { margin: 0; color: #202124; font: 14px -apple-system, BlinkMacSystemFont, 
 .shell { display: flex; min-height: 100vh; }
 aside { width: 200px; flex-shrink: 0; padding: 16px; background: #f3f3f3; }
 aside h1 { margin: 0 0 24px; font-size: 22px; }
-aside div { padding: 10px; border-radius: 7px; }
-aside .selected { background: #e2e4e8; font-weight: 600; }
+.nav { display: block; width: 100%; text-align: left; background: transparent; border-radius: 7px; }
+.nav.selected { background: #e2e4e8; font-weight: 600; }
 main { flex: 1; padding: 20px 24px; min-width: 0; }
-h2 { margin: 0; font-size: 22px; } p { color: #666; }
-input { width: 100%; padding: 9px 12px; border: 1px solid #ddd; border-radius: 7px; font: inherit; }
-.filters { display: flex; gap: 8px; margin: 12px 0; }
-button { padding: 8px 14px; border: 0; border-radius: 20px; font: inherit; cursor: pointer; }
+h2 { margin: 0 0 12px; font-size: 22px; } p { color: #555; overflow-wrap: anywhere; } .error { color: #a32020; }
+input { display: block; width: 100%; margin: 12px 0; padding: 9px 12px; border: 1px solid #ddd; border-radius: 7px; font: inherit; }
+.filters, .breadcrumbs { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+button { padding: 8px 14px; border: 0; border-radius: 7px; font: inherit; cursor: pointer; }
+button:disabled { opacity: .55; cursor: default; }
 button.active { color: white; background: #345c93; }
-.entry { display: flex; align-items: center; gap: 12px; min-height: 52px; border-bottom: 1px solid #eee; }
-.folder { color: #6984a5; font-size: 20px; }
+.entry { display: block; width: 100%; min-height: 52px; text-align: left; background: white; border-radius: 0; border-bottom: 1px solid #eee; }
+.entry:hover { background: #f3f3f3; }
+.player { margin: 16px 0; } video { display: block; width: min(100%, 800px); max-height: 55vh; background: black; } audio { display: block; width: min(100%, 800px); }
