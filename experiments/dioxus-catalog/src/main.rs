@@ -2679,6 +2679,12 @@ fn App() -> Element {
                         div { class: "media-row",
                             if item.kind == "folder" { button { class: "entry", onclick: { let path = item.path.clone(); move |_| server_path.set(path.clone()) }, "▸ {item.name}" } }
                             else { span { class: "entry", "{item.name}" } }
+                            if item.kind != "folder" && std::path::Path::new(&item.path).extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ["mp4", "mov", "m4v"].iter().any(|supported| ext.eq_ignore_ascii_case(supported))) {
+                                button { disabled: sending(), onclick: { let path = item.path.clone(); move |_| { let path = path.clone(); sending.set(true); spawn(async move {
+                                    notice.set(match queue_action("subtitles/search", Some(serde_json::json!({"path": path}))).await { Ok(()) => "Busca de legendas solicitada ao servidor.".into(), Err(e) => e });
+                                    sending.set(false); refresh += 1;
+                                }); } }, "Buscar legendas: {item.name}" }
+                            }
                             button { disabled: sending() || move_draft().is_some() || trash_selection().is_some(), onclick: { let item = item.clone(); move |_| {
                                 let value = MoveDraft { source: item.path.clone(), destination: server_path(), name: item.name.clone() };
                                 if let Err(e) = save_move_draft(&value) { notice.set(format!("Não foi possível guardar o rascunho: {e}")); }
