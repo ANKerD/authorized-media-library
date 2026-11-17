@@ -21,6 +21,19 @@ Nas cinco rodadas principais da POC, o processo GPU do WebKit acumulou entre 0,5
 
 As faixas se sobrepõem, o limitador não foi identificado e as instrumentações e comportamentos em segundo plano diferem. A leitura não inclui GPU, decodificadores ou serviços compartilhados, nem mede energia, apresentação visual ou interação. Portanto, ela não demonstra que um cliente completo seja mais rápido ou mais econômico; a comparação de interface visível continua pendente.
 
+## Lote observado pelo mesmo ponto final
+
+**Resultado limitado: a amostra não demonstra diferença entre os clientes.** Em repetição do ensaio abaixo, a observação externa consultou os diretórios isolados de ambos os clientes aproximadamente a cada 50 ms e parou o relógio quando encontrou oito arquivos finais. O relógio começou na primeira requisição à mesma fixture. Depois da leitura, os oito arquivos de cada rodada tiveram tamanho e conteúdo verificados; no Swift também se confirmou que o cliente reconheceu as oito URLs locais. A POC confirmou as oito revisões por `HEAD`, enquanto o Swift não realizou essa verificação. O aparecimento do arquivo não mede quando a interface apresenta o estado concluído.
+
+Usaram-se as mesmas builds, arquivo sintético, atraso por bloco e procedimento de aquecimento descritos no ensaio seguinte. Foram cinco rodadas por cliente, intercaladas em pares e com processos reiniciados; [batch-same-endpoint.tsv](benchmarks/batch-same-endpoint.tsv) registra os tempos e a carga em cada rodada.
+
+| Cliente | Mediana até oito arquivos finais | Faixa | Rodadas |
+| --- | ---: | ---: | ---: |
+| SwiftUI | 3.517,76 ms | 3.471,68–4.074,25 ms | 5 |
+| Dioxus | 3.580,69 ms | 3.334,48–3.831,43 ms | 5 |
+
+As faixas se sobrepõem. A carga média de um minuto variou de 9,91 a 30,16 entre os registros antes e depois das rodadas, em dez núcleos lógicos, com outros aplicativos ativos. O atraso por transferência limita a fixture e as verificações realizadas pelos clientes diferem. A série não mede interface visível, energia ou rede real e não demonstra que uma arquitetura seja mais rápida.
+
 ## Download de lote até os arquivos estarem disponíveis
 
 **Resultado diagnóstico: a amostra não estabelece uma vantagem geral da POC.** Em 17/11/2026, após uma rodada de aquecimento por cliente, foram realizadas cinco rodadas independentes para cada um, alternando a ordem em pares. A cópia SwiftUI Release usou o código do Desktop 0.2.25 instalado, com sessões, identificadores e diretórios isolados; a POC Release usou `c8a9e4c`. As duas cópias foram instrumentadas para solicitar automaticamente os mesmos oito downloads e mantiveram suas janelas ocultas. A fixture local de [lote](benchmarks/batch_fixture.py) forneceu oito arquivos sintéticos de 1 MiB, com cabeçalhos de revisão habilitados e atraso de 50 ms entre blocos de 32 KiB. Os dados estão em [batch-persisted.tsv](benchmarks/batch-persisted.tsv).
