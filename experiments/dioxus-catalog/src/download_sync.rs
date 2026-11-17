@@ -14,6 +14,8 @@ pub struct Registry {
     removed: BTreeMap<String, BTreeSet<String>>,
     #[serde(default)]
     priority: Option<(String, String)>,
+    #[serde(default)]
+    full_updates: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 fn save(value: &Registry) -> Result<(), String> {
@@ -39,6 +41,7 @@ pub fn load() -> Result<Registry, String> {
                 initialized: BTreeSet::new(),
                 removed: BTreeMap::new(),
                 priority: None,
+                full_updates: BTreeMap::new(),
             };
             save(&value)?;
             Ok(value)
@@ -53,6 +56,51 @@ pub fn wanted(state: &Result<Registry, String>, item: &Media) -> bool {
         .ok()
         .and_then(|v| v.owners.get(&item.server_id))
         .is_some_and(|ids| ids.contains(&item.id))
+}
+
+pub fn wants_full_update(state: &Result<Registry, String>, item: &Media) -> bool {
+    state
+        .as_ref()
+        .ok()
+        .and_then(|value| value.full_updates.get(&item.server_id))
+        .is_some_and(|updates| updates.contains_key(&item.id))
+}
+
+pub fn full_update_matches(state: &Result<Registry, String>, item: &Media) -> bool {
+    state
+        .as_ref()
+        .ok()
+        .and_then(|value| value.full_updates.get(&item.server_id))
+        .and_then(|updates| updates.get(&item.id))
+        .is_some_and(|revision| Some(revision.as_str()) == item.revision.as_deref())
+}
+
+pub fn set_full_update(
+    mut state: Signal<Result<Registry, String>>,
+    item: &Media,
+    requested: bool,
+) -> Result<(), String> {
+    let mut next = state()?;
+    if requested && !wanted(&Ok(next.clone()), item) {
+        return Err("O download não está mais registrado.".into());
+    }
+    let changed = if requested {
+        let revision = item.revision.as_ref().ok_or("Revisão da mídia indisponível.")?;
+        next.full_updates
+            .entry(item.server_id.clone())
+            .or_default()
+            .insert(item.id.clone(), revision.clone())
+            .as_ref() != Some(revision)
+    } else {
+        next.full_updates
+            .get_mut(&item.server_id)
+            .is_some_and(|updates| updates.remove(&item.id).is_some())
+    };
+    if changed {
+        save(&next)?;
+        state.set(Ok(next));
+    }
+    Ok(())
 }
 
 pub fn is_priority(state: &Result<Registry, String>, item: &Media) -> bool {
@@ -115,6 +163,14 @@ pub fn change_many(
             let erased = ids.remove(&item.id);
             removed.insert(item.id.clone()) || erased
         };
+        if !add
+            && next
+                .full_updates
+                .get_mut(&item.server_id)
+                .is_some_and(|updates| updates.remove(&item.id).is_some())
+        {
+            changed = true;
+        }
         if !add
             && next
                 .priority

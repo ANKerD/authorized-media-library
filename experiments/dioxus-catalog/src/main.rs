@@ -1581,7 +1581,10 @@ async fn run_requested_download(
     } else {
         match result {
             Ok(()) => {
-                notice.set(format!("Download concluído: {}", item.title));
+                notice.set(match download_sync::set_full_update(registry, &item, false) {
+                    Ok(()) => format!("Download concluído: {}", item.title),
+                    Err(e) => format!("Download concluído, mas não foi possível atualizar o registro: {e}"),
+                });
                 downloads_version += 1;
                 let item = item.clone();
                 spawn(async move {
@@ -2421,6 +2424,11 @@ fn App() -> Element {
                         .map(|value| value.media.clone())
                         .unwrap_or_default();
                     download_sync::flush(registry, &items).await;
+                    for item in &items {
+                        if download_sync::full_update_matches(&registry.peek(), item) && media_path(item).is_some_and(|path| path.is_file()) {
+                            if let Err(e) = download_sync::set_full_update(registry, item, false) { client_notice.set(format!("Não foi possível atualizar o registro: {e}")); }
+                        }
+                    }
                     {
                         let desired = registry();
                         let mut candidates: Vec<_> = items
@@ -2431,7 +2439,7 @@ fn App() -> Element {
                                     && media_base_for(&item.server_id).is_ok()
                                     && !downloading.peek().contains_key(&transfer_key(item))
                                     && !media_path(item).is_some_and(|p| p.is_file())
-                                    && local_media(item).is_none()
+                                    && (local_media(item).is_none() || download_sync::wants_full_update(&desired, item))
                                     && item
                                         .processing_state
                                         .as_deref()
@@ -3892,15 +3900,25 @@ fn App() -> Element {
                                         }
                                     } else if item.local_copy.is_some() { span { class: "transfer-progress", "Atualizando legendas…" } }
                                     else { span { class: "transfer-progress", "{transfer.received} bytes recebidos" } }
+                                } else if download_sync::wants_full_update(&registry(), &item) {
+                                    span { class: "transfer-progress", "Atualização completa na fila" }
                                 } else if !item.missing_from_server && download_sync::wanted(&registry(), &item) && local_media(&item).is_none() {
                                     span { class: "transfer-progress", "Na fila" }
                                 }
                                 if local_media(&item).is_some() {
-                                    if !item.missing_from_server && local_media(&item).is_some_and(|local| local.revision != item.revision) {
+                                    if download_sync::wants_full_update(&registry(), &item) {
+                                        button { disabled: downloading().contains_key(&transfer_key(&item)), onclick: { let item = item.clone(); move |_| {
+                                            if !downloading.peek().contains_key(&transfer_key(&item)) {
+                                                client_notice.set(match download_sync::set_full_update(registry, &item, false) { Ok(()) => "Atualização cancelada; a cópia anterior foi mantida.".into(), Err(e) => format!("Não foi possível cancelar a atualização: {e}") });
+                                            }
+                                        } }, "Cancelar atualização" }
+                                    } else if !item.missing_from_server && local_media(&item).is_some_and(|local| local.revision != item.revision) {
                                         button { disabled: !downloading().is_empty() || item.processing_state.as_deref().is_some_and(|state| state != "ready"), onclick: { let item = item.clone(); let wakeup = download_wakeup.clone(); move |_| {
-                                            let item = item.clone(); let wakeup = wakeup.clone();
-                                            downloading.write().insert(transfer_key(&item), Transfer { received: 0, total: item.size });
-                                            spawn(async move { run_requested_download(item, registry, downloading, downloads_version, client_notice).await; wakeup.notify_one(); });
+                                            let item = item.clone();
+                                            match download_sync::set_full_update(registry, &item, true) {
+                                                Ok(()) => { client_notice.set("Atualização solicitada; a cópia anterior continua disponível.".into()); wakeup.notify_one(); }
+                                                Err(e) => client_notice.set(format!("Não foi possível registrar a atualização: {e}")),
+                                            }
                                         } }, "Baixar nova versão completa" }
                                     }
                                     button { class: "icon-button", aria_label: action_label("Remover download de", &item.title, &item.server_id, &server_names), title: "Remover download", onclick: { let item = item.clone(); move |_| {
