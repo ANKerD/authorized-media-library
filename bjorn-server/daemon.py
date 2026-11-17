@@ -911,7 +911,7 @@ class BjornDaemon:
             if target.exists(): raise ValueError("Já existe um item com esse nome no destino.")
             is_folder = source_path.is_dir()
             source_relative, target_relative = source_path.relative_to(root), target.relative_to(root)
-            moved, original_kinds, moved_visual = False, None, []
+            moved, original_kinds, moved_visual, kinds_committed = False, None, [], False
             visual_revisions, rebased = {}, []
             if source_path.stat().st_dev != destination_path.stat().st_dev:
                 if is_folder:
@@ -948,6 +948,7 @@ class BjornDaemon:
                             for key in list(kinds):
                                 if Path(key).is_relative_to(source_relative) or Path(key).is_relative_to(target_relative): kinds.pop(key)
                             kinds.update(classifications)
+                        kinds_committed = True
                     else:
                         state = media_processing(root, source_path)
                         visual = [(subtitles.visual_path(source_path, language), subtitles.visual_path(target, language)) for language in subtitles.visual_languages(source_path)]
@@ -976,18 +977,30 @@ class BjornDaemon:
             except Exception:
                 if moved:
                     for old, new in reversed(moved_visual): shutil.move(str(new), str(old))
-                    shutil.move(str(target), str(source_path))
-                    for video, old_revision, new_revision, digest in rebased:
-                        restored = subtitles.file_revision(video)
-                        if subtitles.file_digest(video) == digest and subtitles.file_revision(video) == restored:
-                            subtitles.refresh_visual_revisions(video, new_revision, restored)
-                            subtitles.refresh_visual_revisions(video, old_revision, restored)
                     if original_kinds is not None:
                         with edit_folder_media_kinds(root) as kinds:
+                            restored_kinds = {key: value for key, value in original_kinds.items() if Path(key).is_relative_to(source_relative)}
+                            if kinds_committed:
+                                current = {key: value for key, value in kinds.items() if Path(key).is_relative_to(target_relative)}
+                                missing = object()
+                                for key in current.keys() | classifications.keys():
+                                    value = current.get(key, missing)
+                                    if value == classifications.get(key, missing): continue
+                                    original = str(source_relative / Path(key).relative_to(target_relative))
+                                    if value is missing: restored_kinds.pop(original, None)
+                                    else: restored_kinds[original] = value
+                            shutil.move(str(target), str(source_path))
                             for key in list(kinds):
                                 if Path(key).is_relative_to(source_relative) or Path(key).is_relative_to(target_relative): kinds.pop(key)
-                            kinds.update({key: value for key, value in original_kinds.items()
-                                          if Path(key).is_relative_to(source_relative) or Path(key).is_relative_to(target_relative)})
+                            kinds.update({key: value for key, value in original_kinds.items() if Path(key).is_relative_to(target_relative)})
+                            kinds.update(restored_kinds)
+                    else:
+                        shutil.move(str(target), str(source_path))
+                    for video, old_revision, new_revision, digest in rebased:
+                        restored_revision = subtitles.file_revision(video)
+                        if subtitles.file_digest(video) == digest and subtitles.file_revision(video) == restored_revision:
+                            subtitles.refresh_visual_revisions(video, new_revision, restored_revision)
+                            subtitles.refresh_visual_revisions(video, old_revision, restored_revision)
                 raise
             return {"path": str(target.relative_to(root))}
 

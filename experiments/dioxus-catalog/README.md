@@ -7,6 +7,7 @@ Esse fluxo foi verificado com dois servidores isolados e vídeos de mesmo nome: 
 Pedidos de legenda pendentes acompanharam a renomeação de um vídeo e de uma pasta; após reconexão, o trabalhador entregou os novos caminhos a um gerador simulado. A movimentação durante processamento e conflitos no destino foram recusados. Uma tradução visual sintética continuou acessível após mover o vídeo, e uma falha simulada na movimentação preservou o arquivo, a tradução e o pedido.
 
 Em uma falha de banco simulada durante a movimentação de uma pasta, outra classificação foi alterada pela API real. A pasta foi restaurada e a alteração independente foi preservada.
+No mesmo cenário, alterações confirmadas dentro da pasta movida também acompanharam a reversão, incluindo uma nova classificação e a remoção para herdar do diretório pai.
 
 Em outro ensaio isolado, a movimentação simulou cópia e remoção para trocar o inode: os IDs de um arquivo e de uma pasta com subpastas foram preservados, assim como o progresso e um pedido de legenda pendente. Uma falha simulada na atualização do banco reverteu a movimentação. Não foi usado um segundo volume físico.
 
