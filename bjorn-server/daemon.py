@@ -27,8 +27,11 @@ import subtitles
 
 
 SERVER_DIR = Path(__file__).parent
-PYTHON = str(SERVER_DIR / ".venv" / "bin" / "python") if (SERVER_DIR / ".venv" / "bin" / "python").exists() else sys.executable
-CONFIG_PATH = Path.home() / "Library" / "Application Support" / "Bjorn Server" / "settings.json"
+PYTHON = os.environ.get("BJORN_PYTHON") or (str(SERVER_DIR / ".venv" / "bin" / "python") if (SERVER_DIR / ".venv" / "bin" / "python").exists() else sys.executable)
+CONFIG_PATH = Path(os.environ.get("BJORN_CONFIG_PATH", Path.home() / "Library" / "Application Support" / "Bjorn Server" / "settings.json"))
+MEDIA_PORT = os.environ.get("BJORN_MEDIA_PORT", "8081")
+MEDIA_HOST = os.environ.get("BJORN_MEDIA_HOST", "0.0.0.0")
+ADMIN_PORT = int(os.environ.get("BJORN_ADMIN_PORT", "8082"))
 YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}
 CLASSICAL_TOP_100_URL = "https://www.youtube.com/watch?v=-d-h5ZsJNbA"
 
@@ -429,10 +432,10 @@ class BjornDaemon:
 
     def launch(self, root: Path, settings: dict):
         server_id = settings.get("server_id", "")
-        environment = os.environ | {"MEDIA_ROOT": str(root.resolve()), "LIBRARY_NAME": settings.get("library_name", "Bjorn"), "BJORN_SERVER_ID": server_id, "PORT": "8081"}
+        environment = os.environ | {"MEDIA_ROOT": str(root.resolve()), "LIBRARY_NAME": settings.get("library_name", "Bjorn"), "BJORN_SERVER_ID": server_id, "PORT": MEDIA_PORT}
         environment.pop("CONTROL_PLANE_URL", None)
         environment.pop("BJORN_TUNNEL_SECRET", None)
-        self.process = subprocess.Popen([PYTHON, "-m", "uvicorn", "core:app_from_env", "--factory", "--host", "0.0.0.0", "--port", "8081", "--log-level", "warning"], cwd=SERVER_DIR, env=environment)
+        self.process = subprocess.Popen([PYTHON, "-m", "uvicorn", "core:app_from_env", "--factory", "--host", MEDIA_HOST, "--port", MEDIA_PORT, "--log-level", "warning"], cwd=SERVER_DIR, env=environment)
 
     def supervise(self):
         delay = 2
@@ -1527,4 +1530,4 @@ def restart():
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="127.0.0.1", port=8082, log_level="warning")
+    uvicorn.run(app, host="127.0.0.1", port=ADMIN_PORT, log_level="warning")

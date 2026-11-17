@@ -2,8 +2,18 @@ use dioxus::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 
-const MEDIA: &str = "http://127.0.0.1:8081";
-const ADMIN: &str = "http://127.0.0.1:8082";
+fn media_base() -> String {
+    std::env::var("BJORN_POC_MEDIA")
+        .unwrap_or_else(|_| "http://127.0.0.1:18081".into())
+        .trim_end_matches('/')
+        .into()
+}
+fn admin_base() -> String {
+    std::env::var("BJORN_POC_ADMIN")
+        .unwrap_or_else(|_| "http://127.0.0.1:18082".into())
+        .trim_end_matches('/')
+        .into()
+}
 
 #[derive(Clone, Default, Deserialize, Serialize)]
 struct Library {
@@ -20,6 +30,8 @@ struct Folder {
 struct Media {
     id: String,
     title: String,
+    #[serde(default)]
+    server_id: String,
     folder_id: Option<String>,
     content_type: String,
     processing_state: Option<String>,
@@ -63,9 +75,13 @@ async fn fetch<T: serde::de::DeserializeOwned>(url: String) -> Result<T, String>
 }
 
 fn data_dir() -> Option<std::path::PathBuf> {
-    std::env::var_os("HOME").map(|home| {
-        std::path::PathBuf::from(home).join("Library/Application Support/Bjorn Dioxus POC")
-    })
+    std::env::var_os("BJORN_POC_DATA_DIR")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| {
+                std::path::PathBuf::from(home).join("Library/Application Support/Bjorn Dioxus POC")
+            })
+        })
 }
 
 fn draft_path() -> Option<std::path::PathBuf> {
@@ -99,13 +115,56 @@ fn media_path(item: &Media) -> Option<std::path::PathBuf> {
     })
 }
 
+fn offline_url(item: &Media) -> Result<Option<String>, String> {
+    let Some(path) = media_path(item).filter(|p| p.is_file()) else {
+        return Ok(None);
+    };
+    static SERVER: std::sync::OnceLock<Result<String, String>> = std::sync::OnceLock::new();
+    let root = SERVER
+        .get_or_init(|| {
+            let directory = data_dir()
+                .ok_or("Pasta local indisponível")?
+                .join("downloads");
+            std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+            listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+            let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+            let token = uuid::Uuid::new_v4().to_string();
+            let route = format!("/{token}");
+            std::thread::spawn(move || {
+                let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                else {
+                    return;
+                };
+                runtime.block_on(async move {
+                    let Ok(listener) = tokio::net::TcpListener::from_std(listener) else {
+                        return;
+                    };
+                    let app = axum::Router::new()
+                        .nest_service(&route, tower_http::services::ServeDir::new(directory));
+                    let _ = axum::serve(listener, app).await;
+                });
+            });
+            Ok(format!("http://127.0.0.1:{port}/{token}"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)?;
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or("Nome de arquivo inválido")?;
+    Ok(Some(format!("{root}/{name}")))
+}
+
 async fn download(item: &Media) -> Result<(), String> {
     let target = media_path(item).ok_or("Identificador de mídia inválido")?;
     std::fs::create_dir_all(target.parent().ok_or("Diretório inválido")?)
         .map_err(|e| e.to_string())?;
     let partial = target.with_extension("partial");
     let result = async {
-        let mut response = reqwest::get(format!("{MEDIA}/api/media/{}", item.id))
+        let mut response = reqwest::get(format!("{}/api/media/{}", media_base(), item.id))
             .await
             .map_err(|e| e.to_string())?
             .error_for_status()
@@ -132,6 +191,121 @@ async fn download(item: &Media) -> Result<(), String> {
     result
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+struct Progress {
+    seconds: f64,
+    pending: bool,
+}
+
+fn progress_path(item: &Media) -> Option<std::path::PathBuf> {
+    if item.id.is_empty() || !item.id.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    data_dir().map(|p| p.join("progress").join(format!("{}.json", item.id)))
+}
+
+fn read_progress(item: &Media) -> Option<Progress> {
+    progress_path(item)
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|data| serde_json::from_slice(&data).ok())
+}
+
+fn write_progress(item: &Media, value: &Progress) -> Result<(), String> {
+    let path = progress_path(item).ok_or("Identificador inválido")?;
+    std::fs::create_dir_all(path.parent().ok_or("Pasta inválida")?).map_err(|e| e.to_string())?;
+    let temp = path.with_extension("tmp");
+    let bytes = serde_json::to_vec(value).map_err(|e| e.to_string())?;
+    std::fs::write(&temp, bytes).map_err(|e| e.to_string())?;
+    std::fs::rename(temp, path).map_err(|e| e.to_string())
+}
+
+async fn resume(item: &Media) -> f64 {
+    if progress_path(item).is_none() {
+        return 0.0;
+    }
+    let local = read_progress(item);
+    if local.as_ref().is_some_and(|v| v.pending) {
+        return local.unwrap().seconds;
+    }
+    let response = reqwest::Client::new()
+        .get(format!("{}/api/media/{}/progress", media_base(), item.id))
+        .query(&[("owner_id", &item.server_id)])
+        .timeout(std::time::Duration::from_secs(2))
+        .send()
+        .await;
+    if let Ok(response) = response {
+        if let Ok(response) = response.error_for_status() {
+            if let Ok(value) = response.json::<serde_json::Value>().await {
+                if let Some(seconds) = value
+                    .get("seconds")
+                    .and_then(|s| s.as_f64())
+                    .filter(|s| s.is_finite() && *s >= 0.0)
+                {
+                    return seconds;
+                }
+            }
+        }
+    }
+    local.map_or(0.0, |v| v.seconds)
+}
+
+async fn save_position(item: Media, mut syncing: Signal<bool>, mut notice: Signal<String>) {
+    if progress_path(&item).is_none() {
+        return;
+    }
+    let script = format!("const p = document.getElementById('bjorn-player'); return p?.dataset.mediaId === '{}' ? p.currentTime : null", item.id);
+    let position = document::eval(&script).await;
+    let Ok(value) = position else {
+        return;
+    };
+    let Some(seconds) = value.as_f64().filter(|s| s.is_finite() && *s >= 0.0) else {
+        return;
+    };
+    if let Err(e) = write_progress(
+        &item,
+        &Progress {
+            seconds,
+            pending: true,
+        },
+    ) {
+        notice.set(format!("Não foi possível guardar o progresso: {e}"));
+        return;
+    }
+    if syncing() {
+        return;
+    }
+    syncing.set(true);
+    loop {
+        let Some(saved) = read_progress(&item).filter(|p| p.pending) else {
+            break;
+        };
+        let result = reqwest::Client::new()
+            .put(format!("{}/api/media/{}/progress", media_base(), item.id))
+            .json(&serde_json::json!({"owner_id": item.server_id, "seconds": saved.seconds}))
+            .timeout(std::time::Duration::from_secs(3))
+            .send()
+            .await;
+        if !matches!(result, Ok(ref response) if response.status().is_success()) {
+            break;
+        }
+        if let Some(current) = read_progress(&item) {
+            if current.seconds == saved.seconds {
+                if let Err(e) = write_progress(
+                    &item,
+                    &Progress {
+                        seconds: current.seconds,
+                        pending: false,
+                    },
+                ) {
+                    notice.set(format!("Não foi possível guardar o progresso: {e}"));
+                    break;
+                }
+            }
+        }
+    }
+    syncing.set(false);
+}
+
 fn main() {
     dioxus::launch(App);
 }
@@ -151,7 +325,9 @@ fn App() -> Element {
     let mut path = use_signal(Vec::<(String, String)>::new);
     let mut search = use_signal(String::new);
     let mut filter = use_signal(|| "Todos");
-    let mut player = use_signal(|| None::<Media>);
+    let mut player = use_signal(|| None::<(Media, String)>);
+    let syncing = use_signal(|| false);
+    let mut last_position = use_signal(std::time::Instant::now);
     let mut downloading = use_signal(|| None::<String>);
     let mut downloads_version = use_signal(|| 0u64);
     let mut client_notice = use_signal(String::new);
@@ -162,15 +338,21 @@ fn App() -> Element {
     });
     let mut kind = use_signal(|| "video");
     let mut server_path = use_signal(|| ".".to_owned());
+    let mut new_folder = use_signal(|| {
+        data_dir()
+            .and_then(|p| std::fs::read_to_string(p.join("folder-draft")).ok())
+            .unwrap_or_default()
+    });
     let mut server_items = use_signal(Vec::<AdminItem>::new);
     let mut server_error = use_signal(String::new);
     let mut sending = use_signal(|| false);
     let mut notice = use_signal(String::new);
     let mut refresh = use_signal(|| 0u64);
-    use_future(move || async move {
+    use_resource(move || {
         let _ = refresh();
         let selected_path = server_path();
-        match fetch::<Library>(format!("{MEDIA}/api/library")).await {
+        async move {
+            match fetch::<Library>(format!("{}/api/library", media_base())).await {
             Ok(data) => {
                 if let Some(dir) = data_dir() { if std::fs::create_dir_all(&dir).is_ok() { if let Ok(bytes) = serde_json::to_vec(&data) { let _ = std::fs::write(dir.join("library.json"), bytes); } } }
                 library.set(Some(data));
@@ -178,33 +360,36 @@ fn App() -> Element {
             }
             Err(e) => error.set(format!("Não foi possível atualizar a biblioteca; os dados salvos podem estar desatualizados: {e}")),
         }
-        match fetch::<Status>(format!("{ADMIN}/api/admin/status")).await {
-            Ok(data) => {
-                status.set(Some(data));
-                admin_error.set(String::new());
-            }
-            Err(e) => admin_error.set(format!("Não foi possível verificar o servidor: {e}")),
-        }
-        let result = reqwest::Client::new()
-            .post(format!("{ADMIN}/api/admin/library"))
-            .json(&serde_json::json!({"path": selected_path, "include_tree": false}))
-            .send()
-            .await;
-        match result {
-            Ok(response) if response.status().is_success() => {
-                match response.json::<AdminLibrary>().await {
-                    Ok(value) => {
-                        server_items.set(value.items);
-                        server_error.set(String::new());
-                    }
-                    Err(e) => server_error.set(format!("Não foi possível ler os arquivos: {e}")),
+            match fetch::<Status>(format!("{}/api/admin/status", admin_base())).await {
+                Ok(data) => {
+                    status.set(Some(data));
+                    admin_error.set(String::new());
                 }
+                Err(e) => admin_error.set(format!("Não foi possível verificar o servidor: {e}")),
             }
-            Ok(response) => server_error.set(format!(
-                "Não foi possível listar os arquivos: {}",
-                response.status()
-            )),
-            Err(e) => server_error.set(format!("Não foi possível listar os arquivos: {e}")),
+            let result = reqwest::Client::new()
+                .post(format!("{}/api/admin/library", admin_base()))
+                .json(&serde_json::json!({"path": selected_path, "include_tree": false}))
+                .send()
+                .await;
+            match result {
+                Ok(response) if response.status().is_success() => {
+                    match response.json::<AdminLibrary>().await {
+                        Ok(value) => {
+                            server_items.set(value.items);
+                            server_error.set(String::new());
+                        }
+                        Err(e) => {
+                            server_error.set(format!("Não foi possível ler os arquivos: {e}"))
+                        }
+                    }
+                }
+                Ok(response) => server_error.set(format!(
+                    "Não foi possível listar os arquivos: {}",
+                    response.status()
+                )),
+                Err(e) => server_error.set(format!("Não foi possível listar os arquivos: {e}")),
+            }
         }
     });
     let _ = downloads_version();
@@ -266,6 +451,13 @@ fn App() -> Element {
                         }
                     }
                     button { onclick: move |_| refresh += 1, "Atualizar estado" }
+                    button { onclick: move |_| { spawn(async move {
+                        match reqwest::Client::new().post(format!("{}/api/admin/playlist-queue/retry-failed", admin_base())).send().await {
+                            Ok(response) if response.status().is_success() => { notice.set("Solicitação de reenvio processada.".into()); refresh += 1; },
+                            Ok(response) => notice.set(format!("Não foi possível reenfileirar: {}", response.status())),
+                            Err(e) => notice.set(format!("Não foi possível confirmar a operação: {e}")),
+                        }
+                    }); }, "Tentar novamente os itens com falha" }
                     h3 { "Baixar mídia" }
                     input { r#type: "url", placeholder: "Link do vídeo ou áudio", value: "{draft}", oninput: move |event| {
                         let value = event.value(); draft.set(value.clone());
@@ -276,7 +468,10 @@ fn App() -> Element {
                     button { disabled: sending() || draft().trim().is_empty(), onclick: move |_| {
                         let url = draft(); let media_kind = kind(); sending.set(true); notice.set(String::new());
                         spawn(async move {
-                            let result = reqwest::Client::new().post(format!("{ADMIN}/api/admin/download")).json(&serde_json::json!({"url": &url, "media_kind": media_kind})).send().await;
+                            let trimmed = url.trim();
+                            let torrent = reqwest::Url::parse(trimmed).ok().is_some_and(|parsed| parsed.scheme() == "magnet" || parsed.path().to_ascii_lowercase().ends_with(".torrent"));
+                            let endpoint = if media_kind == "document" || torrent { "download" } else { "playlist-queue" };
+                            let result = reqwest::Client::new().post(format!("{}/api/admin/{endpoint}", admin_base())).json(&serde_json::json!({"url": trimmed, "media_kind": media_kind})).send().await;
                             match result {
                                 Ok(response) if response.status().is_success() => { notice.set("Pedido enviado ao servidor.".into()); if draft() == url { draft.set(String::new()); if let Some(file) = draft_path() { let _ = std::fs::remove_file(file); } } refresh += 1; },
                                 Ok(response) => notice.set(format!("Servidor recusou o pedido: {}", response.status())),
@@ -287,6 +482,24 @@ fn App() -> Element {
                     }, "Enviar download" }
                     if !notice().is_empty() { p { "{notice}" } }
                     h3 { "Arquivos do servidor" }
+                    input { placeholder: "Nome da nova pasta", value: "{new_folder}", oninput: move |event| {
+                        let value = event.value(); new_folder.set(value.clone());
+                        if let Some(dir) = data_dir() { if std::fs::create_dir_all(&dir).is_ok() { let _ = std::fs::write(dir.join("folder-draft"), value); } }
+                    } }
+                    button { disabled: sending() || new_folder().trim().is_empty(), onclick: move |_| {
+                        let name = new_folder(); let parent = server_path();
+                        if name.trim().contains('/') || name.trim() == "." || name.trim() == ".." { notice.set("Informe apenas o nome da pasta.".into()); return; }
+                        let path = if parent == "." { name.trim().to_owned() } else { format!("{parent}/{}", name.trim()) };
+                        sending.set(true);
+                        spawn(async move {
+                            match reqwest::Client::new().post(format!("{}/api/admin/folders", admin_base())).json(&serde_json::json!({"path": path})).send().await {
+                                Ok(response) if response.status().is_success() => { notice.set("Pasta criada.".into()); if new_folder() == name { new_folder.set(String::new()); if let Some(dir) = data_dir() { let _ = std::fs::remove_file(dir.join("folder-draft")); } } refresh += 1; },
+                                Ok(response) => notice.set(format!("Não foi possível criar a pasta: {}", response.status())),
+                                Err(e) => notice.set(format!("Não foi possível confirmar a criação: {e}")),
+                            }
+                            sending.set(false);
+                        });
+                    }, "Criar pasta" }
                     if !server_error().is_empty() { p { class: "error", "{server_error}" } }
                     div { class: "breadcrumbs", button { onclick: move |_| server_path.set(".".to_owned()), "Biblioteca" } span { "{server_path}" } }
                     for item in server_items() {
@@ -304,22 +517,34 @@ fn App() -> Element {
                         button { onclick: move |_| { folder.set(None); path.write().clear(); }, "Biblioteca" }
                         for (index, (id, name)) in path().into_iter().enumerate() { button { onclick: move |_| { folder.set(Some(id.clone())); path.write().truncate(index + 1); }, "{name}" } }
                     }
-                    if let Some(item) = player() {
-                        div { class: "player", h3 { "{item.title}" } button { onclick: move |_| player.set(None), "Fechar reprodução" }
-                            if item.content_type.starts_with("audio/") { audio { controls: true, autoplay: true, src: "{MEDIA}/api/media/{item.id}" } }
-                            else { video { controls: true, autoplay: true, src: "{MEDIA}/api/media/{item.id}" } }
+                    if let Some((item, source)) = player() {
+                        div { class: "player", h3 { "{item.title}" } button { onclick: { let item = item.clone(); move |_| { let item = item.clone(); spawn(async move { save_position(item, syncing, client_notice).await; player.set(None); }); } }, "Fechar reprodução" }
+                            if item.content_type.starts_with("audio/") { audio { id: "bjorn-player", "data-media-id": "{item.id}", controls: true, autoplay: true, src: "{source}",
+                                onloadedmetadata: { let item = item.clone(); move |_| { let item = item.clone(); spawn(async move { let seconds = resume(&item).await; if seconds > 0.0 { let _ = document::eval(&format!("const p = document.getElementById('bjorn-player'); if (p && p.dataset.mediaId === '{}' && p.currentTime < 2) p.currentTime = {seconds};", item.id)).await; } }); } },
+                                ontimeupdate: { let item = item.clone(); move |_| { if last_position().elapsed().as_secs() >= 5 { last_position.set(std::time::Instant::now()); let item = item.clone(); spawn(async move { save_position(item, syncing, client_notice).await; }); } } },
+                                onerror: move |_| client_notice.set("Não foi possível reproduzir esta mídia. Verifique o formato e a conexão.".into()),
+                                onpause: { let item = item.clone(); move |_| { let item = item.clone(); spawn(async move { save_position(item, syncing, client_notice).await; }); } }
+                            } }
+                            else { video { id: "bjorn-player", "data-media-id": "{item.id}", controls: true, autoplay: true, src: "{source}",
+                                onloadedmetadata: { let item = item.clone(); move |_| { let item = item.clone(); spawn(async move { let seconds = resume(&item).await; if seconds > 0.0 { let _ = document::eval(&format!("const p = document.getElementById('bjorn-player'); if (p && p.dataset.mediaId === '{}' && p.currentTime < 2) p.currentTime = {seconds};", item.id)).await; } }); } },
+                                ontimeupdate: { let item = item.clone(); move |_| { if last_position().elapsed().as_secs() >= 5 { last_position.set(std::time::Instant::now()); let item = item.clone(); spawn(async move { save_position(item, syncing, client_notice).await; }); } } },
+                                onerror: move |_| client_notice.set("Não foi possível reproduzir esta mídia. Verifique o formato e a conexão.".into()),
+                                onpause: { let item = item.clone(); move |_| { let item = item.clone(); spawn(async move { save_position(item, syncing, client_notice).await; }); } }
+                            } }
                         }
                     }
                     section { aria_label: "Itens da biblioteca",
                         for item in folders { button { class: "entry", onclick: move |_| { folder.set(Some(item.id.clone())); path.write().push((item.id.clone(), item.name.clone())); search.set(String::new()); }, "▸  {item.name}" } }
                         for item in media {
                             div { class: "media-row",
-                                button { class: "entry", disabled: item.processing_state.as_deref().is_some_and(|state| state != "ready"), onclick: { let item = item.clone(); move |_| {
-                                    if item.content_type.starts_with("video/") || item.content_type.starts_with("audio/") { player.set(Some(item.clone())); }
-                                    else if let Err(e) = std::process::Command::new("open").arg(format!("{MEDIA}/api/media/{}", item.id)).spawn() { client_notice.set(format!("Não foi possível abrir o arquivo: {e}")); }
+                                button { class: "entry", disabled: item.processing_state.as_deref().is_some_and(|state| state != "ready") && !media_path(&item).is_some_and(|p| p.is_file()), onclick: { let item = item.clone(); move |_| {
+                                    if item.content_type.starts_with("video/") || item.content_type.starts_with("audio/") { match offline_url(&item) { Ok(source) => player.set(Some((item.clone(), source.unwrap_or_else(|| format!("{}/api/media/{}", media_base(), item.id))))), Err(e) => client_notice.set(format!("Não foi possível acessar o arquivo local: {e}")) } }
+                                    else if let Err(e) = std::process::Command::new("open").arg(format!("{}/api/media/{}", media_base(), item.id)).spawn() { client_notice.set(format!("Não foi possível abrir o arquivo: {e}")); }
                                 } }, "▶  {item.title}" }
                                 if let Some(file) = media_path(&item).filter(|p| p.is_file()) {
-                                    button { aria_label: "Abrir arquivo de {item.title}", onclick: move |_| { if let Err(e) = std::process::Command::new("open").arg(&file).spawn() { client_notice.set(format!("Não foi possível abrir o arquivo: {e}")); } }, "Abrir arquivo" }
+                                    button { aria_label: "Remover download de {item.title}", onclick: move |_| {
+                                        match std::fs::remove_file(&file) { Ok(()) => { client_notice.set("Download removido deste dispositivo.".into()); downloads_version += 1; }, Err(e) => client_notice.set(format!("Não foi possível remover o download: {e}")) }
+                                    }, "Remover download" }
                                 } else {
                                     button { aria_label: "Baixar {item.title}", disabled: downloading().is_some() || item.processing_state.as_deref().is_some_and(|state| state != "ready"), onclick: { let item = item.clone(); move |_| { let item = item.clone(); downloading.set(Some(item.id.clone())); client_notice.set(format!("Baixando {}…", item.title)); spawn(async move { match download(&item).await { Ok(()) => { client_notice.set(format!("Download concluído: {}", item.title)); downloads_version += 1; }, Err(e) => client_notice.set(format!("Não foi possível baixar {}: {e}", item.title)) }; downloading.set(None); }); } }, "Baixar" }
                                 }

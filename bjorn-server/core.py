@@ -32,6 +32,7 @@ NETWORK_PAUSED = "Transferências pausadas: rede tarifada, economia de dados ou 
 THUMBNAIL_SLOTS = threading.BoundedSemaphore(2)
 AIRPLAY_CACHE_LIMIT = 5 * 1024**3
 AIRPLAY_CACHE_GRACE = 24 * 60 * 60
+ADMIN_BASE = f"http://127.0.0.1:{int(os.environ.get('BJORN_ADMIN_PORT', '8082'))}"
 
 
 def airplay_cache_entries(root):
@@ -323,7 +324,7 @@ def create_app(settings: Settings) -> FastAPI:
         from urllib.request import Request, urlopen
         from urllib.error import HTTPError, URLError
         def preview():
-            request = Request('http://127.0.0.1:8082/api/admin/imports/preview', data=payload.model_dump_json().encode(), headers={'Content-Type': 'application/json'})
+            request = Request(f'{ADMIN_BASE}/api/admin/imports/preview', data=payload.model_dump_json().encode(), headers={'Content-Type': 'application/json'})
             try:
                 with urlopen(request, timeout=180) as response: return json.load(response)
             except HTTPError as error: raise HTTPException(error.code, json.loads(error.read()).get('detail', 'Falha na consulta.'))
@@ -336,7 +337,7 @@ def create_app(settings: Settings) -> FastAPI:
         from urllib.request import Request, urlopen
         from urllib.error import HTTPError, URLError
         def submit():
-            request = Request("http://127.0.0.1:8082/api/admin/imports", data=payload.model_dump_json().encode(), headers={"Content-Type": "application/json"})
+            request = Request(f"{ADMIN_BASE}/api/admin/imports", data=payload.model_dump_json().encode(), headers={"Content-Type": "application/json"})
             try:
                 with urlopen(request, timeout=10) as response: return json.load(response)
             except HTTPError as error:
@@ -587,6 +588,7 @@ def create_app(settings: Settings) -> FastAPI:
                 await clean_airplay_cache(settings.root, airplay_tasks)
                 await asyncio.sleep(60 * 60)
         app.state.airplay_cleanup = asyncio.create_task(maintain_airplay_cache())
+        if os.environ.get("BJORN_DISABLE_DISCOVERY") == "1": return
         service_type = "_bjorn._tcp.local."
         host = socket.gethostname().removesuffix(".local")
         initial_addresses = set(addresses())
@@ -619,8 +621,9 @@ def create_app(settings: Settings) -> FastAPI:
         if register_task := getattr(app.state, "register_task", None):
             register_task.cancel()
             await asyncio.gather(register_task, return_exceptions=True)
-        await app.state.zeroconf.async_unregister_service(app.state.service)
-        await app.state.zeroconf.async_close()
+        if zeroconf := getattr(app.state, "zeroconf", None):
+            await zeroconf.async_unregister_service(app.state.service)
+            await zeroconf.async_close()
 
     @app.get("/api/health")
     def health(): return {"ok": True, "name": "Bjorn Server"}
@@ -671,7 +674,7 @@ def create_app(settings: Settings) -> FastAPI:
         match = await asyncio.to_thread(subtitle_media, media_id)
         data = payload.model_dump() | {'path': str(match['path'].relative_to(settings.root))}
         def submit():
-            request = Request('http://127.0.0.1:8082/api/admin/subtitles/generate', data=json.dumps(data).encode(), headers={'Content-Type': 'application/json'})
+            request = Request(f'{ADMIN_BASE}/api/admin/subtitles/generate', data=json.dumps(data).encode(), headers={'Content-Type': 'application/json'})
             try:
                 with urlopen(request, timeout=15) as response: return json.load(response)
             except HTTPError as error: raise HTTPException(error.code, json.loads(error.read()).get('detail', 'Falha ao solicitar legendas.'))
