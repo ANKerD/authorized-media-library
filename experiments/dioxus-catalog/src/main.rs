@@ -1626,6 +1626,7 @@ fn App() -> Element {
     let syncing = use_signal(|| false);
     let mut last_position = use_signal(std::time::Instant::now);
     let mut downloading = use_signal(|| None::<Transfer>);
+    let download_wakeup = use_hook(|| std::sync::Arc::new(tokio::sync::Notify::new()));
     let registry = use_signal(download_sync::load);
     let mut downloads_version = use_signal(|| 0u64);
     let progress_version = use_signal(|| 0u64);
@@ -1866,99 +1867,106 @@ fn App() -> Element {
             tokio::time::sleep(std::time::Duration::from_secs(15)).await;
         }
     });
-    use_future(move || async move {
-        let mut last_attempted = None::<String>;
-        let mut patch_attempted =
-            std::collections::HashMap::<(String, String, Option<String>), std::time::Instant>::new(
-            );
-        loop {
-            let items = library()
-                .map(|value| value.media.clone())
-                .unwrap_or_default();
-            download_sync::flush(registry, &items).await;
-            if downloading().is_none() {
-                let desired = registry();
-                let candidates: Vec<_> = items
-                    .iter()
-                    .cloned()
-                    .filter(|item| {
-                        download_sync::wanted(&desired, item)
-                            && !item.missing_from_server
-                            && !media_path(item).is_some_and(|p| p.is_file())
-                            && local_media(item).is_none()
-                            && item
-                                .processing_state
-                                .as_deref()
-                                .is_none_or(|state| state == "ready")
-                    })
-                    .collect();
-                let index = last_attempted
-                    .as_ref()
-                    .and_then(|id| candidates.iter().position(|item| &item.id == id))
-                    .map(|index| (index + 1) % candidates.len())
-                    .unwrap_or(0);
-                if let Some(item) = candidates.get(index).cloned() {
-                    last_attempted = Some(item.id.clone());
-                    downloading.set(Some(Transfer {
-                        id: item.id.clone(),
-                        received: 0,
-                        total: item.size,
-                    }));
-                    if run_requested_download(
-                        item,
-                        registry,
-                        downloading,
-                        downloads_version,
-                        client_notice,
-                    )
-                    .await
-                    {
-                        continue;
-                    }
-                }
-                if downloading().is_none() {
-                    if let Some(item) = items.into_iter().find(|item| {
-                        let key = (
-                            item.server_id.clone(),
-                            item.id.clone(),
-                            item.revision.clone(),
-                        );
-                        download_sync::wanted(&desired, item)
-                            && !item.missing_from_server
-                            && media_base_for(&item.server_id).is_ok()
-                            && item
-                                .processing_state
-                                .as_deref()
-                                .is_none_or(|state| state == "ready")
-                            && ["mp4", "m4v", "mov"].contains(
-                                &std::path::Path::new(&item.sort_key)
-                                    .extension()
-                                    .and_then(|s| s.to_str())
-                                    .unwrap_or_default()
-                                    .to_ascii_lowercase()
-                                    .as_str(),
+    use_future({
+        let wakeup = download_wakeup.clone();
+        move || {
+            let wakeup = wakeup.clone();
+            async move {
+                let mut last_attempted = None::<String>;
+                let mut patch_attempted = std::collections::HashMap::<
+                    (String, String, Option<String>),
+                    std::time::Instant,
+                >::new();
+                loop {
+                    let items = library()
+                        .map(|value| value.media.clone())
+                        .unwrap_or_default();
+                    download_sync::flush(registry, &items).await;
+                    if downloading().is_none() {
+                        let desired = registry();
+                        let candidates: Vec<_> = items
+                            .iter()
+                            .cloned()
+                            .filter(|item| {
+                                download_sync::wanted(&desired, item)
+                                    && !item.missing_from_server
+                                    && !media_path(item).is_some_and(|p| p.is_file())
+                                    && local_media(item).is_none()
+                                    && item
+                                        .processing_state
+                                        .as_deref()
+                                        .is_none_or(|state| state == "ready")
+                            })
+                            .collect();
+                        let index = last_attempted
+                            .as_ref()
+                            .and_then(|id| candidates.iter().position(|item| &item.id == id))
+                            .map(|index| (index + 1) % candidates.len())
+                            .unwrap_or(0);
+                        if let Some(item) = candidates.get(index).cloned() {
+                            last_attempted = Some(item.id.clone());
+                            downloading.set(Some(Transfer {
+                                id: item.id.clone(),
+                                received: 0,
+                                total: item.size,
+                            }));
+                            if run_requested_download(
+                                item.clone(),
+                                registry,
+                                downloading,
+                                downloads_version,
+                                client_notice,
                             )
-                            && local_media(item)
-                                .is_some_and(|local| local.revision != item.revision)
-                            && patch_attempted
-                                .get(&key)
-                                .is_none_or(|time| time.elapsed().as_secs() >= 60)
-                    }) {
-                        patch_attempted.insert(
-                            (
-                                item.server_id.clone(),
-                                item.id.clone(),
-                                item.revision.clone(),
-                            ),
-                            std::time::Instant::now(),
-                        );
-                        downloading.set(Some(Transfer {
-                            id: item.id.clone(),
-                            received: 0,
-                            total: None,
-                        }));
-                        client_notice.set(format!("Atualizando legendas de {}…", item.title));
-                        match subtitle_patch::prepare(&item).await {
+                            .await
+                                || !download_sync::wanted(&registry(), &item)
+                            {
+                                continue;
+                            }
+                        }
+                        if downloading().is_none() {
+                            if let Some(item) = items.into_iter().find(|item| {
+                                let key = (
+                                    item.server_id.clone(),
+                                    item.id.clone(),
+                                    item.revision.clone(),
+                                );
+                                download_sync::wanted(&desired, item)
+                                    && !item.missing_from_server
+                                    && media_base_for(&item.server_id).is_ok()
+                                    && item
+                                        .processing_state
+                                        .as_deref()
+                                        .is_none_or(|state| state == "ready")
+                                    && ["mp4", "m4v", "mov"].contains(
+                                        &std::path::Path::new(&item.sort_key)
+                                            .extension()
+                                            .and_then(|s| s.to_str())
+                                            .unwrap_or_default()
+                                            .to_ascii_lowercase()
+                                            .as_str(),
+                                    )
+                                    && local_media(item)
+                                        .is_some_and(|local| local.revision != item.revision)
+                                    && patch_attempted
+                                        .get(&key)
+                                        .is_none_or(|time| time.elapsed().as_secs() >= 60)
+                            }) {
+                                patch_attempted.insert(
+                                    (
+                                        item.server_id.clone(),
+                                        item.id.clone(),
+                                        item.revision.clone(),
+                                    ),
+                                    std::time::Instant::now(),
+                                );
+                                downloading.set(Some(Transfer {
+                                    id: item.id.clone(),
+                                    received: 0,
+                                    total: None,
+                                }));
+                                client_notice
+                                    .set(format!("Atualizando legendas de {}…", item.title));
+                                match subtitle_patch::prepare(&item).await {
                             Ok(partial) => {
                                 let current = library().is_some_and(|data| data.media.iter().any(|current| current.id == item.id && current.server_id == item.server_id && current.revision == item.revision));
                                 if current && download_sync::wanted(&registry(), &item) && local_media(&item).is_some() {
@@ -1970,11 +1978,15 @@ fn App() -> Element {
                             }
                             Err(e) => client_notice.set(format!("Não foi possível atualizar as legendas de {}; cópia anterior preservada: {e}", item.title)),
                         }
-                        downloading.set(None);
+                                downloading.set(None);
+                            }
+                        }
                     }
+                    let _ =
+                        tokio::time::timeout(std::time::Duration::from_secs(15), wakeup.notified())
+                            .await;
                 }
             }
-            tokio::time::sleep(std::time::Duration::from_secs(15)).await;
         }
     });
     use_future(move || async move {
@@ -2852,10 +2864,10 @@ fn App() -> Element {
                         for (item, ancestry) in folders.into_iter().take(folder_limit) {
                             div { key: "{item.id}", class: "media-row",
                                 button { class: "entry", onclick: { let item = item.clone(); move |_| { folder.set(Some(item.id.clone())); path.set(ancestry.clone()); search.set(String::new()); visible_items.set(30); } }, span { aria_hidden: "true", FolderIcon { size: 18 } } span { class: "entry-title", "{item.name}" } if server_names.len() > 1 { if let Some(name) = server_names.get(&item.server_id) { small { class: "media-status", "{name}" } } } }
-                                button { class: "icon-button", aria_label: action_label("Baixar", &format!("{} e subpastas", item.name), &item.server_id, &server_names), title: "Baixar pasta", onclick: { let id = item.id.clone(); move |_| {
+                                button { class: "icon-button", aria_label: action_label("Baixar", &format!("{} e subpastas", item.name), &item.server_id, &server_names), title: "Baixar pasta", onclick: { let id = item.id.clone(); let wakeup = download_wakeup.clone(); move |_| {
                                     let data = library().unwrap_or_default();
                                     let items = folder_media(&data, &id);
-                                    client_notice.set(if items.is_empty() { "Nenhuma mídia nesta pasta ou nas subpastas.".into() } else { match download_sync::change_many(registry, &items, true) { Ok(()) => format!("{} itens adicionados aos downloads.", items.len()), Err(e) => e } });
+                                    client_notice.set(if items.is_empty() { "Nenhuma mídia nesta pasta ou nas subpastas.".into() } else { match download_sync::change_many(registry, &items, true) { Ok(()) => { wakeup.notify_one(); format!("{} itens adicionados aos downloads.", items.len()) }, Err(e) => e } });
                                 } }, span { aria_hidden: "true", Download { size: 18 } } }
                                 if folder_download_removal().as_deref() == Some(item.id.as_str()) {
                                     div { role: "alert",
@@ -2943,10 +2955,10 @@ fn App() -> Element {
                                 }
                                 if local_media(&item).is_some() {
                                     if !item.missing_from_server && local_media(&item).is_some_and(|local| local.revision != item.revision) {
-                                        button { disabled: downloading().is_some() || item.processing_state.as_deref().is_some_and(|state| state != "ready"), onclick: { let item = item.clone(); move |_| {
-                                            let item = item.clone();
+                                        button { disabled: downloading().is_some() || item.processing_state.as_deref().is_some_and(|state| state != "ready"), onclick: { let item = item.clone(); let wakeup = download_wakeup.clone(); move |_| {
+                                            let item = item.clone(); let wakeup = wakeup.clone();
                                             downloading.set(Some(Transfer { id: item.id.clone(), received: 0, total: item.size }));
-                                            spawn(async move { run_requested_download(item, registry, downloading, downloads_version, client_notice).await; });
+                                            spawn(async move { run_requested_download(item, registry, downloading, downloads_version, client_notice).await; wakeup.notify_one(); });
                                         } }, "Baixar nova versão completa" }
                                     }
                                     button { class: "icon-button", aria_label: action_label("Remover download de", &item.title, &item.server_id, &server_names), title: "Remover download", onclick: { let item = item.clone(); move |_| {
@@ -2960,10 +2972,9 @@ fn App() -> Element {
                                         client_notice.set(match download_sync::change(registry, &item, false) { Ok(()) => "Cancelamento solicitado.".into(), Err(e) => e });
                                     } }, "Cancelar download" }
                                 } else {
-                                    button { class: "icon-button", aria_label: action_label("Baixar", &item.title, &item.server_id, &server_names), title: "Baixar", disabled: downloading().is_some() || item.processing_state.as_deref().is_some_and(|state| state != "ready"), onclick: { let item = item.clone(); move |_| {
-                                        let item = item.clone();
+                                    button { class: "icon-button", aria_label: action_label("Baixar", &item.title, &item.server_id, &server_names), title: "Baixar", disabled: item.processing_state.as_deref().is_some_and(|state| state != "ready"), onclick: { let item = item.clone(); let wakeup = download_wakeup.clone(); move |_| {
                                         match download_sync::change(registry, &item, true) {
-                                            Ok(()) => { downloading.set(Some(Transfer { id: item.id.clone(), received: 0, total: item.size })); spawn(async move { run_requested_download(item, registry, downloading, downloads_version, client_notice).await; }); }
+                                            Ok(()) => { client_notice.set("Item adicionado à fila de downloads.".into()); wakeup.notify_one(); }
                                             Err(e) => client_notice.set(e),
                                         }
                                     } }, span { aria_hidden: "true", Download { size: 18 } } }
