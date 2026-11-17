@@ -40,16 +40,119 @@ struct Media {
     #[serde(default)]
     revision: Option<String>,
 }
+fn folder_path(folders: &[Folder], selected: &Folder) -> Vec<(String, String)> {
+    let mut path = Vec::new();
+    let mut current = Some(selected);
+    while let Some(folder) = current {
+        if path.len() >= folders.len() {
+            break;
+        }
+        path.push((folder.id.clone(), folder.name.clone()));
+        current = folder
+            .parent_id
+            .as_ref()
+            .and_then(|id| folders.iter().find(|entry| &entry.id == id));
+    }
+    path.reverse();
+    path
+}
+
 #[derive(Clone, Deserialize)]
 struct Status {
     running: bool,
     network_paused: bool,
     download_status: String,
     conversion_status: String,
+    config: ServerConfig,
     #[serde(default)]
-    playlist_queue: Vec<serde_json::Value>,
+    playlist_queue: Vec<PlaylistJob>,
     #[serde(default)]
-    imports: Vec<serde_json::Value>,
+    imports: Vec<ImportJob>,
+}
+
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
+struct ServerConfig {
+    root_path: String,
+    library_name: String,
+    server_id: String,
+    #[serde(default)]
+    chrome_profile: String,
+    #[serde(default)]
+    lmstudio_model: String,
+}
+
+fn save_config_draft(config: &ServerConfig) -> Result<(), String> {
+    let dir = data_dir().ok_or("Pasta de dados indisponível")?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let temp = dir.join("server-config-draft.tmp");
+    let bytes = serde_json::to_vec(config).map_err(|e| e.to_string())?;
+    std::fs::write(&temp, bytes).map_err(|e| e.to_string())?;
+    std::fs::rename(temp, dir.join("server-config-draft.json")).map_err(|e| e.to_string())
+}
+
+#[derive(Clone, Deserialize)]
+struct PlaylistJob {
+    id: uuid::Uuid,
+    title: String,
+    state: String,
+    error: String,
+    #[serde(default)]
+    items: Vec<PlaylistItem>,
+}
+#[derive(Clone, Deserialize)]
+struct PlaylistItem {
+    index: u32,
+    title: String,
+    state: String,
+    progress: f64,
+    error: String,
+    retryable: u8,
+}
+#[derive(Clone, Deserialize)]
+struct ImportJob {
+    id: uuid::Uuid,
+    url: String,
+    state: String,
+    #[serde(default)]
+    error: String,
+}
+
+fn queue_state(state: &str) -> &str {
+    match state {
+        "listing" => "Consultando",
+        "ready" => "Ativa",
+        "paused" => "Pausada",
+        "queued" => "Na fila",
+        "downloading" | "processing" => "Baixando",
+        "downloaded" | "completed" => "Concluído",
+        "failed" | "dlq" => "Falhou",
+        other => other,
+    }
+}
+
+async fn queue_action(path: &str, body: Option<serde_json::Value>) -> Result<(), String> {
+    let client = reqwest::Client::new();
+    let mut request = client
+        .post(format!("{}/api/admin/{path}", admin_base()))
+        .timeout(std::time::Duration::from_secs(5));
+    if let Some(body) = body {
+        request = request.json(&body);
+    }
+    let response = request
+        .send()
+        .await
+        .map_err(|e| format!("Não foi possível confirmar a operação: {e}"))?;
+    if response.status().is_success() {
+        Ok(())
+    } else {
+        let status = response.status();
+        let detail = response
+            .json::<serde_json::Value>()
+            .await
+            .ok()
+            .and_then(|v| v.get("detail").and_then(|x| x.as_str()).map(str::to_owned));
+        Err(detail.unwrap_or_else(|| format!("Servidor recusou a operação: {status}")))
+    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -64,7 +167,10 @@ struct AdminLibrary {
 }
 
 async fn fetch<T: serde::de::DeserializeOwned>(url: String) -> Result<T, String> {
-    reqwest::get(url)
+    reqwest::Client::new()
+        .get(url)
+        .timeout(std::time::Duration::from_secs(5))
+        .send()
         .await
         .map_err(|e| e.to_string())?
         .error_for_status()
@@ -249,7 +355,7 @@ async fn resume(item: &Media) -> f64 {
     local.map_or(0.0, |v| v.seconds)
 }
 
-async fn save_position(item: Media, mut syncing: Signal<bool>, mut notice: Signal<String>) {
+async fn save_position(item: Media, syncing: Signal<bool>, mut notice: Signal<String>) {
     if progress_path(&item).is_none() {
         return;
     }
@@ -271,34 +377,40 @@ async fn save_position(item: Media, mut syncing: Signal<bool>, mut notice: Signa
         notice.set(format!("Não foi possível guardar o progresso: {e}"));
         return;
     }
+    flush_progress(vec![item], syncing, notice).await;
+}
+
+async fn flush_progress(items: Vec<Media>, mut syncing: Signal<bool>, mut notice: Signal<String>) {
     if syncing() {
         return;
     }
     syncing.set(true);
-    loop {
-        let Some(saved) = read_progress(&item).filter(|p| p.pending) else {
-            break;
-        };
-        let result = reqwest::Client::new()
-            .put(format!("{}/api/media/{}/progress", media_base(), item.id))
-            .json(&serde_json::json!({"owner_id": item.server_id, "seconds": saved.seconds}))
-            .timeout(std::time::Duration::from_secs(3))
-            .send()
-            .await;
-        if !matches!(result, Ok(ref response) if response.status().is_success()) {
-            break;
-        }
-        if let Some(current) = read_progress(&item) {
-            if current.seconds == saved.seconds {
-                if let Err(e) = write_progress(
-                    &item,
-                    &Progress {
-                        seconds: current.seconds,
-                        pending: false,
-                    },
-                ) {
-                    notice.set(format!("Não foi possível guardar o progresso: {e}"));
-                    break;
+    for item in items {
+        loop {
+            let Some(saved) = read_progress(&item).filter(|p| p.pending) else {
+                break;
+            };
+            let result = reqwest::Client::new()
+                .put(format!("{}/api/media/{}/progress", media_base(), item.id))
+                .json(&serde_json::json!({"owner_id": item.server_id, "seconds": saved.seconds}))
+                .timeout(std::time::Duration::from_secs(3))
+                .send()
+                .await;
+            if !matches!(result, Ok(ref response) if response.status().is_success()) {
+                break;
+            }
+            if let Some(current) = read_progress(&item) {
+                if current.seconds == saved.seconds {
+                    if let Err(e) = write_progress(
+                        &item,
+                        &Progress {
+                            seconds: current.seconds,
+                            pending: false,
+                        },
+                    ) {
+                        notice.set(format!("Não foi possível guardar o progresso: {e}"));
+                        break;
+                    }
                 }
             }
         }
@@ -336,6 +448,11 @@ fn App() -> Element {
             .and_then(|p| std::fs::read_to_string(p).ok())
             .unwrap_or_default()
     });
+    let mut config = use_signal(|| {
+        data_dir()
+            .and_then(|dir| std::fs::read(dir.join("server-config-draft.json")).ok())
+            .and_then(|bytes| serde_json::from_slice::<ServerConfig>(&bytes).ok())
+    });
     let mut kind = use_signal(|| "video");
     let mut server_path = use_signal(|| ".".to_owned());
     let mut new_folder = use_signal(|| {
@@ -348,6 +465,29 @@ fn App() -> Element {
     let mut sending = use_signal(|| false);
     let mut notice = use_signal(String::new);
     let mut refresh = use_signal(|| 0u64);
+    use_future(move || async move {
+        loop {
+            let items = library().map(|value| value.media).unwrap_or_default();
+            flush_progress(items, syncing, client_notice).await;
+            tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+        }
+    });
+    use_future(move || async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            if page() {
+                match fetch::<Status>(format!("{}/api/admin/status", admin_base())).await {
+                    Ok(data) => {
+                        status.set(Some(data));
+                        admin_error.set(String::new());
+                    }
+                    Err(e) => {
+                        admin_error.set(format!("Não foi possível verificar o servidor: {e}"))
+                    }
+                }
+            }
+        }
+    });
     use_resource(move || {
         let _ = refresh();
         let selected_path = server_path();
@@ -399,7 +539,7 @@ fn App() -> Element {
     let selected_filter = filter();
     let folders: Vec<_> = data
         .folders
-        .into_iter()
+        .iter()
         .filter(|f| {
             if selected_filter == "Downloads" {
                 return false;
@@ -410,6 +550,7 @@ fn App() -> Element {
                 f.name.to_lowercase().contains(&query)
             }
         })
+        .map(|item| (item.clone(), folder_path(&data.folders, item)))
         .collect();
     let media: Vec<_> = data
         .media
@@ -441,13 +582,65 @@ fn App() -> Element {
                     if !admin_error().is_empty() { p { class: "error", "{admin_error}" } }
                     if let Some(state) = status().filter(|_| admin_error().is_empty()) {
                         p { if state.running { "Servidor de mídia em execução" } else { "Servidor de mídia parado" } }
+                        if state.running {
+                            button { disabled: sending(), onclick: move |_| { sending.set(true); spawn(async move {
+                                notice.set(match queue_action("stop", None).await { Ok(()) => "Servidor parado.".into(), Err(e) => e });
+                                sending.set(false); refresh += 1;
+                            }); }, "Parar servidor" }
+                        } else {
+                            button { disabled: sending(), onclick: { let saved = state.config.clone(); move |_| {
+                                let saved = saved.clone(); sending.set(true); spawn(async move {
+                                    let result = reqwest::Client::new().put(format!("{}/api/admin/config", admin_base())).json(&saved).timeout(std::time::Duration::from_secs(15)).send().await;
+                                    notice.set(match result {
+                                        Ok(response) if response.status().is_success() => "Solicitação para iniciar enviada.".into(),
+                                        Ok(response) => format!("Não foi possível iniciar: {}", response.status()),
+                                        Err(e) => format!("Não foi possível confirmar o início: {e}"),
+                                    });
+                                    sending.set(false); refresh += 1;
+                                });
+                            } }, "Iniciar servidor" }
+                        }
                         if state.network_paused { p { "Transferências pausadas pela rede." } }
                         if !state.download_status.is_empty() { p { "{state.download_status}" } }
                         if !state.conversion_status.is_empty() { p { "{state.conversion_status}" } }
                         h3 { "Fila" }
                         if state.playlist_queue.is_empty() && state.imports.is_empty() { p { "Nenhum item na fila." } }
-                        for job in state.playlist_queue.iter().chain(state.imports.iter()) {
-                            p { {format!("{} · {}", job.get("title").or_else(|| job.get("url")).and_then(|v| v.as_str()).unwrap_or("Item"), job.get("state").and_then(|v| v.as_str()).unwrap_or("estado não informado"))} }
+                        for job in state.playlist_queue {
+                            div { class: "queue-job",
+                                strong { if job.title.is_empty() { "Playlist" } else { "{job.title}" } }
+                                p { "Estado: {queue_state(&job.state)}" }
+                                if !job.error.is_empty() { p { class: "error", "{job.error}" } }
+                                if job.state == "paused" {
+                                    button { disabled: sending(), onclick: move |_| { let id = job.id; sending.set(true); spawn(async move {
+                                        notice.set(match queue_action(&format!("playlist-queue/{id}/resume"), None).await { Ok(()) => "Retomada solicitada.".into(), Err(e) => e });
+                                        sending.set(false); refresh += 1;
+                                    }); }, "Retomar playlist" }
+                                }
+                                for item in job.items {
+                                    div { class: "queue-item",
+                                        span { "{item.index}. {item.title} · {queue_state(&item.state)}" }
+                                        if item.state == "downloading" { span { " · {item.progress:.0}%" } }
+                                        if !item.error.is_empty() { p { class: "error", "{item.error}" } }
+                                        if item.state == "failed" && item.retryable == 1 && !state.network_paused {
+                                            button { disabled: sending(), onclick: move |_| { let id = job.id; let index = item.index; sending.set(true); spawn(async move {
+                                                notice.set(match queue_action(&format!("playlist-queue/{id}/{index}/download"), Some(serde_json::json!({"allow_metered": false}))).await { Ok(()) => "Item reenfileirado.".into(), Err(e) => e });
+                                                sending.set(false); refresh += 1;
+                                            }); }, "Tentar novamente" }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        for job in state.imports {
+                            div { class: "queue-job", p { "{job.url} · {queue_state(&job.state)}" }
+                                if !job.error.is_empty() { p { class: "error", "{job.error}" } }
+                                if job.state == "dlq" {
+                                    button { disabled: sending(), onclick: move |_| { let id = job.id; sending.set(true); spawn(async move {
+                                        notice.set(match queue_action(&format!("imports/{id}/retry"), None).await { Ok(()) => "Link reenfileirado.".into(), Err(e) => e });
+                                        sending.set(false); refresh += 1;
+                                    }); }, "Tentar novamente" }
+                                }
+                            }
                         }
                     }
                     button { onclick: move |_| refresh += 1, "Atualizar estado" }
@@ -458,13 +651,62 @@ fn App() -> Element {
                             Err(e) => notice.set(format!("Não foi possível confirmar a operação: {e}")),
                         }
                     }); }, "Tentar novamente os itens com falha" }
+                    if let Some(current) = status().filter(|_| admin_error().is_empty()).map(|s| config().unwrap_or(s.config)) {
+                        h3 { "Configuração do servidor da POC" }
+                        label { "Pasta de mídia"
+                            input { value: "{current.root_path}", oninput: { let mut value = current.clone(); move |event| {
+                                value.root_path = event.value(); config.set(Some(value.clone()));
+                                if let Err(e) = save_config_draft(&value) { notice.set(format!("Não foi possível guardar o rascunho: {e}")); }
+                            } } }
+                        }
+                        label { "Nome da biblioteca"
+                            input { value: "{current.library_name}", oninput: { let mut value = current.clone(); move |event| {
+                                value.library_name = event.value(); config.set(Some(value.clone()));
+                                if let Err(e) = save_config_draft(&value) { notice.set(format!("Não foi possível guardar o rascunho: {e}")); }
+                            } } }
+                        }
+                        label { "ID do servidor"
+                            input { value: "{current.server_id}", oninput: { let mut value = current.clone(); move |event| {
+                                value.server_id = event.value(); config.set(Some(value.clone()));
+                                if let Err(e) = save_config_draft(&value) { notice.set(format!("Não foi possível guardar o rascunho: {e}")); }
+                            } } }
+                        }
+                        label { "Perfil do Chrome"
+                            input { value: "{current.chrome_profile}", oninput: { let mut value = current.clone(); move |event| {
+                                value.chrome_profile = event.value(); config.set(Some(value.clone()));
+                                if let Err(e) = save_config_draft(&value) { notice.set(format!("Não foi possível guardar o rascunho: {e}")); }
+                            } } }
+                        }
+                        label { "Modelo configurado para legendas"
+                            input { value: "{current.lmstudio_model}", oninput: { let mut value = current.clone(); move |event| {
+                                value.lmstudio_model = event.value(); config.set(Some(value.clone()));
+                                if let Err(e) = save_config_draft(&value) { notice.set(format!("Não foi possível guardar o rascunho: {e}")); }
+                            } } }
+                        }
+                        button { disabled: sending() || config().is_none(), onclick: { let value = current.clone(); move |_| {
+                            let value = value.clone(); sending.set(true);
+                            spawn(async move {
+                                let result = reqwest::Client::new().put(format!("{}/api/admin/config", admin_base())).json(&value).timeout(std::time::Duration::from_secs(15)).send().await;
+                                match result {
+                                    Ok(response) if response.status().is_success() => {
+                                        notice.set("Configuração salva.".into());
+                                        if config().as_ref() == Some(&value) { config.set(None); if let Some(dir) = data_dir() { let _ = std::fs::remove_file(dir.join("server-config-draft.json")); } }
+                                        refresh += 1;
+                                    }
+                                    Ok(response) => { let code = response.status(); let detail = response.json::<serde_json::Value>().await.ok().and_then(|v| v.get("detail").and_then(|v| v.as_str()).map(str::to_owned)); notice.set(detail.unwrap_or_else(|| format!("Não foi possível salvar: {code}"))); }
+                                    Err(e) => notice.set(format!("Não foi possível confirmar a alteração: {e}")),
+                                }
+                                sending.set(false);
+                            });
+                        } }, "Salvar configuração" }
+                    }
                     h3 { "Baixar mídia" }
                     input { r#type: "url", placeholder: "Link do vídeo ou áudio", value: "{draft}", oninput: move |event| {
                         let value = event.value(); draft.set(value.clone());
                         if let Some(file) = draft_path() { if let Some(parent) = file.parent() { let _ = std::fs::create_dir_all(parent); } let _ = std::fs::write(&file, value);
                             #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let _ = std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600)); } }
                     } }
-                    div { class: "filters", for (label, value) in [("Vídeo", "video"), ("Áudio", "audio"), ("Documento", "document")] { button { class: if kind() == value { "active" } else { "" }, onclick: move |_| kind.set(value), "{label}" } } }
+                    div { class: "filters", for (label, value) in [("Vídeo", "video"), ("Música", "music"), ("Podcast", "podcast"), ("Documento", "document")] { button { class: if kind() == value { "active" } else { "" }, onclick: move |_| kind.set(value), "{label}" } } }
                     button { disabled: sending() || draft().trim().is_empty(), onclick: move |_| {
                         let url = draft(); let media_kind = kind(); sending.set(true); notice.set(String::new());
                         spawn(async move {
@@ -534,7 +776,7 @@ fn App() -> Element {
                         }
                     }
                     section { aria_label: "Itens da biblioteca",
-                        for item in folders { button { class: "entry", onclick: move |_| { folder.set(Some(item.id.clone())); path.write().push((item.id.clone(), item.name.clone())); search.set(String::new()); }, "▸  {item.name}" } }
+                        for (item, ancestry) in folders { button { class: "entry", onclick: move |_| { folder.set(Some(item.id.clone())); path.set(ancestry.clone()); search.set(String::new()); }, "▸  {item.name}" } }
                         for item in media {
                             div { class: "media-row",
                                 button { class: "entry", disabled: item.processing_state.as_deref().is_some_and(|state| state != "ready") && !media_path(&item).is_some_and(|p| p.is_file()), onclick: { let item = item.clone(); move |_| {
