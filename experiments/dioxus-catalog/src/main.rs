@@ -57,7 +57,7 @@ fn remove_server_draft() -> Result<(), String> {
     }
 }
 
-fn media_bases() -> Vec<String> {
+fn media_bases(discovered: &std::collections::BTreeMap<String, String>) -> Vec<String> {
     let mut bases = vec![media_base()];
     if let Ok(extra) = std::env::var("BJORN_POC_MEDIA_SERVERS") {
         for base in extra
@@ -78,6 +78,11 @@ fn media_bases() -> Vec<String> {
                     bases.push(base);
                 }
             }
+        }
+    }
+    for base in discovered.keys() {
+        if !bases.contains(base) {
+            bases.push(base.clone());
         }
     }
     bases
@@ -145,12 +150,13 @@ fn cached_catalogs() -> std::collections::BTreeMap<String, Library> {
 fn combine_catalogs(
     cached: &std::collections::BTreeMap<String, Library>,
     preferred: &[String],
+    discovered: &std::collections::BTreeMap<String, String>,
 ) -> Library {
     let mut combined = Library::default();
     let mut new_routes = std::collections::BTreeMap::new();
     let mut seen = std::collections::BTreeSet::new();
     let mut bases = preferred.to_vec();
-    for base in media_bases() {
+    for base in media_bases(discovered) {
         if !bases.contains(&base) {
             bases.push(base);
         }
@@ -1102,7 +1108,15 @@ fn main() {
 
 #[component]
 fn App() -> Element {
-    let mut library = use_signal(|| Some(combine_catalogs(&cached_catalogs(), &[])));
+    let mut discovered = use_signal(|| {
+        data_dir()
+            .and_then(|dir| std::fs::read(dir.join("discovered-servers.json")).ok())
+            .and_then(|bytes| {
+                serde_json::from_slice::<std::collections::BTreeMap<String, String>>(&bytes).ok()
+            })
+            .unwrap_or_default()
+    });
+    let mut library = use_signal(|| Some(combine_catalogs(&cached_catalogs(), &[], &discovered())));
     let mut status = use_signal(|| None::<Status>);
     let mut error = use_signal(String::new);
     let mut admin_error = use_signal(String::new);
@@ -1179,6 +1193,68 @@ fn App() -> Element {
     let mut sending = use_signal(|| false);
     let mut notice = use_signal(String::new);
     let mut refresh = use_signal(|| 0u64);
+    use_future(move || async move {
+        let daemon = match mdns_sd::ServiceDaemon::new() {
+            Ok(value) => value,
+            Err(e) => {
+                client_notice.set(format!(
+                    "Não foi possível iniciar a descoberta de servidores: {e}"
+                ));
+                return;
+            }
+        };
+        let receiver = match daemon.browse("_bjorn-poc._tcp.local.") {
+            Ok(value) => value,
+            Err(e) => {
+                client_notice.set(format!("Não foi possível buscar servidores: {e}"));
+                return;
+            }
+        };
+        while let Ok(event) = receiver.recv_async().await {
+            if let mdns_sd::ServiceEvent::ServiceResolved(service) = event {
+                let Some(owner) = service.get_property_val_str("node_id").filter(|id| {
+                    !id.is_empty()
+                        && id.len() <= 128
+                        && id
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+                }) else {
+                    continue;
+                };
+                if service.port == 0 {
+                    continue;
+                }
+                let mut next = discovered();
+                for address in service
+                    .get_addresses_v4()
+                    .into_iter()
+                    .filter(|ip| ip.is_private() || ip.is_link_local())
+                {
+                    next.insert(
+                        format!("http://{address}:{}", service.port),
+                        owner.to_owned(),
+                    );
+                }
+                if next != discovered() {
+                    let saved = data_dir()
+                        .ok_or("Pasta de dados indisponível".to_owned())
+                        .and_then(|dir| {
+                            serde_json::to_vec(&next)
+                                .map_err(|e| e.to_string())
+                                .and_then(|bytes| {
+                                    write_private(&dir.join("discovered-servers.json"), &bytes)
+                                })
+                        });
+                    if let Err(e) = saved {
+                        client_notice.set(format!(
+                            "Não foi possível guardar os servidores encontrados: {e}"
+                        ));
+                    }
+                    discovered.set(next);
+                }
+            }
+        }
+    });
     use_resource(move || {
         let item = player().map(|(item, _)| item);
         let language = visual_language();
@@ -1337,15 +1413,21 @@ fn App() -> Element {
     use_resource(move || {
         let _ = refresh();
         let selected_path = server_path();
+        let found = discovered();
         async move {
             let mut cached = cached_catalogs();
             let mut failures = Vec::new();
             let mut reachable = Vec::new();
-            for base in media_bases() {
+            let manual = media_bases(&Default::default());
+            for base in media_bases(&found) {
                 match fetch::<Library>(format!("{base}/api/library"))
                     .await
                     .and_then(|data| {
-                        if data.server_id.is_empty()
+                        if (!manual.contains(&base)
+                            && found
+                                .get(&base)
+                                .is_some_and(|expected| expected != &data.server_id))
+                            || data.server_id.is_empty()
                             || data
                                 .media
                                 .iter()
@@ -1367,10 +1449,23 @@ fn App() -> Element {
                         }
                         cached.insert(base, data);
                     }
-                    Err(e) => failures.push(format!("{base}: {e}")),
+                    Err(e) => failures.push((base, e)),
                 }
             }
-            let data = combine_catalogs(&cached, &reachable);
+            let failures: Vec<_> = failures
+                .into_iter()
+                .filter(|(base, _)| {
+                    !found.get(base).is_some_and(|owner| {
+                        reachable.iter().any(|base| {
+                            cached
+                                .get(base)
+                                .is_some_and(|library| &library.server_id == owner)
+                        })
+                    })
+                })
+                .map(|(base, e)| format!("{base}: {e}"))
+                .collect();
+            let data = combine_catalogs(&cached, &reachable, &found);
             let saved = data_dir()
                 .ok_or("Pasta de dados indisponível".to_owned())
                 .and_then(|dir| {

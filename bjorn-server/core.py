@@ -589,7 +589,7 @@ def create_app(settings: Settings) -> FastAPI:
                 await asyncio.sleep(60 * 60)
         app.state.airplay_cleanup = asyncio.create_task(maintain_airplay_cache())
         if os.environ.get("BJORN_DISABLE_DISCOVERY") == "1": return
-        service_type = "_bjorn._tcp.local."
+        service_type = "_bjorn-poc._tcp.local." if os.environ.get("BJORN_POC_DISCOVERY") == "1" else "_bjorn._tcp.local."
         host = socket.gethostname().removesuffix(".local")
         initial_addresses = set(addresses())
         service = ServiceInfo(service_type, f"{settings.library_name}.{service_type}", port=settings.port, properties={"name": settings.library_name, "node_id": node_id}, server=f"{host}.local.", parsed_addresses=list(initial_addresses))

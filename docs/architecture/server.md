@@ -28,7 +28,7 @@ flowchart LR
 
 A interface permite expandir pastas e subpastas da biblioteca; os conteúdos de cada pasta são carregados quando ela é aberta. A seleção e as operações atuam sobre os itens visíveis.
 
-As portas, o endereço de escuta da API de mídia e o arquivo de configuração podem ser definidos por variáveis de ambiente para a POC Dioxus. A POC usa uma biblioteca independente, não anuncia Bonjour e escuta apenas em loopback; as portas e o comportamento padrão da instalação permanecem os mesmos. Seu cliente sincroniza a lista de downloads desejados pela API de downloads por dispositivo, sem alterar as listas de outros dispositivos. O painel consulta `imports/preview` para oferecer limites de resolução nos envios de vídeo.
+As portas, o endereço de escuta da API de mídia e o arquivo de configuração podem ser definidos por variáveis de ambiente para a POC Dioxus. A POC usa uma biblioteca independente e, por padrão, não anuncia Bonjour e escuta apenas em loopback. Com `BJORN_POC_LAN=1`, a API de mídia escuta na rede e anuncia `_bjorn-poc._tcp`; a administração permanece em loopback. A API de mídia não exige autenticação. As portas e o comportamento padrão da instalação permanecem os mesmos. Seu cliente sincroniza a lista de downloads desejados pela API de downloads por dispositivo, sem alterar as listas de outros dispositivos. O painel consulta `imports/preview` para oferecer limites de resolução nos envios de vídeo.
 
 Fechar a última janela encerra o processo da interface. O wrapper do LaunchAgent, o daemon e a API continuam em execução; abrir o aplicativo inicia outra interface. O link e o tipo de mídia ainda não enviados ficam nos ajustes da conta local do macOS.
 

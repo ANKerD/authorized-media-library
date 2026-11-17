@@ -14,3 +14,4 @@ tower-http = { version = "0.6", features = ["fs"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 unicode-normalization = "0.1.26"
 lucide-dioxus = { version = "3.63.0", features = ["files", "arrows"] }
+mdns-sd = "0.22.0"
