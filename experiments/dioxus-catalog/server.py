@@ -1,9 +1,13 @@
 """Run a separate Bjorn daemon for the Dioxus experiment."""
 import json
+import hashlib
 import os
 from pathlib import Path
+import shutil
 import socket
+import subprocess
 import sys
+import tempfile
 import uuid
 
 root = Path(os.environ.get("BJORN_POC_DATA_DIR", Path.home() / "Library/Application Support/Bjorn Dioxus POC"))
@@ -38,6 +42,22 @@ environment.update({
     "BJORN_DISABLE_DISCOVERY": "0" if lan_enabled else "1",
     "BJORN_POC_DISCOVERY": "1",
 })
-environment.setdefault("BJORN_NETWORK_STATE", str(Path.home() / "Library/Application Support/Bjorn Server/runtime/network-state.json"))
+if "BJORN_NETWORK_STATE" not in environment:
+    environment["BJORN_NETWORK_STATE"] = str(root / "network-state.json")
+    Path(environment["BJORN_NETWORK_STATE"]).unlink(missing_ok=True)
+    swiftc = shutil.which("swiftc") if sys.platform == "darwin" else None
+    source = Path(__file__).with_name("network-state.swift")
+    try:
+        digest = hashlib.sha256(source.read_bytes()).hexdigest()[:16]
+        monitor = root / f"network-monitor-{digest}"
+        if not monitor.is_file():
+            if not swiftc: raise OSError("swiftc não encontrado")
+            with tempfile.TemporaryDirectory(dir=root) as temporary:
+                binary = Path(temporary) / "network-monitor"
+                subprocess.run([swiftc, "-O", str(source), "-o", str(binary)], check=True, capture_output=True, timeout=120)
+                os.replace(binary, monitor)
+        subprocess.Popen([str(monitor), environment["BJORN_NETWORK_STATE"], str(os.getpid())])
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"Monitor de rede da POC não iniciado ({error}); transferências aguardam confirmação.", file=sys.stderr, flush=True)
 daemon = Path(__file__).resolve().parents[2] / "bjorn-server/daemon.py"
 os.execve(sys.executable, [sys.executable, str(daemon)], environment)
