@@ -411,7 +411,7 @@ struct ContentView: View {
         } message: { Text("Isso pode consumir uma quantidade significativa do seu plano de dados.") }
         .onChange(of: playingItem?.id) { _, _ in selectedNetworkTV = nil }
         .sheet(isPresented: $showsNetworkTV) {
-            if let item = playingItem, let player { NetworkTVView(cache: cache, item: item, player: player, selected: $selectedNetworkTV) }
+            if let item = playingItem, let player { NetworkTVView(cache: cache, item: item, player: player, selected: $selectedNetworkTV, prepareAirPlay: { prepareAirPlay(player) }) }
         }
         .sheet(isPresented: $showsQuotaPicker) { quotaPicker }
         .sheet(isPresented: $showsDownloadQueue) { downloadQueue }
@@ -618,7 +618,7 @@ struct ContentView: View {
                 playbackTimeline(player).frame(minWidth: 80, maxWidth: .infinity)
                 Text(timeLabel(playbackDuration)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             } else { Spacer(minLength: 0) }
-            airPlayButton(player)
+            castButton()
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 16)
@@ -1100,7 +1100,7 @@ struct ContentView: View {
                 HStack {
                     if isBuffering { ProgressView().tint(.white) }
                     Spacer()
-                    airPlayButton(player)
+                    castButton()
                 }
                 audioPlaybackControls(player)
                 if playbackDuration > 0 {
@@ -1223,7 +1223,7 @@ struct ContentView: View {
                             Spacer()
                             audioTracksButton(player)
                             if let item = playingItem, item.content_type.hasPrefix("video/") { subtitlesButton(player, item) }
-                            airPlayButton(player).environment(\.colorScheme, .dark); playlistButton(); speedButton()
+                            castButton().environment(\.colorScheme, .dark); playlistButton(); speedButton()
                         }
                         Spacer()
                         Button { togglePlayback(); showLandscapeControls() } label: {
@@ -1311,17 +1311,12 @@ struct ContentView: View {
         }
     }
 
-    private func airPlayButton(_ player: AVPlayer) -> some View {
-        let video = playingItem?.content_type.hasPrefix("video/") == true
-        return HStack(spacing: 0) {
-            AirPlayPicker(player: player, video: video, prepare: { prepareAirPlay(player) })
-                .frame(width: 44, height: 44)
-                .accessibilityLabel("AirPlay")
-            Button { showsNetworkTV = true } label: {
-                Image(systemName: "tv").frame(width: 44, height: 44)
-            }
-            .accessibilityLabel("Reproduzir em uma TV da rede")
+    private func castButton() -> some View {
+        Button { showsNetworkTV = true } label: {
+            Image(systemName: "airplay.video").frame(width: 44, height: 44)
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Transmitir para outro aparelho")
     }
 
     private func prepareAirPlay(_ player: AVPlayer) {
@@ -1624,7 +1619,7 @@ struct ContentView: View {
                 audioTracksButton(player)
                 subtitlesButton(player, item)
                 Spacer()
-                airPlayButton(player)
+                castButton()
                 Button { isDesktopVideoExpanded.toggle() } label: {
                     Image(systemName: isDesktopVideoExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                         .frame(width: 44, height: 44)
@@ -2661,12 +2656,20 @@ private struct NetworkTVView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var devices: [MediaCache.NetworkTV] = []
     @Binding var selected: MediaCache.NetworkTV?
+    let prepareAirPlay: () -> Void
     @State private var loading = false
     @State private var error: String?
 
     var body: some View {
         NavigationStack {
             List {
+                HStack {
+                    Label("AirPlay", systemImage: "airplay.video")
+                    Spacer()
+                    AirPlayPicker(player: player, video: item.content_type.hasPrefix("video/"), prepare: prepareAirPlay)
+                        .frame(width: 44, height: 44)
+                        .accessibilityLabel("Escolher aparelho AirPlay")
+                }
                 if loading { ProgressView("Buscando TVs na rede") }
                 if !loading && devices.isEmpty && error == nil { Text("Nenhuma TV encontrada. Verifique a rede e tente novamente.").foregroundStyle(.secondary) }
                 ForEach(devices) { device in
@@ -2681,7 +2684,7 @@ private struct NetworkTVView: View {
                 }
                 if let error { Text(error).foregroundStyle(.secondary) }
             }
-            .navigationTitle("TVs na rede")
+            .navigationTitle("Transmitir")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } }
                 ToolbarItem(placement: .primaryAction) { Button("Buscar") { search() }.disabled(loading) }
