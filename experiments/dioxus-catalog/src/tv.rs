@@ -52,7 +52,7 @@ async fn response<T: serde::de::DeserializeOwned>(
 async fn command(session: &Session, action: &str, position: f64) -> Result<(), String> {
     let _: serde_json::Value = response(reqwest::Client::new()
         .post(format!("{}/api/tv", session.base))
-        .timeout(Duration::from_secs(200))
+        .timeout(Duration::from_secs(if action == "start" { 200 } else { 10 }))
         .json(&serde_json::json!({"device_id":session.device.id,"media_id":session.item.id,"action":action,"position":position}))).await?;
     Ok(())
 }
@@ -168,6 +168,12 @@ pub fn TvControls(
                         let current = current.clone(); busy.set(true); message.set(String::new());
                         spawn(async move { match command(&current, "seek", position).await { Ok(()) => { status.set(None); message.set("Posição solicitada; aguardando estado da TV.".into()); }, Err(e) => message.set(e) } busy.set(false); });
                     } }, "Ir para posição" }
+                    button { disabled: busy(), onclick: move |_| {
+                        session.set(None);
+                        remote_playback.set(false);
+                        status.set(None);
+                        message.set("Controle desconectado. A parada da TV não foi confirmada; use o controle da TV se necessário.".into());
+                    }, "Desconectar controle da TV" }
                     p { "Pare a TV antes de escolher outra mídia ou fechar a POC." }
                 } else if let Some(item) = item.clone() {
                     button { disabled: searching() || busy(), onclick: { let item = item.clone(); move |_| {
@@ -190,7 +196,7 @@ pub fn TvControls(
                                     let current = Session { device, item: item.clone(), base };
                                     remote_playback.set(true);
                                     stale_local.set(Some(item.id.clone()));
-                                    let eval = document::eval("const p = document.getElementById('bjorn-player'); return p && p.dataset.mediaId === (await dioxus.recv()) && Number.isFinite(p.currentTime) ? p.currentTime : 0;");
+                                    let eval = document::eval("const id = await dioxus.recv(); const p = document.getElementById('bjorn-player'); if (!p || p.dataset.mediaId !== id) return 0; const position = Number.isFinite(p.currentTime) ? p.currentTime : 0; p.pause(); return position;");
                                     let _ = eval.send(item.id.clone());
                                     let position = eval.await.ok().and_then(|v| v.as_f64()).filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(0.0);
                                     match command(&current, "start", position).await {
