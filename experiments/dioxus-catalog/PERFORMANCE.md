@@ -188,3 +188,18 @@ Em cada uma de dez rodadas por build, a automação mudou o filtro para Vídeos 
 Uma amostragem separada da build anterior durante interações encontrou cópias de `Media` e alocações no caminho do componente, mas não mediu sua participação exata no tempo total. A carga média de um minuto passou de 2,23 a 3,59 em dez núcleos, com outros aplicativos ativos. O mesmo processo foi usado em todas as rodadas de cada build; não foram medidas aberturas independentes.
 
 **Resultado limitado:** o trecho síncrono medido foi menor após a alteração nesta fixture. A diferença entre medianas foi cerca de 0,98 ms; não há medição de quadro apresentado ou de tempo de interação completo que demonstre uma melhora perceptível. Esta comparação é entre duas versões da POC e não estabelece vantagem sobre o Bjorn SwiftUI, nem comportamento em bibliotecas reais.
+
+## CPU na reprodução com janelas do mesmo tamanho
+
+**Resultado: a amostra não demonstra uma vantagem de CPU da POC.** Em 17/11/2026, foram feitas cinco reproduções por cliente no mesmo Mac de dez núcleos lógicos. Uma cópia isolada Release do SwiftUI 0.2.25 e a POC Release no commit `18fad4c` acessaram o mesmo servidor de teste em `127.0.0.1:18081`, com um MP4 sintético de 30 segundos, 1280 × 720, 30 quadros/s, H.264 e áudio silencioso, de aproximadamente 20 MiB. A POC foi compilada em uma cópia temporária, com alteração apenas no tamanho inicial da janela; o macOS informou 900 × 450 pontos para ambas as janelas. A área ocupada pelo vídeo e os controles ainda diferem. Os aplicativos usaram dados isolados, permaneceram abertos e tiveram o player fechado entre rodadas; caches estavam aquecidos.
+
+As ordens foram Swift–POC, POC–Swift, Swift–POC, POC–Swift e Swift–POC. A posição no servidor foi zerada entre as reproduções seguintes; na primeira rodada a POC retomou aos 10 segundos após a reprodução Swift, enquanto as demais começaram próximas de zero. A árvore de acessibilidade confirmou avanço em todos os players. Um processo externo leu `ps` aproximadamente a cada 200 ms; em cada janela de quatro segundos, o tempo de CPU acumulado entre a primeira e a última leitura foi dividido pelo intervalo efetivamente observado. O percentual considera 100% para um núcleo lógico. Os intervalos e valores por rodada estão em [playback-equal-window.tsv](benchmarks/playback-equal-window.tsv).
+
+| Processos medidos | Mediana de CPU | Faixa | Rodadas |
+| --- | ---: | ---: | ---: |
+| SwiftUI, processo principal | 9,25% | 8,76–9,78% | 5 |
+| Dioxus, principal e processos WebKit de conteúdo, GPU e rede | 10,80% | 7,51–10,88% | 5 |
+
+Os três processos WebKit observados encerraram após o fechamento da POC, enquanto o cliente Swift permaneceu aberto. As leituras cobriram entre 3,665 e 3,898 segundos por rodada. A carga média de um minuto foi 1,99 antes da preparação e 2,49 após as rodadas, com outros aplicativos em uso. A última rodada da POC ficou abaixo das demais; a origem da variação não foi identificada. Os registros do servidor não foram preservados por rodada, portanto não foi possível conferir individualmente todas as respostas HTTP ou quantificar erros.
+
+A medição soma somente os processos indicados, sem contabilizar GPU, decodificadores e serviços compartilhados do sistema. Ela não mede energia, latência de interação ou quadros apresentados; o vídeo, a rede local e a biblioteca são sintéticos, e as telas não são equivalentes. Os clientes não foram reiniciados entre rodadas e a primeira posição da POC diferiu das demais. Assim, apesar das janelas externas iguais, esta amostra não permite concluir que um cliente consuma mais CPU em uso geral nem que uma arquitetura seja mais rápida.
