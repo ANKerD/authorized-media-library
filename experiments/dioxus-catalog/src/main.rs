@@ -2500,6 +2500,15 @@ fn App() -> Element {
                                 }
                             }
                             button { onclick: { let item = item.clone(); move |_| { let item = item.clone(); player_epoch += 1; let epoch = player_epoch(); spawn(async move { save_position(item, syncing, client_notice, progress_version).await; if player_epoch() == epoch { player.set(None); } }); } }, "Fechar reprodução" }
+                            if let Some(updated) = data.media.iter().find(|updated| updated.id == item.id && updated.server_id == item.server_id && updated.revision != item.revision) {
+                                if updated.local_copy.is_some() && local_media(updated).is_some_and(|local| local.revision != updated.revision) {
+                                    p { "Atualização do download pendente; a cópia anterior continua disponível." }
+                                } else if updated.processing_state.as_deref().is_some_and(|state| state != "ready") {
+                                    p { "Nova versão em preparo no servidor." }
+                                } else {
+                                    button { onclick: { let updated = updated.clone(); move |_| start_playback(updated.clone(), player, player_epoch, active_player_epoch, visual_language, syncing, client_notice, progress_version) }, "Abrir versão atualizada" }
+                                }
+                            }
                             if item.content_type.starts_with("audio/") { audio { id: "bjorn-player", "data-media-id": "{item.id}", controls: true, autoplay: true, src: "{source}",
                                 onloadedmetadata: { let item = item.clone(); move |_| { let item = item.clone(); spawn(async move { let seconds = resume(&item).await; if seconds > 0.0 { let _ = document::eval(&format!("const p = document.getElementById('bjorn-player'); if (p && p.dataset.mediaId === '{}' && p.currentTime < 2 && (!Number.isFinite(p.duration) || {seconds} < p.duration - 1)) p.currentTime = {seconds};", item.id)).await; } }); } },
                                 ontimeupdate: { let item = item.clone(); move |_| { if last_position().elapsed().as_secs() >= 5 { last_position.set(std::time::Instant::now()); let item = item.clone(); spawn(async move { save_position(item, syncing, client_notice, progress_version).await; }); } } },
