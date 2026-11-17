@@ -6,7 +6,7 @@ Abra [`Bjorn Client.xcodeproj`](Bjorn%20Client/Bjorn%20Client.xcodeproj) no Xcod
 
 No player de vídeo do Mac, os controles permanecem visíveis. O botão no canto inferior direito maximiza o vídeo na janela; Esc retorna à visualização normal. O X fecha o vídeo, encerra a reprodução e salva a posição; a fila lateral pode ser mostrada ou ocultada.
 
-Para executar o Desktop em desenvolvimento, feche a instância aberta e rode `make desktop` na raiz do projeto. O comando compila o código local e abre o app de desenvolvimento.
+Para executar o Desktop em desenvolvimento, feche a instância aberta e rode `make desktop` na raiz do projeto. O comando compila o código local e abre o app de desenvolvimento; use Ctrl+C no terminal para encerrá-lo.
 
 O [Bjorn Desktop](Bjorn%20Desktop/Bjorn%20Desktop.xcodeproj) tem bundle e cache independentes. É um cliente para iPad e Mac Catalyst, não o administrador Bjorn Server. Compartilha telas e rede com o Mobile: Bonjour, servidores privados Tailscale, downloads, fila, sincronização e player.
 
