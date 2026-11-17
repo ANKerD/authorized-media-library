@@ -3,8 +3,8 @@ mod subtitle_patch;
 
 use dioxus::prelude::*;
 use lucide_dioxus::{
-    ArrowDown, ArrowUp, Download, FileMusic, FilePlay, FileText, Folder as FolderIcon, RefreshCw,
-    Trash,
+    ArrowDown, ArrowUp, Download, FileMusic, FilePlay, FileText, Folder as FolderIcon, ListPlus,
+    RefreshCw, Trash,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -1602,6 +1602,8 @@ fn App() -> Element {
     let mut filter = use_signal(|| "Todos");
     let mut visible_items = use_signal(|| 30usize);
     let mut player = use_signal(|| None::<(Media, String)>);
+    let mut queue_origin = use_signal(|| None::<Media>);
+    let mut queued_extras = use_signal(Vec::<(String, String)>::new);
     let mut player_epoch = use_signal(|| 0u64);
     let active_player_epoch = use_signal(|| 0u64);
     let mut visual_language = use_signal(String::new);
@@ -2159,7 +2161,7 @@ fn App() -> Element {
     });
     let playback_queue = use_memo(move || {
         let _ = downloads_version();
-        let Some((current, _)) = player() else {
+        let Some(origin) = queue_origin() else {
             return Vec::new();
         };
         let data = library().unwrap_or_default();
@@ -2168,33 +2170,55 @@ fn App() -> Element {
             .iter()
             .map(|folder| (folder.id.as_str(), folder))
             .collect();
-        let kind = media_kind(&current, &folders);
-        data.media
+        let kind = media_kind(&origin, &folders);
+        let playable = |item: &&Media| {
+            let effective = if item.local_copy.is_some() {
+                local_media(item).unwrap_or(item)
+            } else {
+                item
+            };
+            (effective.content_type.starts_with("audio/")
+                || effective.content_type.starts_with("video/"))
+                && media_kind(effective, &folders) == kind
+                && (item
+                    .processing_state
+                    .as_deref()
+                    .is_none_or(|state| state == "ready")
+                    || local_media(item).is_some())
+        };
+        let mut queue = data
+            .media
             .iter()
             .filter(|item| {
-                if item.server_id != current.server_id || item.folder_id != current.folder_id {
-                    return false;
-                }
-                let effective = if item.local_copy.is_some() {
-                    local_media(item).unwrap_or(item)
-                } else {
-                    item
-                };
-                (effective.content_type.starts_with("audio/")
-                    || effective.content_type.starts_with("video/"))
-                    && media_kind(effective, &folders) == kind
-                    && (item
-                        .processing_state
-                        .as_deref()
-                        .is_none_or(|state| state == "ready")
-                        || local_media(item).is_some())
+                item.server_id == origin.server_id
+                    && item.folder_id == origin.folder_id
+                    && playable(item)
             })
             .cloned()
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>();
+        for (owner, id) in queued_extras() {
+            if let Some(item) = data
+                .media
+                .iter()
+                .find(|item| item.server_id == owner && item.id == id)
+                .filter(playable)
+            {
+                if !queue
+                    .iter()
+                    .any(|entry| entry.server_id == owner && entry.id == id)
+                {
+                    queue.push(item.clone());
+                }
+            }
+        }
+        queue
     });
     let queue = playback_queue();
-    let queue_index =
-        player().and_then(|(item, _)| queue.iter().position(|candidate| candidate.id == item.id));
+    let queue_index = player().and_then(|(item, _)| {
+        queue
+            .iter()
+            .position(|candidate| candidate.id == item.id && candidate.server_id == item.server_id)
+    });
     let previous_item = queue_index
         .and_then(|index| index.checked_sub(1))
         .and_then(|index| queue.get(index))
@@ -2203,6 +2227,16 @@ fn App() -> Element {
     let _ = downloads_version();
     let data = library().unwrap_or_default();
     let server_names = data.servers.clone();
+    let playback_folders: std::collections::HashMap<_, _> = if player().is_some() {
+        data.folders
+            .iter()
+            .map(|folder| (folder.id.as_str(), folder))
+            .collect()
+    } else {
+        Default::default()
+    };
+    let playback_kind =
+        queue_origin().map(|origin| media_kind(&origin, &playback_folders).to_owned());
     let query = search_key(search().trim());
     let current_folder = folder();
     let selected_filter = filter();
@@ -2665,6 +2699,7 @@ fn App() -> Element {
                         section { aria_label: "Continuar assistindo", h3 { "Continuar assistindo" }
                             for (item, fraction) in continuing() {
                                 button { aria_label: action_label("Continuar assistindo", &item.title, &item.server_id, &server_names), onclick: move |_| {
+                                    queue_origin.set(Some(local_media(&item).unwrap_or(&item).clone())); queued_extras.write().clear();
                                     start_playback(item.clone(), player, player_epoch, active_player_epoch, visual_language, syncing, client_notice, progress_version);
                                 }, "{item.title} · {(fraction * 100.0).round()}%" if server_names.len() > 1 { if let Some(name) = server_names.get(&item.server_id) { " · {name}" } } }
                             }
@@ -2680,7 +2715,18 @@ fn App() -> Element {
                                     button { disabled: next_item.is_none(), onclick: { let next = next_item.clone(); move |_| { if let Some(item) = next.clone() { start_playback(item, player, player_epoch, active_player_epoch, visual_language, syncing, client_notice, progress_version); } } }, "Próxima" }
                                 }
                             }
-                            button { onclick: { let item = item.clone(); move |_| { let item = item.clone(); player_epoch += 1; let epoch = player_epoch(); spawn(async move { save_position(item, syncing, client_notice, progress_version).await; if player_epoch() == epoch { player.set(None); } }); } }, "Fechar reprodução" }
+                            button { onclick: { let item = item.clone(); move |_| { let item = item.clone(); player_epoch += 1; let epoch = player_epoch(); spawn(async move { save_position(item, syncing, client_notice, progress_version).await; if player_epoch() == epoch { player.set(None); queue_origin.set(None); queued_extras.write().clear(); } }); } }, "Fechar reprodução" }
+                            if !queue.is_empty() {
+                                details { summary { "Fila de reprodução ({queue.len()})" }
+                                    for queued in queue.iter() {
+                                        div { class: "queue-item", span { "{queued.title}" }
+                                            if queued_extras().contains(&(queued.server_id.clone(), queued.id.clone())) && !(queued.id == item.id && queued.server_id == item.server_id) {
+                                                button { aria_label: action_label("Remover da fila", &queued.title, &queued.server_id, &server_names), onclick: { let key = (queued.server_id.clone(), queued.id.clone()); move |_| queued_extras.write().retain(|entry| entry != &key) }, "Remover" }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             if let Some(updated) = data.media.iter().find(|updated| updated.id == item.id && updated.server_id == item.server_id && updated.revision != item.revision) {
                                 if updated.local_copy.is_some() && local_media(updated).is_some_and(|local| local.revision != updated.revision) {
                                     p { "Há uma nova versão; a cópia anterior continua disponível." }
@@ -2831,7 +2877,7 @@ fn App() -> Element {
                             div { key: "{item.id}", class: "media-row",
                                 button { class: "entry", disabled: item.processing_state.as_deref().is_some_and(|state| state != "ready") && local_media(&item).is_none(), onclick: { let item = item.clone(); move |_| {
                                     let content_type = local_media(&item).unwrap_or(&item).content_type.clone();
-                                    if content_type.starts_with("video/") || content_type.starts_with("audio/") { start_playback(item.clone(), player, player_epoch, active_player_epoch, visual_language, syncing, client_notice, progress_version); }
+                                    if content_type.starts_with("video/") || content_type.starts_with("audio/") { queue_origin.set(Some(local_media(&item).unwrap_or(&item).clone())); queued_extras.write().clear(); start_playback(item.clone(), player, player_epoch, active_player_epoch, visual_language, syncing, client_notice, progress_version); }
                                     else {
                                         let local = local_media(&item).and_then(media_path);
                                         let target = if let Some(path) = local {
@@ -2854,6 +2900,14 @@ fn App() -> Element {
                                     else if local_media(&item).is_some_and(|local| local.revision != item.revision) { small { class: "media-status", "Cópia local anterior" } }
                                     if let Some(state) = item.processing_state.as_deref().filter(|state| *state != "ready") {
                                         small { class: "media-status", match state { "pending" => "Aguardando preparo", "processing" => "Em preparo", "failed" => "Falha no preparo", _ => "Estado de preparo não reconhecido" } }
+                                    }
+                                }
+                                if let Some(kind) = playback_kind.as_deref() {
+                                    if player().is_some() && (local_media(&item).unwrap_or(&item).content_type.starts_with("audio/") || local_media(&item).unwrap_or(&item).content_type.starts_with("video/")) {
+                                        button { class: "icon-button", aria_label: action_label("Adicionar à fila", &item.title, &item.server_id, &server_names), title: "Adicionar à fila",
+                                            disabled: item.processing_state.as_deref().is_some_and(|state| state != "ready") && local_media(&item).is_none() || media_kind(local_media(&item).unwrap_or(&item), &playback_folders) != kind || queue.iter().any(|entry| entry.id == item.id && entry.server_id == item.server_id),
+                                            onclick: { let key = (item.server_id.clone(), item.id.clone()); move |_| { queued_extras.write().push(key.clone()); client_notice.set("Mídia adicionada à fila.".into()); } }, span { aria_hidden: "true", ListPlus { size: 18 } }
+                                        }
                                     }
                                 }
                                 if let Some((can_up, can_down)) = order_positions.get(item.id.as_str()).copied().filter(|(up, down)| *up || *down) {
