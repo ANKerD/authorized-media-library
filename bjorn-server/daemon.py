@@ -961,7 +961,7 @@ class BjornDaemon:
                     for old_video, (old_revision, digest) in visual_revisions.items():
                         new_video = target / old_video.relative_to(source_path) if is_folder else target
                         new_revision = subtitles.file_revision(new_video)
-                        if old_revision != new_revision and old_revision.split(':', 1)[1] == new_revision.split(':', 1)[1] and subtitles.file_digest(new_video) == digest and subtitles.file_revision(new_video) == new_revision:
+                        if old_revision != new_revision and subtitles.file_digest(new_video) == digest and subtitles.file_revision(new_video) == new_revision:
                             rebased.append((old_video, old_revision, new_revision, digest))
                             subtitles.refresh_visual_revisions(new_video, old_revision, new_revision)
                     db.execute("BEGIN IMMEDIATE")
@@ -979,7 +979,7 @@ class BjornDaemon:
                     shutil.move(str(target), str(source_path))
                     for video, old_revision, new_revision, digest in rebased:
                         restored = subtitles.file_revision(video)
-                        if old_revision.split(':', 1)[1] == restored.split(':', 1)[1] and subtitles.file_digest(video) == digest and subtitles.file_revision(video) == restored:
+                        if subtitles.file_digest(video) == digest and subtitles.file_revision(video) == restored:
                             subtitles.refresh_visual_revisions(video, new_revision, restored)
                             subtitles.refresh_visual_revisions(video, old_revision, restored)
                     if original_kinds is not None:
