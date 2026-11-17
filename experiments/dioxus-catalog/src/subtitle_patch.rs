@@ -1,4 +1,4 @@
-use crate::{local_media, media_base_for, media_path, Media};
+use crate::{create_media_partial, local_media, media_base_for, media_path, Media};
 use base64::Engine;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -33,6 +33,7 @@ fn apply(
     compressed: Vec<u8>,
     base: &std::path::Path,
     partial: &std::path::Path,
+    output: &mut std::fs::File,
     expected_revision: &str,
     expected_size: u64,
     base_hash: &str,
@@ -54,12 +55,11 @@ fn apply(
         return Err("A atualização não corresponde à versão esperada.".into());
     }
     let mut input = std::fs::File::open(base).map_err(|e| e.to_string())?;
-    let mut output = std::fs::File::create(partial).map_err(|e| e.to_string())?;
     let mut written = 0u64;
     if plan.operations.is_empty() && plan.sha256 == base_hash && base_size == expected_size {
         written = std::io::copy(
             &mut (&mut input).take(expected_size.saturating_add(1)),
-            &mut output,
+            &mut *output,
         )
         .map_err(|e| e.to_string())?;
     } else {
@@ -76,7 +76,7 @@ fn apply(
                     input
                         .seek(SeekFrom::Start(offset))
                         .map_err(|e| e.to_string())?;
-                    let copied = std::io::copy(&mut (&mut input).take(length), &mut output)
+                    let copied = std::io::copy(&mut (&mut input).take(length), &mut *output)
                         .map_err(|e| e.to_string())?;
                     if copied != length {
                         return Err("Cópia local incompleta.".into());
@@ -116,12 +116,11 @@ fn apply(
     Ok(())
 }
 
-pub async fn prepare(item: &Media) -> Result<std::path::PathBuf, String> {
+pub async fn prepare(item: &Media) -> Result<(std::path::PathBuf, std::fs::File), String> {
     let local = local_media(item)
         .and_then(media_path)
         .ok_or("Cópia local indisponível")?;
     let target = media_path(item).ok_or("Identificador inválido")?;
-    let partial = target.with_extension("partial");
     let revision = item.revision.clone().ok_or("Revisão indisponível")?;
     let size = item.size.ok_or("Tamanho indisponível")?;
     let source = local.clone();
@@ -158,11 +157,13 @@ pub async fn prepare(item: &Media) -> Result<std::path::PathBuf, String> {
         }
         compressed.extend_from_slice(&chunk);
     }
+    let (partial, mut guard) = create_media_partial(&target)?;
     let staged = partial.clone();
     let result = tokio::task::spawn_blocking(move || {
         apply(
-            compressed, &local, &staged, &revision, size, &base_hash, base_size,
+            compressed, &local, &staged, &mut guard, &revision, size, &base_hash, base_size,
         )
+        .map(|()| guard)
     })
     .await
     .map_err(|e| e.to_string())
@@ -170,5 +171,5 @@ pub async fn prepare(item: &Media) -> Result<std::path::PathBuf, String> {
     if result.is_err() {
         let _ = tokio::fs::remove_file(&partial).await;
     }
-    result.map(|_| partial)
+    result.map(|guard| (partial, guard))
 }

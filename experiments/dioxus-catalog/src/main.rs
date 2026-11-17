@@ -1213,7 +1213,7 @@ fn local_file_url(path: &std::path::Path) -> Result<String, String> {
     Ok(format!("{root}/{name}"))
 }
 
-fn create_download_partial(
+fn create_media_partial(
     target: &std::path::Path,
 ) -> Result<(std::path::PathBuf, std::fs::File), String> {
     let id = uuid::Uuid::new_v4();
@@ -1238,7 +1238,7 @@ fn create_download_partial(
     result
 }
 
-fn cleanup_download_partials() -> Result<(), String> {
+fn cleanup_media_partials() -> Result<(), String> {
     let directory = data_dir()
         .ok_or("Pasta de dados indisponível")?
         .join("downloads");
@@ -1334,7 +1334,7 @@ async fn download(
             total,
         }));
         let mut last_update = std::time::Instant::now();
-        let (path, file) = create_download_partial(&target)?;
+        let (path, file) = create_media_partial(&target)?;
         partial = Some(path.clone());
         let mut file = tokio::fs::File::from_std(file);
         let mut bytes = 0;
@@ -1782,13 +1782,13 @@ fn App() -> Element {
     let mut notice = use_signal(String::new);
     let mut refresh = use_signal(|| 0u64);
     use_future(move || async move {
-        match tokio::task::spawn_blocking(cleanup_download_partials).await {
+        match tokio::task::spawn_blocking(cleanup_media_partials).await {
             Ok(Ok(())) => (),
             Ok(Err(e)) => client_notice.set(format!(
-                "Não foi possível limpar downloads interrompidos: {e}"
+                "Não foi possível limpar arquivos temporários interrompidos: {e}"
             )),
             Err(e) => client_notice.set(format!(
-                "Não foi possível verificar downloads interrompidos: {e}"
+                "Não foi possível verificar arquivos temporários interrompidos: {e}"
             )),
         }
     });
@@ -2094,7 +2094,7 @@ fn App() -> Element {
                                 client_notice
                                     .set(format!("Atualizando legendas de {}…", item.title));
                                 match subtitle_patch::prepare(&item).await {
-                            Ok(partial) => {
+                            Ok((partial, guard)) => {
                                 let current = library().is_some_and(|data| data.media.iter().any(|current| current.id == item.id && current.server_id == item.server_id && current.revision == item.revision));
                                 if current && download_sync::wanted(&registry(), &item) && local_media(&item).is_some() {
                                     match tokio::fs::rename(&partial, media_path(&item).unwrap()).await {
@@ -2102,6 +2102,7 @@ fn App() -> Element {
                                         Err(e) => { let _ = tokio::fs::remove_file(&partial).await; client_notice.set(format!("Não foi possível salvar as legendas: {e}")); }
                                     }
                                 } else { let _ = tokio::fs::remove_file(&partial).await; }
+                                drop(guard);
                             }
                             Err(e) => client_notice.set(format!("Não foi possível atualizar as legendas de {}; cópia anterior preservada: {e}", item.title)),
                         }
