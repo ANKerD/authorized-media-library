@@ -1889,7 +1889,8 @@ fn App() -> Element {
             .and_then(|p| std::fs::read(p.join("move-draft.json")).ok())
             .and_then(|bytes| serde_json::from_slice::<MoveDraft>(&bytes).ok())
     });
-    let mut trash_selection = use_signal(|| None::<AdminItem>);
+    let mut trash_selection = use_signal(|| None::<Vec<AdminItem>>);
+    let mut selected_server_items = use_signal(std::collections::BTreeSet::<String>::new);
     let mut failed_import_removal = use_signal(|| None::<uuid::Uuid>);
     let mut clear_failed_imports = use_signal(|| false);
     let mut folder_download_removal = use_signal(|| None::<String>);
@@ -2410,6 +2411,9 @@ fn App() -> Element {
                     }
                     match decoded {
                         Ok(value) => {
+                            selected_server_items
+                                .write()
+                                .retain(|path| value.items.iter().any(|item| &item.path == path));
                             server_items.set(value.items);
                             server_items_path.set(Some(selected_path.clone()));
                             server_error.set(String::new());
@@ -2965,9 +2969,10 @@ fn App() -> Element {
                         });
                     }, "Criar pasta" }
                     if !server_error().is_empty() { p { class: "error", "{server_error}" } }
-                    div { class: "breadcrumbs", button { onclick: move |_| navigate_server(".".to_owned(), server_path, server_error, notice), "Biblioteca" } span { "{server_path}" } }
+                    div { class: "breadcrumbs", button { disabled: sending() || trash_selection().is_some(), onclick: move |_| { selected_server_items.write().clear(); navigate_server(".".to_owned(), server_path, server_error, notice); }, "Biblioteca" } span { "{server_path}" } }
                     label { "Pesquisar nesta pasta"
-                        input { r#type: "search", value: "{server_search}", oninput: move |event| {
+                        input { r#type: "search", disabled: sending() || trash_selection().is_some(), value: "{server_search}", oninput: move |event| {
+                            selected_server_items.write().clear();
                             let value = event.value();
                             server_search.set(value.clone());
                             if let Some(path) = data_dir() {
@@ -3006,27 +3011,46 @@ fn App() -> Element {
                             button { disabled: sending(), onclick: move |_| { match remove_move_draft() { Ok(()) => move_draft.set(None), Err(e) => notice.set(format!("Não foi possível descartar o rascunho: {e}")) } }, "Descartar edição" }
                         }
                     }
-                    if let Some(item) = trash_selection() {
+                    if let Some(items) = trash_selection() {
                         div { class: "queue-job", role: "alert",
-                            p { "Mover para a Lixeira: {item.path}?" }
-                            button { disabled: sending(), onclick: move |_| { let path = item.path.clone(); sending.set(true); spawn(async move {
-                                let result = reqwest::Client::new().delete(format!("{}/api/admin/library", admin_base())).json(&serde_json::json!({"path": path})).timeout(std::time::Duration::from_secs(30)).send().await;
+                            p { "Mover {items.len()} item(ns) para a Lixeira?" }
+                            ul { for item in &items { li { "{item.path}" } } }
+                            button { disabled: sending(), onclick: move |_| { let paths: Vec<_> = items.iter().map(|item| item.path.clone()).collect(); sending.set(true); spawn(async move {
+                                let result = reqwest::Client::new().delete(format!("{}/api/admin/library", admin_base())).json(&serde_json::json!({"paths": paths})).timeout(std::time::Duration::from_secs(30)).send().await;
                                 match result {
-                                    Ok(response) if response.status().is_success() => { notice.set("Item movido para a Lixeira.".into()); trash_selection.set(None); refresh += 1; }
-                                    Ok(response) => { let code = response.status(); let detail = response.json::<serde_json::Value>().await.ok().and_then(|v| v.get("detail").and_then(|v| v.as_str()).map(str::to_owned)); notice.set(detail.unwrap_or_else(|| format!("Servidor recusou a operação: {code}"))); }
-                                    Err(e) => notice.set(format!("Não foi possível confirmar a operação: {e}")),
+                                    Ok(response) if response.status().is_success() => {
+                                        match response.json::<serde_json::Value>().await {
+                                            Ok(value) if value.get("paths").and_then(|paths| paths.as_array()).is_some() => { let count = value["paths"].as_array().map_or(0, Vec::len); notice.set(format!("{count} item(ns) movido(s) para a Lixeira.")); trash_selection.set(None); selected_server_items.write().clear(); }
+                                            _ => notice.set("Não foi possível confirmar os itens movidos. Confira a pasta antes de tentar novamente.".into()),
+                                        }
+                                        refresh += 1;
+                                    }
+                                    Ok(response) => { let code = response.status(); let detail = response.json::<serde_json::Value>().await.ok().and_then(|v| v.get("detail").and_then(|v| v.as_str()).map(str::to_owned)); notice.set(detail.unwrap_or_else(|| format!("Servidor recusou a operação: {code}"))); refresh += 1; }
+                                    Err(e) => { notice.set(format!("Não foi possível confirmar a operação; confira a pasta antes de tentar novamente: {e}")); refresh += 1; }
                                 }
                                 sending.set(false);
-                            }); }, "Mover para a Lixeira" }
+                            }); }, "Confirmar envio à Lixeira" }
                             button { disabled: sending(), onclick: move |_| trash_selection.set(None), "Cancelar" }
                         }
                     }
                     if server_items_path().as_deref() != Some(&server_path()) && server_error().is_empty() { p { "Carregando arquivos desta pasta…" } }
                     if server_items_path().as_deref() == Some(&server_path()) && server_error().is_empty() {
+                        if !selected_server_items().is_empty() {
+                            button { disabled: sending() || move_draft().is_some() || trash_selection().is_some(), onclick: move |_| {
+                                let selected = selected_server_items();
+                                let items = server_items().into_iter().filter(|item| selected.contains(&item.path)).collect::<Vec<_>>();
+                                if !items.is_empty() { trash_selection.set(Some(items)); }
+                            }, "Mover selecionados para a Lixeira ({selected_server_items().len()})" }
+                        }
                         if server_items().iter().all(|item| !search_key(&item.name).contains(&admin_query)) { p { if server_search().trim().is_empty() { "Pasta sem itens." } else { "Nenhum item encontrado nesta pasta." } } }
                         for item in server_items().into_iter().filter(|item| search_key(&item.name).contains(&admin_query)) {
                         div { class: "media-row",
-                            if item.kind == "folder" { button { class: "entry", onclick: { let path = item.path.clone(); move |_| navigate_server(path.clone(), server_path, server_error, notice) }, "▸ {item.name}" } }
+                            button { class: "icon-button", aria_label: "Selecionar {item.name}", aria_pressed: "{selected_server_items().contains(&item.path)}", disabled: sending() || trash_selection().is_some(), onclick: { let path = item.path.clone(); move |_| {
+                                if selected_server_items().contains(&path) { selected_server_items.write().remove(&path); }
+                                else if selected_server_items().len() < 1000 { selected_server_items.write().insert(path.clone()); }
+                                else { notice.set("Selecione até 1000 itens por vez.".into()); }
+                            } }, if selected_server_items().contains(&item.path) { "☑" } else { "☐" } }
+                            if item.kind == "folder" { button { class: "entry", disabled: sending() || trash_selection().is_some(), onclick: { let path = item.path.clone(); move |_| { selected_server_items.write().clear(); navigate_server(path.clone(), server_path, server_error, notice); } }, "▸ {item.name}" } }
                             else { span { class: "entry", "{item.name}" } }
                             if item.kind == "folder" {
                                 details { summary { "Classificar {item.name}" }
@@ -3067,7 +3091,7 @@ fn App() -> Element {
                                 if let Err(e) = save_move_draft(&value) { notice.set(format!("Não foi possível guardar o rascunho: {e}")); }
                                 move_draft.set(Some(value));
                             } }, "Organizar {item.name}" }
-                            button { disabled: sending() || trash_selection().is_some() || move_draft().is_some(), onclick: { let item = item.clone(); move |_| trash_selection.set(Some(item.clone())) }, "Lixeira: {item.name}" }
+                            button { disabled: sending() || trash_selection().is_some() || move_draft().is_some(), onclick: { let item = item.clone(); move |_| trash_selection.set(Some(vec![item.clone()])) }, "Lixeira: {item.name}" }
                         }
                         }
                     }
