@@ -475,7 +475,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         return try JSONDecoder().decode([NetworkTV].self, from: data)
     }
 
-    struct NetworkTVStatus: Decodable { let state: String; let position: Double?; let duration: Double? }
+    struct NetworkTVStatus: Decodable { let state: String; let position: Double?; let duration: Double?; let resume_from_stop: Bool? }
 
     func networkTVStatus(_ device: String, item: MediaItem) async throws -> NetworkTVStatus {
         guard let url = endpointURL("/api/tv/status", serverID: item.server_id),
@@ -488,7 +488,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
     func commandTV(_ action: String, device: String, item: MediaItem, position: Double = 0) async throws {
         guard let url = endpointURL("/api/tv", serverID: item.server_id) else { throw URLError(.notConnectedToInternet) }
-        var request = URLRequest(url: url, timeoutInterval: action == "stop" ? 3 : action == "start" ? 240 : 30)
+        var request = URLRequest(url: url, timeoutInterval: action == "stop" ? 3 : action == "start" || action == "play" ? 240 : 30)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: ["device_id": device, "action": action, "media_id": item.id, "position": position])

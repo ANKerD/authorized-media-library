@@ -27,6 +27,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, FiniteFloat
 from async_upnp_client.aiohttp import AiohttpRequester
 from async_upnp_client.client_factory import UpnpFactory
+from async_upnp_client.exceptions import UpnpActionResponseError
 from async_upnp_client.profiles.dlna import DmrDevice
 from async_upnp_client.search import async_search
 from zeroconf import ServiceInfo
@@ -309,6 +310,7 @@ def create_app(settings: Settings) -> FastAPI:
     tv_devices = {}
     tv_clips = {}
     tv_active_clips = {}
+    tv_paused = {}
     tv_clip_dir = tempfile.TemporaryDirectory(prefix="bjorn-tv-")
 
     def owner(owner_id):
@@ -800,7 +802,11 @@ def create_app(settings: Settings) -> FastAPI:
                 return int(match[1]) * 3600 + int(match[2]) * 60 + float(match[3]) if match else None
             offset = tv_active_clips.get(device_id, (None, 0))[1]
             current, duration = seconds(position.get("RelTime")), seconds(position.get("TrackDuration"))
-            return {"state": state["CurrentTransportState"], "position": current + offset if current is not None else None, "duration": duration + offset if duration is not None and duration > 0 else None}
+            paused = tv_paused.get(device_id)
+            if paused and state["CurrentTransportState"] == "STOPPED":
+                return {"state": "STOPPED", "position": paused["position"], "duration": paused["duration"], "resume_from_stop": True}
+            if paused and state["CurrentTransportState"] == "PLAYING": tv_paused.pop(device_id, None)
+            return {"state": state["CurrentTransportState"], "position": current + offset if current is not None else None, "duration": duration + offset if duration is not None and duration > 0 else None, "resume_from_stop": False}
         except Exception as error: raise HTTPException(502, "Não foi possível consultar a reprodução na TV.") from error
 
     @app.api_route("/api/tv/clip/{token}", methods=["GET", "HEAD"])
@@ -872,16 +878,34 @@ def create_app(settings: Settings) -> FastAPI:
                 service = device.profile_device.service("urn:schemas-upnp-org:service:AVTransport:1")
                 for _ in range(20):
                     state = await service.action("GetTransportInfo").async_call(InstanceID=0)
-                    if state.get("CurrentTransportState") == "PLAYING": break
+                    if state.get("CurrentTransportState") == "PLAYING":
+                        tv_paused.pop(command.device_id, None)
+                        break
                     await asyncio.sleep(1)
                 else: raise HTTPException(504, "A TV recebeu o pedido, mas ainda não confirmou a reprodução. Verifique se há uma solicitação na TV.")
                 if command.position >= 1 and token is None:
                     from datetime import timedelta
                     await device.async_seek_rel_time(timedelta(seconds=command.position))
-            elif command.action == "play": await device.async_play()
-            elif command.action == "pause": await device.async_pause()
+            elif command.action == "play":
+                paused = tv_paused.get(command.device_id)
+                if paused:
+                    if paused["media_id"] != command.media_id: raise HTTPException(409, "A mídia selecionada mudou. Escolha a TV novamente.")
+                    return await control_tv(TVCommand(device_id=command.device_id, action="start", media_id=paused["media_id"], position=paused["position"]))
+                await device.async_play()
+            elif command.action == "pause":
+                try:
+                    await device.async_pause()
+                except UpnpActionResponseError as error:
+                    if error.error_code != 701 or not command.media_id: raise
+                    items, _ = await asyncio.to_thread(catalog)
+                    if not any(item["id"] == command.media_id and not item["hidden"] and item["content_type"].startswith("video/") for item in items): raise
+                    current = await tv_status(command.device_id)
+                    if current["state"] != "PLAYING" or current["position"] is None: raise
+                    await device.async_stop()
+                    tv_paused[command.device_id] = {"media_id": command.media_id, "position": current["position"], "duration": current["duration"]}
             elif command.action == "stop":
-                await device.async_stop()
+                if command.device_id not in tv_paused: await device.async_stop()
+                tv_paused.pop(command.device_id, None)
                 previous, _ = tv_active_clips.pop(command.device_id, (None, 0))
                 if previous: tv_clips.pop(previous).unlink(missing_ok=True)
             elif command.action == "seek":

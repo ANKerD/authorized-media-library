@@ -306,6 +306,8 @@ struct ContentView: View {
     @State private var selectedNetworkTV: MediaCache.NetworkTV?
     @State private var networkTVPlaying: Bool?
     @State private var networkTVStatusError = false
+    @State private var networkTVResumeFromStop = false
+    @State private var networkTVCommandPending = false
     @State private var airPlayRouteActive = false
     @State private var resetPlaybackAfterAirPlay = false
     @State private var playbackError: String?
@@ -424,12 +426,17 @@ struct ContentView: View {
             Button("Cancelar", role: .cancel) { }
         } message: { Text("Isso pode consumir uma quantidade significativa do seu plano de dados.") }
         .task(id: selectedNetworkTV?.id) {
-            guard let device = selectedNetworkTV, let item = playingItem else { networkTVPlaying = nil; return }
+            guard let device = selectedNetworkTV, let item = playingItem else {
+                networkTVPlaying = nil; networkTVResumeFromStop = false; networkTVStatusError = false
+                return
+            }
+            networkTVResumeFromStop = false
             while !Task.isCancelled {
                 do {
                     let status = try await cache.networkTVStatus(device.id, item: item)
                     guard !Task.isCancelled else { return }
                     networkTVStatusError = false
+                    networkTVResumeFromStop = status.resume_from_stop == true
                     networkTVPlaying = status.state == "PLAYING" ? true : status.state == "PAUSED_PLAYBACK" || status.state == "STOPPED" ? false : nil
                     if !isScrubbing, let position = status.position { playbackPosition = position }
                     if let duration = status.duration, duration > 0 { playbackDuration = duration }
@@ -1593,6 +1600,8 @@ struct ContentView: View {
                         Image(systemName: "tv").font(.title2)
                         Text(device.name).font(.headline)
                         if networkTVStatusError { Text("Não foi possível consultar a TV.").font(.caption).foregroundStyle(.secondary) }
+                        else if networkTVCommandPending { ProgressView("Enviando comando à TV…").controlSize(.small) }
+                        else if networkTVResumeFromStop { Text("TV parada. Ao retomar, o vídeo será preparado novamente.").font(.caption).foregroundStyle(.secondary) }
                     }
                     .foregroundStyle(.white)
                 }
@@ -1623,7 +1632,7 @@ struct ContentView: View {
                         Image(systemName: isPlaying ? "pause.fill" : "play.fill").frame(width: 36, height: 44)
                     }
                     .accessibilityLabel(isPlaying ? "Pausar" : "Reproduzir")
-                    .disabled(selectedNetworkTV != nil && networkTVPlaying == nil)
+                    .disabled(selectedNetworkTV != nil && (networkTVPlaying == nil || networkTVCommandPending))
                     Button { showsDesktopVolume.toggle() } label: {
                         Image(systemName: desktopMuted || desktopVolume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
                             .frame(width: 36, height: 44)
@@ -2377,8 +2386,10 @@ struct ContentView: View {
     private func togglePlayback() {
         guard let player else { return }
         if let device = selectedNetworkTV, let item = playingItem {
-            guard let playing = networkTVPlaying else { return }
+            guard let playing = networkTVPlaying, !networkTVCommandPending else { return }
+            networkTVCommandPending = true
             Task {
+                defer { networkTVCommandPending = false }
                 do { try await cache.commandTV(playing ? "pause" : "play", device: device.id, item: item); networkTVPlaying = !playing }
                 catch { playbackError = error.localizedDescription }
             }
