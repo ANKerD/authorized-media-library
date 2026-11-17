@@ -1,5 +1,20 @@
 # Comparação exploratória: busca
 
+## Download de lote com rede simulada
+
+**Resultado limitado: não houve diferença mensurável neste cenário dominado pela fonte.** Em 17/11/2026, foram feitas cinco rodadas independentes por cliente no mesmo Mac de dez núcleos lógicos. A cópia Swift Release é a descrita em [CPU na reprodução com a base atualizada](#cpu-na-reprodução-com-a-base-atualizada); a POC Release usa o commit `ad430ba`. As cópias usaram dados e identificadores separados dos aplicativos instalados. A sequência foi Swift–POC, Swift–POC, POC–Swift, Swift–POC e POC–Swift.
+
+A [fixture HTTP](benchmarks/batch_fixture.py) escutou somente em `127.0.0.1:18081` e forneceu oito arquivos sintéticos de 1 MiB. Cada resposta aguardou 50 ms entre blocos de 32 KiB, simulando uma fonte limitada por transferência. Em cada rodada, o lote foi solicitado pela interface; no Swift foi escolhida a opção de aguardar Wi-Fi. O relógio da fixture mediu da chegada da primeira requisição de arquivo até o envio do último byte do lote. Esse intervalo não inclui a interação inicial nem comprova quando a UI informou a conclusão ou quando o último arquivo foi persistido.
+
+| Cliente | Mediana | Faixa | Rodadas |
+| --- | ---: | ---: | ---: |
+| SwiftUI | 3.366,46 ms | 3.322,58–3.391,39 ms | 5 |
+| Dioxus | 3.335,51 ms | 3.328,85–3.365,46 ms | 5 |
+
+Cada rodada teve oito requisições distintas, 8.388.608 bytes enviados e pico de seis requisições simultâneas; os oito arquivos finais de cada rodada tinham o tamanho esperado e conteúdo uniforme. A correspondência exata entre nome e conteúdo foi verificada nos cinco lotes Dioxus e no último lote Swift; os arquivos Swift das rodadas anteriores foram removidos ao preparar as rodadas seguintes. Os registros resumidos estão em [batch-download.tsv](benchmarks/batch-download.tsv). A fixture não registra erros dos endpoints auxiliares; a POC não tinha servidor administrativo nesse ensaio.
+
+O atraso configurado impõe ao menos 1,55 s por arquivo e aproximadamente 3,10 s para duas ondas, antes do trabalho de rede e da fila. As faixas das medições se sobrepõem, e o limitador observado é a própria fonte simulada. A carga média de um minuto foi 4,04 antes e 2,46 depois, com outros aplicativos ativos. O ensaio não mede uma rede real, CPU, energia nem latência da interface; também não substitui a verificação das diferenças funcionais entre os clientes.
+
 Resultado geral: **inconclusivo**. As medições ainda não demonstram ganho de desempenho do Dioxus. As primeiras observações usaram uma cópia SwiftUI baseada no Bjorn 0.2.18 e antecederam a limitação de itens renderizados na POC; medições posteriores, descritas separadamente, usaram o SwiftUI 0.2.25. A branch foi depois atualizada com o Bjorn 0.2.26, sem repetir essas medições; as builds, cargas e limitações específicas constam em cada seção.
 
 Em 17/11/2026, no mesmo Mac, foram usadas builds Release dos dois clientes e um servidor Bjorn temporário com 353 mídias locais. Para isolar a instância SwiftUI da instalação em uso, a cópia foi compilada com identificador e sessões de download próprios, descoberta Bonjour desligada e endereço do servidor de teste; sincronização automática de downloads foi desligada. A cópia SwiftUI ainda apontava para o diretório padrão de arquivos baixados, embora usasse metadados e identificador próprios; isso limita a garantia de isolamento e foi corrigido na preparação da próxima cópia. O Dioxus usou outro diretório de dados e o mesmo servidor. A biblioteca temporária continha principalmente PDFs pequenos, portanto não representa reprodução, miniaturas ou downloads reais.

@@ -1,0 +1,11 @@
+ordem	cliente	amostra	inicio_ao_fim_ms	pedidos	arquivos_distintos	bytes_enviados	pico_simultaneo	arquivos_tamanho_conteudo_uniforme
+1	swift	1	3322.58	8	8	8388608	6	8
+2	poc	1	3328.85	8	8	8388608	6	8
+3	swift	2	3367.10	8	8	8388608	6	8
+4	poc	2	3365.46	8	8	8388608	6	8
+5	poc	3	3335.51	8	8	8388608	6	8
+6	swift	3	3391.39	8	8	8388608	6	8
+7	swift	4	3336.84	8	8	8388608	6	8
+8	poc	4	3351.09	8	8	8388608	6	8
+9	poc	5	3333.45	8	8	8388608	6	8
+10	swift	5	3366.46	8	8	8388608	6	8
