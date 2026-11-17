@@ -913,6 +913,12 @@ fn App() -> Element {
                                 strong { if job.title.is_empty() { "Playlist" } else { "{job.title}" } }
                                 p { "Estado: {queue_state(&job.state)}" }
                                 if !job.error.is_empty() { p { class: "error", "{job.error}" } }
+                                if state.network_paused && ["listing", "failed"].contains(&job.state.as_str()) {
+                                    button { disabled: sending(), onclick: move |_| { let id = job.id; sending.set(true); spawn(async move {
+                                        notice.set(match queue_action(&format!("playlist-queue/{id}/inspect"), Some(serde_json::json!({"allow_metered": true}))).await { Ok(()) => "Consulta autorizada em rede limitada.".into(), Err(e) => e });
+                                        sending.set(false); refresh += 1;
+                                    }); }, "Consultar playlist em rede limitada" }
+                                }
                                 if job.state == "paused" {
                                     button { disabled: sending(), onclick: move |_| { let id = job.id; sending.set(true); spawn(async move {
                                         notice.set(match queue_action(&format!("playlist-queue/{id}/resume"), None).await { Ok(()) => "Retomada solicitada.".into(), Err(e) => e });
@@ -924,6 +930,12 @@ fn App() -> Element {
                                         span { "{item.index}. {item.title} · {queue_state(&item.state)}" }
                                         if item.state == "downloading" { span { " · {item.progress:.0}%" } }
                                         if !item.error.is_empty() { p { class: "error", "{item.error}" } }
+                                        if item.retryable == 1 && ["queued", "failed"].contains(&item.state.as_str()) && (state.network_paused || job.state == "paused") {
+                                            button { disabled: sending(), onclick: move |_| { let id = job.id; let index = item.index; sending.set(true); spawn(async move {
+                                                notice.set(match queue_action(&format!("playlist-queue/{id}/{index}/download"), Some(serde_json::json!({"allow_metered": true}))).await { Ok(()) => "Download autorizado, inclusive em rede limitada.".into(), Err(e) => e });
+                                                sending.set(false); refresh += 1;
+                                            }); }, "Baixar este item, inclusive em rede limitada" }
+                                        }
                                         if item.state == "failed" && item.retryable == 1 && !state.network_paused {
                                             button { disabled: sending(), onclick: move |_| { let id = job.id; let index = item.index; sending.set(true); spawn(async move {
                                                 notice.set(match queue_action(&format!("playlist-queue/{id}/{index}/download"), Some(serde_json::json!({"allow_metered": false}))).await { Ok(()) => "Item reenfileirado.".into(), Err(e) => e });
@@ -946,6 +958,10 @@ fn App() -> Element {
                             }
                         }
                     }
+                    button { disabled: sending(), onclick: move |_| { sending.set(true); spawn(async move {
+                        notice.set(match queue_action("queue/dismiss-completed", None).await { Ok(()) => "Solicitação de limpeza da fila processada.".into(), Err(e) => e });
+                        sending.set(false); refresh += 1;
+                    }); }, "Remover concluídos da fila" }
                     button { onclick: move |_| refresh += 1, "Atualizar estado" }
                     button { onclick: move |_| { spawn(async move {
                         match reqwest::Client::new().post(format!("{}/api/admin/playlist-queue/retry-failed", admin_base())).send().await {
