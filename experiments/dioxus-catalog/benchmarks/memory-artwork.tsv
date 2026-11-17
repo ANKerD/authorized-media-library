@@ -1,0 +1,11 @@
+par	cliente	principal	gpu	rede	conteudo	unidades
+1	SwiftUI	72	-	-	-	MB
+1	Dioxus	26	12	5745	47	MB,MB,KB,MB
+2	SwiftUI	70	-	-	-	MB
+2	Dioxus	25	12	5713	47	MB,MB,KB,MB
+3	SwiftUI	69	-	-	-	MB
+3	Dioxus	26	12	5729	47	MB,MB,KB,MB
+4	SwiftUI	69	-	-	-	MB
+4	Dioxus	24	14	6961	47	MB,MB,KB,MB
+5	SwiftUI	68	-	-	-	MB
+5	Dioxus	24	11	7041	48	MB,MB,KB,MB

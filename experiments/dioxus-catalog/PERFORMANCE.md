@@ -127,3 +127,18 @@ A mediana nos primeiros cinco pares foi 232,3 ms no SwiftUI e 124,3 ms no Dioxus
 Uma rodada anterior foi descartada antes desta medição porque a instrumentação pausava o SwiftUI ao primeiro estado `.playing`, antes de confirmar o avanço do vídeo. Nessa rodada também houve um tempo limite da automação e uma amostra que podia ter sido pré-carregada; seus números não foram misturados aos dez pares acima.
 
 **Resultado: nenhuma diferença de velocidade demonstrada neste cenário.** As faixas se sobrepõem, o sentido da diferença muda entre as metades e os pontos de observação não são equivalentes ao primeiro quadro visível. O arquivo é muito pequeno e os caches estavam aquecidos; os resultados não estabelecem desempenho com vídeos reais maiores, rede remota, rolagem ou consumo de energia.
+
+## Memória com miniaturas de vídeo
+
+Em 17/11/2026, foram comparadas cinco aberturas independentes, alternando os clientes no mesmo Mac. A cópia Release do SwiftUI foi compilada a partir da versão 0.2.25, com identificador, cache e sessões próprios, descoberta Bonjour desativada e endereço de teste; a POC Release foi compilada no commit `c208c36`. Ambas usaram o mesmo servidor de mídia isolado na porta 18081, com 54 cópias de um MP4 sintético silencioso de 26.478 bytes. As miniaturas já estavam geradas no servidor. Antes de cada leitura, a árvore de acessibilidade confirmou `Benchmark Video 00`, e aguardaram-se cinco segundos. As duas primeiras aberturas SwiftUI foram iniciadas pela ferramenta de acessibilidade e as outras três pelo executável; a POC foi iniciada pelo executável. Os tempos totais desde a abertura até a leitura não foram idênticos.
+
+Os registros do servidor confirmaram respostas HTTP 200 para miniaturas solicitadas pelos dois clientes. O trecho de log examinado continha 84 respostas para o SwiftUI e 95 para a POC, incluindo possíveis pedidos adjacentes às medições; não foi mantida contagem por abertura. Não houve erro HTTP de miniatura nesse trecho. As janelas tinham tamanhos diferentes e os clientes apresentam quantidades diferentes de linhas e funcionalidades. A POC começa com 30 entradas e usa carregamento preguiçoso das imagens; a lista SwiftUI usa sua própria renderização.
+
+| Cliente | Footprint observado por abertura | Mediana | Faixa |
+| --- | --- | ---: | ---: |
+| SwiftUI, processo principal | 72, 70, 69, 69, 68 MB | 69 MB | 68–72 MB |
+| Dioxus, principal e três processos WebKit somados | 90,6, 89,6, 90,6, 91,8, 89,9 MB | 90,6 MB | 89,6–91,8 MB |
+
+As somas são aproximadas: o `footprint` forneceu valores arredondados em MB para três processos e em KB para o processo de rede, convertidos aqui dividindo por 1.024. Os registros originais por processo estão em [memory-artwork.tsv](benchmarks/memory-artwork.tsv). O processo de conteúdo WebKit respondeu por 47–48 MB; GPU, por 11–14 MB; rede, por aproximadamente 5,6–6,9 MB; e o principal da POC, por 24–26 MB. Os três processos WebKit observados desapareceram ao encerrar a POC. A carga média de um minuto variou aproximadamente de 1,7 a 1,5 em dez núcleos, com outros aplicativos ativos.
+
+**Resultado limitado:** nesta amostra, a soma dos footprints da POC foi maior. Somar processos pode contar regiões compartilhadas mais de uma vez, e a diferença de janela, renderização, recursos e tempo decorrido impede interpretar esses valores como memória exclusiva ou generalizar para cargas equivalentes. O vídeo e as imagens são muito pequenos e repetidos. A origem interna da memória não foi perfilada, e esta medição não informa tempo de resposta, rolagem, reprodução ou energia.

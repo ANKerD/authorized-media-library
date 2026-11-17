@@ -30,4 +30,4 @@ Os dados da POC ficam em `~/Library/Application Support/Bjorn Dioxus POC/` e sã
 
 ## Desempenho
 
-A comparação exploratória de busca é inconclusiva e está registrada em [PERFORMANCE.md](PERFORMANCE.md). Ainda faltam equivalência funcional e medições de outros fluxos.
+As medições exploratórias de busca, reprodução e memória estão em [PERFORMANCE.md](PERFORMANCE.md). Elas não demonstram que a POC seja mais rápida; ainda faltam equivalência funcional e medições de outros fluxos.
