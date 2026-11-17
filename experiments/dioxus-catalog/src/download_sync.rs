@@ -12,6 +12,8 @@ pub struct Registry {
     initialized: BTreeSet<String>,
     #[serde(default)]
     removed: BTreeMap<String, BTreeSet<String>>,
+    #[serde(default)]
+    priority: Option<(String, String)>,
 }
 
 fn save(value: &Registry) -> Result<(), String> {
@@ -36,6 +38,7 @@ pub fn load() -> Result<Registry, String> {
                 pending: BTreeSet::new(),
                 initialized: BTreeSet::new(),
                 removed: BTreeMap::new(),
+                priority: None,
             };
             save(&value)?;
             Ok(value)
@@ -50,6 +53,38 @@ pub fn wanted(state: &Result<Registry, String>, item: &Media) -> bool {
         .ok()
         .and_then(|v| v.owners.get(&item.server_id))
         .is_some_and(|ids| ids.contains(&item.id))
+}
+
+pub fn is_priority(state: &Result<Registry, String>, item: &Media) -> bool {
+    state
+        .as_ref()
+        .ok()
+        .and_then(|value| value.priority.as_ref())
+        .is_some_and(|(owner, id)| owner == &item.server_id && id == &item.id)
+}
+
+pub fn prioritize(mut state: Signal<Result<Registry, String>>, item: &Media) -> Result<(), String> {
+    let mut next = state()?;
+    if !wanted(&Ok(next.clone()), item) {
+        return Err("O download não está mais pendente.".into());
+    }
+    next.priority = Some((item.server_id.clone(), item.id.clone()));
+    save(&next)?;
+    state.set(Ok(next));
+    Ok(())
+}
+
+pub fn clear_priority(
+    mut state: Signal<Result<Registry, String>>,
+    item: &Media,
+) -> Result<(), String> {
+    let mut next = state()?;
+    if is_priority(&Ok(next.clone()), item) {
+        next.priority = None;
+        save(&next)?;
+        state.set(Ok(next));
+    }
+    Ok(())
 }
 
 pub fn change(
@@ -80,6 +115,15 @@ pub fn change_many(
             let erased = ids.remove(&item.id);
             removed.insert(item.id.clone()) || erased
         };
+        if !add
+            && next
+                .priority
+                .as_ref()
+                .is_some_and(|(owner, id)| owner == &item.server_id && id == &item.id)
+        {
+            next.priority = None;
+            changed = true;
+        }
         if updated {
             next.pending.insert(item.server_id.clone());
             changed = true;

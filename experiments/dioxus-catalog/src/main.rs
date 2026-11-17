@@ -1917,6 +1917,7 @@ fn App() -> Element {
                             .filter(|item| {
                                 download_sync::wanted(&desired, item)
                                     && !item.missing_from_server
+                                    && media_base_for(&item.server_id).is_ok()
                                     && !media_path(item).is_some_and(|p| p.is_file())
                                     && local_media(item).is_none()
                                     && item
@@ -1925,10 +1926,17 @@ fn App() -> Element {
                                         .is_none_or(|state| state == "ready")
                             })
                             .collect();
-                        let index = last_attempted
-                            .as_ref()
-                            .and_then(|id| candidates.iter().position(|item| &item.id == id))
-                            .map(|index| (index + 1) % candidates.len())
+                        let index = candidates
+                            .iter()
+                            .position(|item| download_sync::is_priority(&desired, item))
+                            .or_else(|| {
+                                last_attempted
+                                    .as_ref()
+                                    .and_then(|id| {
+                                        candidates.iter().position(|item| &item.id == id)
+                                    })
+                                    .map(|index| (index + 1) % candidates.len())
+                            })
                             .unwrap_or(0);
                         if let Some(item) = candidates.get(index).cloned() {
                             last_attempted = Some(item.id.clone());
@@ -1937,16 +1945,19 @@ fn App() -> Element {
                                 received: 0,
                                 total: item.size,
                             }));
-                            if run_requested_download(
+                            let completed = run_requested_download(
                                 item.clone(),
                                 registry,
                                 downloading,
                                 downloads_version,
                                 client_notice,
                             )
-                            .await
-                                || !download_sync::wanted(&registry(), &item)
-                            {
+                            .await;
+                            if let Err(e) = download_sync::clear_priority(registry, &item) {
+                                client_notice
+                                    .set(format!("Não foi possível atualizar a prioridade: {e}"));
+                            }
+                            if completed || !download_sync::wanted(&registry(), &item) {
                                 continue;
                             }
                         }
@@ -2040,7 +2051,9 @@ fn App() -> Element {
             }
         }
     });
+    let catalog_download_wakeup = download_wakeup.clone();
     use_resource(move || {
+        let wakeup = catalog_download_wakeup.clone();
         let _ = refresh();
         let selected_path = server_path();
         let found = discovered();
@@ -2134,6 +2147,7 @@ fn App() -> Element {
                 }
             }
             library.set(data.map(std::sync::Arc::new));
+            wakeup.notify_one();
             error.set(if failures.is_empty() { String::new() } else { format!("Não foi possível atualizar todas as bibliotecas; os dados salvos podem estar desatualizados: {}", failures.join("; ")) });
             match fetch::<Status>(format!("{}/api/admin/status", admin_base())).await {
                 Ok(data) => {
@@ -2778,6 +2792,12 @@ fn App() -> Element {
                                     else if item.processing_state.as_deref() == Some("processing") { span { "Em preparo" } }
                                     else if item.processing_state.as_deref().is_some_and(|state| state != "ready") { span { "Aguardando preparo" } }
                                     else { span { "Aguardando download" } }
+                                    if downloading().as_ref().is_none_or(|transfer| transfer.id != item.id) && download_sync::wanted(&registry(), &item) {
+                                        if download_sync::is_priority(&registry(), &item) { span { "Prioridade solicitada" } }
+                                        else { button { aria_label: action_label("Priorizar download de", &item.title, &item.server_id, &server_names), onclick: { let item = item.clone(); let wakeup = download_wakeup.clone(); move |_| {
+                                            client_notice.set(match download_sync::prioritize(registry, &item) { Ok(()) => { wakeup.notify_one(); "Prioridade solicitada; o download ativo continuará.".into() }, Err(e) => e });
+                                        } }, "Priorizar" } }
+                                    }
                                     button { disabled: !download_sync::wanted(&registry(), &item), aria_label: action_label("Cancelar download de", &item.title, &item.server_id, &server_names), onclick: { let item = item.clone(); let wakeup = download_wakeup.clone(); move |_| {
                                         client_notice.set(match download_sync::change(registry, &item, false) { Ok(()) => { wakeup.notify_one(); "Cancelamento solicitado.".into() }, Err(e) => e });
                                     } }, "Cancelar" }
