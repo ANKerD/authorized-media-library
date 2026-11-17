@@ -1,4 +1,4 @@
-use crate::{data_dir, media_base_for, media_path, write_private, Media};
+use crate::{data_dir, local_media, media_base_for, write_private, Media};
 use dioxus::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -120,7 +120,7 @@ pub async fn flush(mut state: Signal<Result<Registry, String>>, items: &[Media])
                     .owners
                     .get(&item.server_id)
                     .is_some_and(|ids| ids.contains(&item.id))
-                && media_path(item).is_some_and(|path| path.is_file())
+                && local_media(item).is_some()
         })
         .cloned()
         .collect();

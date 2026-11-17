@@ -153,8 +153,12 @@ fn cached_catalogs() -> std::collections::BTreeMap<String, Library> {
 }
 
 fn retain_local_missing<'a>(current: &mut Library, previous: impl Iterator<Item = &'a Library>) {
-    let mut media_ids: std::collections::HashSet<_> =
-        current.media.iter().map(|item| item.id.clone()).collect();
+    let mut media_ids: std::collections::HashMap<_, _> = current
+        .media
+        .iter()
+        .enumerate()
+        .map(|(index, item)| (item.id.clone(), index))
+        .collect();
     let mut folder_ids: std::collections::HashSet<_> = current
         .folders
         .iter()
@@ -163,11 +167,23 @@ fn retain_local_missing<'a>(current: &mut Library, previous: impl Iterator<Item 
     for old in previous.filter(|old| old.server_id == current.server_id) {
         let mut folders = None;
         for item in &old.media {
-            if media_ids.contains(&item.id) || !media_path(item).is_some_and(|path| path.is_file())
-            {
+            if let Some(&index) = media_ids.get(&item.id) {
+                let now = &mut current.media[index];
+                if now.local_copy.is_none() && !media_path(now).is_some_and(|path| path.is_file()) {
+                    if let Some(saved) = local_media(item) {
+                        if saved.revision != now.revision {
+                            let mut saved = saved.clone();
+                            saved.local_copy = None;
+                            now.local_copy = Some(Box::new(saved));
+                        }
+                    }
+                }
                 continue;
             }
-            media_ids.insert(item.id.clone());
+            if local_media(item).is_none() {
+                continue;
+            }
+            media_ids.insert(item.id.clone(), current.media.len());
             let mut item = item.clone();
             let folders: &std::collections::HashMap<_, _> = folders.get_or_insert_with(|| {
                 old.folders
@@ -239,9 +255,7 @@ fn combine_catalogs(
             let available: Vec<_> = data
                 .media
                 .iter()
-                .filter(|item| {
-                    !item.missing_from_server || media_path(item).is_some_and(|path| path.is_file())
-                })
+                .filter(|item| !item.missing_from_server || local_media(item).is_some())
                 .collect();
             let mut needed = std::collections::HashSet::new();
             if available.iter().any(|item| item.missing_from_server) {
@@ -330,6 +344,8 @@ struct Media {
     content_type: String,
     #[serde(default)]
     missing_from_server: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    local_copy: Option<Box<Media>>,
     #[serde(default)]
     thumbnail_id: Option<String>,
     #[serde(default)]
@@ -423,11 +439,14 @@ fn cached_thumbnail(item: &Media) -> Option<std::path::PathBuf> {
 }
 
 fn thumbnail_url(item: &Media, generation: u64) -> Option<String> {
-    if media_path(item).is_some_and(|path| path.is_file()) {
-        if let Some(path) = cached_thumbnail(item) {
+    if let Some(local) = local_media(item) {
+        if let Some(path) = cached_thumbnail(local) {
             if let Ok(url) = local_file_url(&path) {
                 return Some(url);
             }
+        }
+        if local.revision != item.revision {
+            return None;
         }
     }
     online_thumbnail_url(item, generation)
@@ -499,37 +518,59 @@ async fn cache_thumbnail(item: &Media) -> Result<bool, String> {
     Ok(true)
 }
 
-fn remove_cached_thumbnail(item: &Media) -> Result<(), String> {
-    let Some(path) = media_path(item) else {
-        return Ok(());
-    };
-    let prefix = format!(
-        "{}.art-",
-        path.file_stem()
-            .and_then(|value| value.to_str())
-            .ok_or("Nome de arquivo inválido")?
-    );
-    let entries = match std::fs::read_dir(path.parent().ok_or("Pasta de dados indisponível")?) {
+fn remove_download_files(item: &Media) -> Result<(), String> {
+    if item.id.is_empty() || !item.id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("Identificador de mídia inválido.".into());
+    }
+    let directory = data_dir()
+        .ok_or("Pasta de dados indisponível")?
+        .join("downloads");
+    let entries = match std::fs::read_dir(directory) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e.to_string()),
     };
+    let prefix = format!("{}-", item.id);
     for entry in entries {
         let path = entry.map_err(|e| e.to_string())?.path();
-        if path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.starts_with(&prefix))
-            && path
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .is_some_and(|ext| ["jpg", "png", "gif", "webp"].contains(&ext))
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let Some(rest) = name.strip_prefix(&prefix) else {
+            continue;
+        };
+        let Some((revision, suffix)) = rest.split_once('.') else {
+            continue;
+        };
+        if revision.is_empty()
+            || !revision
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || byte == b'-')
         {
-            match std::fs::remove_file(path) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e.to_string()),
-            }
+            continue;
+        }
+        let artwork = suffix.strip_prefix("art-").is_some_and(|name| {
+            name.rsplit_once('.').is_some_and(|(identity, ext)| {
+                !identity.is_empty()
+                    && identity
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+                    && ["jpg", "png", "gif", "webp"].contains(&ext)
+            })
+        });
+        if !artwork
+            && ![
+                "mp4", "mp3", "m4a", "wav", "mov", "mkv", "pdf", "epub", "cbz", "cbr", "txt",
+                "srt", "media",
+            ]
+            .contains(&suffix)
+        {
+            continue;
+        }
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.to_string()),
         }
     }
     Ok(())
@@ -1032,11 +1073,31 @@ fn media_path(item: &Media) -> Option<std::path::PathBuf> {
     })
 }
 
-fn offline_url(item: &Media) -> Result<Option<String>, String> {
-    media_path(item)
-        .filter(|path| path.is_file())
-        .map(|path| local_file_url(&path))
-        .transpose()
+fn local_media(item: &Media) -> Option<&Media> {
+    if media_path(item).is_some_and(|path| path.is_file()) {
+        Some(item)
+    } else {
+        item.local_copy
+            .as_deref()
+            .filter(|saved| media_path(saved).is_some_and(|path| path.is_file()))
+    }
+}
+
+fn offline_url(item: &Media) -> Result<Option<(Media, String)>, String> {
+    let Some(local) = local_media(item) else {
+        return Ok(None);
+    };
+    let path = media_path(local).ok_or("Identificador inválido")?;
+    let mut playback = item.clone();
+    playback.revision = local.revision.clone();
+    playback.content_type = local.content_type.clone();
+    playback.size = local.size;
+    playback.processing_state = local.processing_state.clone();
+    playback.thumbnail_id = local.thumbnail_id.clone();
+    playback.thumbnail_revision = local.thumbnail_revision.clone();
+    playback.visual_languages = local.visual_languages.clone();
+    playback.local_copy = None;
+    Ok(Some((playback, local_file_url(&path)?)))
 }
 
 fn local_file_url(path: &std::path::Path) -> Result<String, String> {
@@ -1324,10 +1385,13 @@ fn start_playback(
     mut notice: Signal<String>,
     progress_version: Signal<u64>,
 ) {
-    let source = match offline_url(&item) {
-        Ok(Some(source)) => source,
+    let (item, source) = match offline_url(&item) {
+        Ok(Some(local)) => local,
         Ok(None) => match media_base_for(&item.server_id) {
-            Ok(base) => format!("{base}/api/media/{}", item.id),
+            Ok(base) => {
+                let source = format!("{base}/api/media/{}", item.id);
+                (item, source)
+            }
             Err(e) => {
                 notice.set(e);
                 return;
@@ -1742,6 +1806,7 @@ fn App() -> Element {
                     .into_iter()
                     .filter(|item| {
                         download_sync::wanted(&desired, item)
+                            && !item.missing_from_server
                             && !media_path(item).is_some_and(|p| p.is_file())
                             && item
                                 .processing_state
@@ -1832,6 +1897,7 @@ fn App() -> Element {
                     Ok(mut data) => {
                         for item in &mut data.media {
                             item.missing_from_server = false;
+                            item.local_copy = None;
                         }
                         for folder in &mut data.folders {
                             folder.missing_from_server = false;
@@ -1881,7 +1947,11 @@ fn App() -> Element {
                     .as_ref()
                     .into_iter()
                     .flat_map(|library| library.media.iter())
-                    .find(|item| item.id == current.id && item.server_id == current.server_id)
+                    .find(|item| {
+                        item.id == current.id
+                            && item.server_id == current.server_id
+                            && item.revision == current.revision
+                    })
                 {
                     if updated.visual_languages != current.visual_languages {
                         current.visual_languages = updated.visual_languages.clone();
@@ -1929,7 +1999,14 @@ fn App() -> Element {
             .unwrap_or_default()
             .media
             .iter()
-            .filter(|item| item.content_type.starts_with("video/"))
+            .filter(|item| {
+                let effective = if item.local_copy.is_some() {
+                    local_media(item).unwrap_or(item)
+                } else {
+                    item
+                };
+                effective.content_type.starts_with("video/")
+            })
             .cloned()
             .filter_map(|item| {
                 let saved = read_progress(&item)?;
@@ -1940,7 +2017,7 @@ fn App() -> Element {
                         .processing_state
                         .as_deref()
                         .is_none_or(|state| state == "ready")
-                        || media_path(&item).is_some_and(|path| path.is_file()))
+                        || local_media(&item).is_some())
                 {
                     Some((item, saved.seconds / duration))
                 } else {
@@ -1960,16 +2037,22 @@ fn App() -> Element {
         data.media
             .iter()
             .filter(|item| {
-                item.server_id == current.server_id
-                    && item.folder_id == current.folder_id
-                    && (item.content_type.starts_with("audio/")
-                        || item.content_type.starts_with("video/"))
-                    && media_kind(item, &data.folders) == kind
+                if item.server_id != current.server_id || item.folder_id != current.folder_id {
+                    return false;
+                }
+                let effective = if item.local_copy.is_some() {
+                    local_media(item).unwrap_or(item)
+                } else {
+                    item
+                };
+                (effective.content_type.starts_with("audio/")
+                    || effective.content_type.starts_with("video/"))
+                    && media_kind(effective, &data.folders) == kind
                     && (item
                         .processing_state
                         .as_deref()
                         .is_none_or(|state| state == "ready")
-                        || media_path(item).is_some_and(|path| path.is_file()))
+                        || local_media(item).is_some())
             })
             .cloned()
             .collect::<Vec<_>>()
@@ -2007,6 +2090,11 @@ fn App() -> Element {
         .media
         .iter()
         .filter(|m| {
+            let effective = if m.local_copy.is_some() {
+                local_media(m).unwrap_or(m)
+            } else {
+                m
+            };
             (if selected_filter == "Downloads" {
                 query.is_empty()
                     || m.search_title.contains(&query)
@@ -2016,9 +2104,9 @@ fn App() -> Element {
             } else {
                 m.search_title.contains(&query) || m.search_sort_key.contains(&query)
             }) && (selected_filter == "Todos"
-                || (selected_filter == "Vídeos" && m.content_type.starts_with("video/"))
-                || (selected_filter == "Áudios" && m.content_type.starts_with("audio/"))
-                || (selected_filter == "Downloads" && media_path(m).is_some_and(|p| p.is_file())))
+                || (selected_filter == "Vídeos" && effective.content_type.starts_with("video/"))
+                || (selected_filter == "Áudios" && effective.content_type.starts_with("audio/"))
+                || (selected_filter == "Downloads" && local_media(m).is_some()))
         })
         .cloned()
         .collect();
@@ -2528,12 +2616,13 @@ fn App() -> Element {
                         }
                         for item in media.into_iter().take(media_limit) {
                             div { key: "{item.id}", class: "media-row",
-                                button { class: "entry", disabled: item.processing_state.as_deref().is_some_and(|state| state != "ready") && !media_path(&item).is_some_and(|p| p.is_file()), onclick: { let item = item.clone(); move |_| {
-                                    if item.content_type.starts_with("video/") || item.content_type.starts_with("audio/") { start_playback(item.clone(), player, player_epoch, active_player_epoch, visual_language, syncing, client_notice, progress_version); }
+                                button { class: "entry", disabled: item.processing_state.as_deref().is_some_and(|state| state != "ready") && local_media(&item).is_none(), onclick: { let item = item.clone(); move |_| {
+                                    let content_type = local_media(&item).unwrap_or(&item).content_type.clone();
+                                    if content_type.starts_with("video/") || content_type.starts_with("audio/") { start_playback(item.clone(), player, player_epoch, active_player_epoch, visual_language, syncing, client_notice, progress_version); }
                                     else {
-                                        let local = media_path(&item).filter(|path| path.is_file());
+                                        let local = local_media(&item).and_then(media_path);
                                         let target = if let Some(path) = local {
-                                            let ext = media_extension(&item.content_type);
+                                            let ext = media_extension(&content_type);
                                             if path.extension().is_some_and(|value| value == "media") && ext != "media" {
                                                 let target = path.with_extension(ext);
                                                 match std::fs::hard_link(&path, &target) {
@@ -2549,6 +2638,7 @@ fn App() -> Element {
                                     span { class: "entry-title", "{item.title}" }
                                     if server_names.len() > 1 { if let Some(name) = server_names.get(&item.server_id) { small { class: "media-status", "{name}" } } }
                                     if item.missing_from_server { small { class: "media-status", "Não constava no último catálogo recebido" } }
+                                    else if local_media(&item).is_some_and(|local| local.revision != item.revision) { small { class: "media-status", "Cópia local anterior" } }
                                     if let Some(state) = item.processing_state.as_deref().filter(|state| *state != "ready") {
                                         small { class: "media-status", match state { "pending" => "Aguardando preparo", "processing" => "Em preparo", "failed" => "Falha no preparo", _ => "Estado de preparo não reconhecido" } }
                                     }
@@ -2560,13 +2650,13 @@ fn App() -> Element {
                                             progress { max: "100", value: "{((transfer.received as u128 * 100) / total as u128).min(100)}", aria_label: "Download de {item.title}" }
                                         }
                                     } else { span { class: "transfer-progress", "{transfer.received} bytes recebidos" } }
-                                } else if download_sync::wanted(&registry(), &item) && !media_path(&item).is_some_and(|path| path.is_file()) {
+                                } else if !item.missing_from_server && download_sync::wanted(&registry(), &item) && !media_path(&item).is_some_and(|path| path.is_file()) {
                                     span { class: "transfer-progress", "Na fila" }
                                 }
-                                if let Some(file) = media_path(&item).filter(|p| p.is_file()) {
+                                if local_media(&item).is_some() {
                                     button { class: "icon-button", aria_label: action_label("Remover download de", &item.title, &item.server_id, &server_names), title: "Remover download", onclick: { let item = item.clone(); move |_| {
                                         match download_sync::change(registry, &item, false) {
-                                            Ok(()) => match std::fs::remove_file(&file) { Ok(()) => { client_notice.set(match remove_cached_thumbnail(&item) { Ok(()) => "Download removido deste dispositivo.".into(), Err(e) => format!("Download removido, mas não foi possível remover a miniatura: {e}") }); downloads_version += 1; if item.missing_from_server { refresh += 1; } }, Err(e) => client_notice.set(format!("Não foi possível remover o arquivo local: {e}")) },
+                                            Ok(()) => match remove_download_files(&item) { Ok(()) => { client_notice.set("Download removido deste dispositivo.".into()); downloads_version += 1; if item.missing_from_server { refresh += 1; } }, Err(e) => client_notice.set(format!("Não foi possível remover todos os arquivos locais: {e}")) },
                                             Err(e) => client_notice.set(e),
                                         }
                                     } }, span { aria_hidden: "true", Trash { size: 18 } } }
