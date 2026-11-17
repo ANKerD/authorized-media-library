@@ -1833,6 +1833,7 @@ fn App() -> Element {
                         download_sync::wanted(&desired, item)
                             && !item.missing_from_server
                             && !media_path(item).is_some_and(|p| p.is_file())
+                            && local_media(item).is_none()
                             && item
                                 .processing_state
                                 .as_deref()
@@ -2526,7 +2527,7 @@ fn App() -> Element {
                             button { onclick: { let item = item.clone(); move |_| { let item = item.clone(); player_epoch += 1; let epoch = player_epoch(); spawn(async move { save_position(item, syncing, client_notice, progress_version).await; if player_epoch() == epoch { player.set(None); } }); } }, "Fechar reprodução" }
                             if let Some(updated) = data.media.iter().find(|updated| updated.id == item.id && updated.server_id == item.server_id && updated.revision != item.revision) {
                                 if updated.local_copy.is_some() && local_media(updated).is_some_and(|local| local.revision != updated.revision) {
-                                    p { "Atualização do download pendente; a cópia anterior continua disponível." }
+                                    p { "Há uma nova versão. A cópia anterior continua disponível; baixe o arquivo completo para atualizar." }
                                 } else if updated.processing_state.as_deref().is_some_and(|state| state != "ready") {
                                     p { "Nova versão em preparo no servidor." }
                                 } else {
@@ -2706,10 +2707,17 @@ fn App() -> Element {
                                             progress { max: "100", value: "{((transfer.received as u128 * 100) / total as u128).min(100)}", aria_label: "Download de {item.title}" }
                                         }
                                     } else { span { class: "transfer-progress", "{transfer.received} bytes recebidos" } }
-                                } else if !item.missing_from_server && download_sync::wanted(&registry(), &item) && !media_path(&item).is_some_and(|path| path.is_file()) {
+                                } else if !item.missing_from_server && download_sync::wanted(&registry(), &item) && local_media(&item).is_none() {
                                     span { class: "transfer-progress", "Na fila" }
                                 }
                                 if local_media(&item).is_some() {
+                                    if !item.missing_from_server && local_media(&item).is_some_and(|local| local.revision != item.revision) {
+                                        button { disabled: downloading().is_some() || item.processing_state.as_deref().is_some_and(|state| state != "ready"), onclick: { let item = item.clone(); move |_| {
+                                            let item = item.clone();
+                                            downloading.set(Some(Transfer { id: item.id.clone(), received: 0, total: item.size }));
+                                            spawn(async move { run_requested_download(item, registry, downloading, downloads_version, client_notice).await; });
+                                        } }, "Baixar nova versão completa" }
+                                    }
                                     button { class: "icon-button", aria_label: action_label("Remover download de", &item.title, &item.server_id, &server_names), title: "Remover download", onclick: { let item = item.clone(); move |_| {
                                         match download_sync::change(registry, &item, false) {
                                             Ok(()) => match remove_download_files(&item) { Ok(()) => { client_notice.set("Download removido deste dispositivo.".into()); downloads_version += 1; if item.missing_from_server { refresh += 1; } }, Err(e) => client_notice.set(format!("Não foi possível remover todos os arquivos locais: {e}")) },
