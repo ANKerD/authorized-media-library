@@ -1449,7 +1449,7 @@ fn start_playback(
     syncing: Signal<bool>,
     mut notice: Signal<String>,
     progress_version: Signal<u64>,
-) {
+) -> bool {
     let (item, source) = match offline_url(&item) {
         Ok(Some(local)) => local,
         Ok(None) => match media_base_for(&item.server_id) {
@@ -1459,12 +1459,12 @@ fn start_playback(
             }
             Err(e) => {
                 notice.set(e);
-                return;
+                return false;
             }
         },
         Err(e) => {
             notice.set(format!("Não foi possível acessar o arquivo local: {e}"));
-            return;
+            return false;
         }
     };
     let previous = player().map(|(item, _)| item);
@@ -1485,6 +1485,7 @@ fn start_playback(
         active_epoch.set(request);
         player.set(Some((item, source)));
     }
+    true
 }
 
 fn finish_playback(
@@ -2699,8 +2700,7 @@ fn App() -> Element {
                         section { aria_label: "Continuar assistindo", h3 { "Continuar assistindo" }
                             for (item, fraction) in continuing() {
                                 button { aria_label: action_label("Continuar assistindo", &item.title, &item.server_id, &server_names), onclick: move |_| {
-                                    queue_origin.set(Some(local_media(&item).unwrap_or(&item).clone())); queued_extras.write().clear();
-                                    start_playback(item.clone(), player, player_epoch, active_player_epoch, visual_language, syncing, client_notice, progress_version);
+                                    if start_playback(item.clone(), player, player_epoch, active_player_epoch, visual_language, syncing, client_notice, progress_version) { queue_origin.set(Some(local_media(&item).unwrap_or(&item).clone())); queued_extras.write().clear(); }
                                 }, "{item.title} · {(fraction * 100.0).round()}%" if server_names.len() > 1 { if let Some(name) = server_names.get(&item.server_id) { " · {name}" } } }
                             }
                         }
@@ -2733,7 +2733,7 @@ fn App() -> Element {
                                 } else if updated.processing_state.as_deref().is_some_and(|state| state != "ready") {
                                     p { "Nova versão em preparo no servidor." }
                                 } else {
-                                    button { onclick: { let updated = updated.clone(); move |_| start_playback(updated.clone(), player, player_epoch, active_player_epoch, visual_language, syncing, client_notice, progress_version) }, "Abrir versão atualizada" }
+                                    button { onclick: { let updated = updated.clone(); move |_| { start_playback(updated.clone(), player, player_epoch, active_player_epoch, visual_language, syncing, client_notice, progress_version); } }, "Abrir versão atualizada" }
                                 }
                             }
                             if item.content_type.starts_with("audio/") { audio { id: "bjorn-player", "data-media-id": "{item.id}", controls: true, autoplay: true, src: "{source}",
@@ -2877,7 +2877,7 @@ fn App() -> Element {
                             div { key: "{item.id}", class: "media-row",
                                 button { class: "entry", disabled: item.processing_state.as_deref().is_some_and(|state| state != "ready") && local_media(&item).is_none(), onclick: { let item = item.clone(); move |_| {
                                     let content_type = local_media(&item).unwrap_or(&item).content_type.clone();
-                                    if content_type.starts_with("video/") || content_type.starts_with("audio/") { queue_origin.set(Some(local_media(&item).unwrap_or(&item).clone())); queued_extras.write().clear(); start_playback(item.clone(), player, player_epoch, active_player_epoch, visual_language, syncing, client_notice, progress_version); }
+                                    if content_type.starts_with("video/") || content_type.starts_with("audio/") { if start_playback(item.clone(), player, player_epoch, active_player_epoch, visual_language, syncing, client_notice, progress_version) { queue_origin.set(Some(local_media(&item).unwrap_or(&item).clone())); queued_extras.write().clear(); } }
                                     else {
                                         let local = local_media(&item).and_then(media_path);
                                         let target = if let Some(path) = local {
