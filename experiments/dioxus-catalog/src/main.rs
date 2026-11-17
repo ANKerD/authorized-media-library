@@ -1407,6 +1407,19 @@ async fn resume(item: &Media) -> f64 {
     local.map_or(0.0, |v| v.seconds)
 }
 
+async fn apply_playback_speed(id: &str, speed: f64) -> bool {
+    let eval = document::eval(
+        r#"const value = await dioxus.recv(); const player = document.getElementById('bjorn-player'); if (!player || player.dataset.mediaId !== value.id) return false; try { player.playbackRate = value.speed; return player.playbackRate === value.speed; } catch (_) { return false; }"#,
+    );
+    if eval
+        .send(serde_json::json!({"id": id, "speed": speed}))
+        .is_err()
+    {
+        return false;
+    }
+    matches!(eval.await, Ok(serde_json::Value::Bool(true)))
+}
+
 async fn save_position(
     item: Media,
     syncing: Signal<bool>,
@@ -1611,6 +1624,7 @@ fn App() -> Element {
     let mut filter = use_signal(|| "Todos");
     let mut visible_items = use_signal(|| 30usize);
     let mut player = use_signal(|| None::<(Media, String)>);
+    let mut playback_speed = use_signal(|| 1.0_f64);
     let mut queue_origin = use_signal(|| None::<Media>);
     let mut queued_extras = use_signal(Vec::<(String, String)>::new);
     let mut queue_excluded =
@@ -2769,6 +2783,14 @@ fn App() -> Element {
                                 }
                             }
                             button { onclick: { let item = item.clone(); move |_| { let item = item.clone(); player_epoch += 1; let epoch = player_epoch(); spawn(async move { save_position(item, syncing, client_notice, progress_version).await; if player_epoch() == epoch { player.set(None); queue_origin.set(None); queued_extras.write().clear(); queue_excluded.write().clear(); } }); } }, "Fechar reprodução" }
+                            label { "Velocidade"
+                                select { value: "{playback_speed}", onchange: { let id = item.id.clone(); move |event| { let id = id.clone(); let epoch = active_player_epoch();
+                                    if let Ok(rate) = event.value().parse::<f64>() { if [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0].contains(&rate) { spawn(async move {
+                                        let applied = apply_playback_speed(&id, rate).await;
+                                        if active_player_epoch() == epoch { if applied { playback_speed.set(rate); } else { client_notice.set("Não foi possível alterar a velocidade desta mídia.".into()); } }
+                                    }); } }
+                                } }, for rate in [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0] { option { value: "{rate}", "{rate}×" } } }
+                            }
                             if !queue.is_empty() {
                                 details { summary { "Fila de reprodução ({queue.len()})" }
                                     for queued in queue.iter() {
@@ -2791,7 +2813,7 @@ fn App() -> Element {
                                 }
                             }
                             if item.content_type.starts_with("audio/") { audio { id: "bjorn-player", "data-media-id": "{item.id}", controls: true, autoplay: true, src: "{source}",
-                                onloadedmetadata: { let item = item.clone(); move |_| { let item = item.clone(); spawn(async move { let seconds = resume(&item).await; if seconds > 0.0 { let _ = document::eval(&format!("const p = document.getElementById('bjorn-player'); if (p && p.dataset.mediaId === '{}' && p.currentTime < 2 && (!Number.isFinite(p.duration) || {seconds} < p.duration - 1)) p.currentTime = {seconds};", item.id)).await; } }); } },
+                                onloadedmetadata: { let item = item.clone(); move |_| { let item = item.clone(); let speed = playback_speed(); let epoch = active_player_epoch(); spawn(async move { if !apply_playback_speed(&item.id, speed).await && active_player_epoch() == epoch { client_notice.set("Não foi possível aplicar a velocidade de reprodução.".into()); } let seconds = resume(&item).await; if seconds > 0.0 { let _ = document::eval(&format!("const p = document.getElementById('bjorn-player'); if (p && p.dataset.mediaId === '{}' && p.currentTime < 2 && (!Number.isFinite(p.duration) || {seconds} < p.duration - 1)) p.currentTime = {seconds};", item.id)).await; } }); } },
                                 ontimeupdate: { let item = item.clone(); move |_| { if last_position().elapsed().as_secs() >= 5 { last_position.set(std::time::Instant::now()); let item = item.clone(); spawn(async move { save_position(item, syncing, client_notice, progress_version).await; }); } } },
                                 onerror: move |_| client_notice.set("Não foi possível reproduzir esta mídia. Verifique o formato e a conexão.".into()),
                                 onplaying: move |_| { if client_notice() == "Não foi possível reproduzir esta mídia. Verifique o formato e a conexão." { client_notice.set(String::new()); } },
@@ -2799,7 +2821,7 @@ fn App() -> Element {
                                 onended: { let item = item.clone(); let next = next_item.clone(); let epoch = active_player_epoch(); move |_| finish_playback(item.clone(), next.clone(), player, player_epoch, active_player_epoch, epoch, visual_language, syncing, client_notice, progress_version) }
                             } }
                             else { div { class: "video-stage", video { id: "bjorn-player", "data-media-id": "{item.id}", controls: true, autoplay: true, src: "{source}",
-                                onloadedmetadata: { let item = item.clone(); move |_| { let item = item.clone(); spawn(async move { let seconds = resume(&item).await; if seconds > 0.0 { let _ = document::eval(&format!("const p = document.getElementById('bjorn-player'); if (p && p.dataset.mediaId === '{}' && p.currentTime < 2 && (!Number.isFinite(p.duration) || {seconds} < p.duration - 1)) p.currentTime = {seconds};", item.id)).await; } }); } },
+                                onloadedmetadata: { let item = item.clone(); move |_| { let item = item.clone(); let speed = playback_speed(); let epoch = active_player_epoch(); spawn(async move { if !apply_playback_speed(&item.id, speed).await && active_player_epoch() == epoch { client_notice.set("Não foi possível aplicar a velocidade de reprodução.".into()); } let seconds = resume(&item).await; if seconds > 0.0 { let _ = document::eval(&format!("const p = document.getElementById('bjorn-player'); if (p && p.dataset.mediaId === '{}' && p.currentTime < 2 && (!Number.isFinite(p.duration) || {seconds} < p.duration - 1)) p.currentTime = {seconds};", item.id)).await; } }); } },
                                 ontimeupdate: { let item = item.clone(); move |_| { if last_position().elapsed().as_secs() >= 5 { last_position.set(std::time::Instant::now()); let item = item.clone(); spawn(async move { save_position(item, syncing, client_notice, progress_version).await; }); } } },
                                 onerror: move |_| client_notice.set("Não foi possível reproduzir esta mídia. Verifique o formato e a conexão.".into()),
                                 onplaying: move |_| { if client_notice() == "Não foi possível reproduzir esta mídia. Verifique o formato e a conexão." { client_notice.set(String::new()); } },
