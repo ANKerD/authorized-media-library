@@ -1,6 +1,6 @@
 # Comparação exploratória: busca
 
-Resultado: **inconclusivo**. A medição não demonstra ganho de desempenho do Dioxus. As medições abaixo antecedem a limitação de itens renderizados na biblioteca da POC e precisam ser repetidas após essa alteração.
+Resultado: **inconclusivo**. A medição não demonstra ganho de desempenho do Dioxus. A cópia SwiftUI usada nas observações abaixo foi preparada a partir de código anterior, baseado no Bjorn 0.2.18; ela não representa a versão 0.2.25, que passou a ser a versão atual após a preparação da cópia. As medições abaixo antecedem a limitação de itens renderizados na biblioteca da POC e precisam ser repetidas após essa alteração.
 
 Em 17/11/2026, no mesmo Mac, foram usadas builds Release dos dois clientes e um servidor Bjorn temporário com 353 mídias locais. Para isolar a instância SwiftUI da instalação em uso, a cópia foi compilada com identificador e sessões de download próprios, descoberta Bonjour desligada e endereço do servidor de teste; sincronização automática de downloads foi desligada. O Dioxus usou outro diretório de dados e o mesmo servidor. A biblioteca temporária continha principalmente PDFs pequenos, portanto não representa reprodução, miniaturas ou downloads reais.
 
