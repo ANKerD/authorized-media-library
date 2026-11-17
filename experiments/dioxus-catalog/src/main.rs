@@ -1650,6 +1650,8 @@ fn App() -> Element {
     let syncing = use_signal(|| false);
     let mut last_position = use_signal(std::time::Instant::now);
     let mut downloading = use_signal(|| None::<Transfer>);
+    let mut show_download_queue = use_signal(|| false);
+    let mut download_queue_limit = use_signal(|| 30usize);
     let download_wakeup = use_hook(|| std::sync::Arc::new(tokio::sync::Notify::new()));
     let registry = use_signal(download_sync::load);
     let mut downloads_version = use_signal(|| 0u64);
@@ -2285,6 +2287,24 @@ fn App() -> Element {
     let _ = downloads_version();
     let data = library().unwrap_or_default();
     let server_names = data.servers.clone();
+    let pending_downloads: Vec<_> = if show_download_queue() {
+        let desired = registry();
+        let active = downloading();
+        data.media
+            .iter()
+            .filter(|item| {
+                (download_sync::wanted(&desired, item)
+                    || active
+                        .as_ref()
+                        .is_some_and(|transfer| transfer.id == item.id))
+                    && local_media(item).is_none()
+            })
+            .take(download_queue_limit().saturating_add(1))
+            .cloned()
+            .collect()
+    } else {
+        Vec::new()
+    };
     let playback_folders: std::collections::HashMap<_, _> = if player().is_some() {
         data.folders
             .iter()
@@ -2736,6 +2756,34 @@ fn App() -> Element {
                     div { class: "page-heading", h2 { "Biblioteca" }
                         button { class: "icon-button", aria_label: "Atualizar biblioteca", title: "Atualizar biblioteca", onclick: move |_| refresh += 1,
                             span { aria_hidden: "true", RefreshCw { size: 18 } }
+                        }
+                    }
+                    button { aria_expanded: "{show_download_queue}", onclick: move |_| { show_download_queue.toggle(); download_queue_limit.set(30); }, if show_download_queue() { "Fechar downloads pendentes" } else { "Downloads pendentes" } }
+                    if show_download_queue() {
+                        section { aria_label: "Downloads pendentes", h3 { "Downloads pendentes" }
+                            if registry().is_err() { p { "Não foi possível verificar os downloads." } }
+                            else if library().is_none() { p { "Não há catálogo local para verificar os downloads." } }
+                            else if pending_downloads.is_empty() { p { "Nenhum download pendente no catálogo disponível." } }
+                            for item in pending_downloads.iter().take(download_queue_limit()).cloned() {
+                                div { class: "media-row",
+                                    span { class: "entry", "{item.title}" if server_names.len() > 1 { if let Some(name) = server_names.get(&item.server_id) { small { class: "media-status", "{name}" } } } }
+                                    if let Some(transfer) = downloading().filter(|transfer| transfer.id == item.id) {
+                                        if !download_sync::wanted(&registry(), &item) { span { "Cancelamento solicitado" } }
+                                        else if let Some(total) = transfer.total.filter(|total| *total > 0) {
+                                            progress { max: "100", value: "{((transfer.received as u128 * 100) / total as u128).min(100)}", aria_label: "Download de {item.title}" }
+                                            span { "{((transfer.received as u128 * 100) / total as u128).min(100)}%" }
+                                        } else { span { "{transfer.received} bytes recebidos" } }
+                                    } else if item.missing_from_server { span { "Não consta no catálogo confirmado" } }
+                                    else if item.processing_state.as_deref() == Some("failed") { span { "Preparo falhou" } }
+                                    else if item.processing_state.as_deref() == Some("processing") { span { "Em preparo" } }
+                                    else if item.processing_state.as_deref().is_some_and(|state| state != "ready") { span { "Aguardando preparo" } }
+                                    else { span { "Aguardando download" } }
+                                    button { disabled: !download_sync::wanted(&registry(), &item), aria_label: action_label("Cancelar download de", &item.title, &item.server_id, &server_names), onclick: { let item = item.clone(); let wakeup = download_wakeup.clone(); move |_| {
+                                        client_notice.set(match download_sync::change(registry, &item, false) { Ok(()) => { wakeup.notify_one(); "Cancelamento solicitado.".into() }, Err(e) => e });
+                                    } }, "Cancelar" }
+                                }
+                            }
+                            if pending_downloads.len() > download_queue_limit() { button { onclick: move |_| download_queue_limit += 30, "Mostrar mais" } }
                         }
                     }
                     details { class: "server-settings",
