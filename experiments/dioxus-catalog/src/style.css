@@ -6,7 +6,7 @@
   --muted: #62646a;
   --control: #eeeeef;
   --control-hover: #e5e5e7;
-  --selected: #e1e1e3;
+  --selected: rgba(199, 44, 53, .14);
   --border: rgba(0, 0, 0, .1);
   --accent: #c72c35;
   --accent-text: #fff;
@@ -20,7 +20,7 @@
     --muted: #b3b4b8;
     --control: #383a3d;
     --control-hover: #47494d;
-    --selected: #45474b;
+    --selected: rgba(212, 55, 63, .22);
     --border: rgba(255, 255, 255, .1);
     --accent: #d4373f;
     --error: #ff9295;
@@ -35,6 +35,10 @@ aside h1 { margin: 0 8px 24px; font-size: 20px; letter-spacing: -.02em; }
 .nav.selected { background: var(--selected); font-weight: 600; }
 main { flex: 1; padding: 24px; min-width: 0; }
 h2 { margin: 0 0 16px; font-size: 22px; letter-spacing: -.02em; }
+.page-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.page-heading h2 { margin: 0; }
+.icon-button { display: inline-flex; align-items: center; justify-content: center; width: 40px; min-width: 40px; height: 40px; padding: 0; background: transparent; color: var(--accent); }
+.icon-button span { display: inline-flex; }
 h3 { margin: 24px 0 12px; font-size: 16px; }
 p { color: var(--muted); overflow-wrap: anywhere; line-height: 1.4; }
 .error { color: var(--error); }
@@ -47,7 +51,11 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 button:disabled { opacity: .5; cursor: default; }
 button.active { color: var(--accent-text); background: var(--accent); }
 button.active:hover:not(:disabled) { background: var(--accent); }
-.entry { display: block; width: 100%; min-height: 44px; text-align: left; background: transparent; border-radius: 0; border-bottom: 1px solid var(--border); }
+.entry { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; text-align: left; background: transparent; border-radius: 0; border-bottom: 1px solid var(--border); }
+.entry:disabled { opacity: 1; color: var(--muted); }
+.entry > span:first-child { display: inline-flex; flex-shrink: 0; color: var(--muted); }
+.entry-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.media-status { margin-left: auto; color: var(--muted); text-align: right; }
 .entry:hover:not(:disabled) { background: var(--control); }
 .media-row { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--border); }
 .media-row .entry { flex: 1; width: auto; border: 0; }

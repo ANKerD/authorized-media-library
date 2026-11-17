@@ -1,6 +1,9 @@
 mod download_sync;
 
 use dioxus::prelude::*;
+use lucide_dioxus::{
+    Download, FileMusic, FilePlay, FileText, Folder as FolderIcon, RefreshCw, Trash,
+};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use tokio::io::AsyncWriteExt;
@@ -1450,18 +1453,21 @@ fn App() -> Element {
                         }
                     }
                 } else {
-                    h2 { "Biblioteca" }
+                    div { class: "page-heading", h2 { "Biblioteca" }
+                        button { class: "icon-button", aria_label: "Atualizar biblioteca", title: "Atualizar biblioteca", onclick: move |_| refresh += 1,
+                            span { aria_hidden: "true", RefreshCw { size: 18 } }
+                        }
+                    }
                     if !error().is_empty() { p { class: "error", "{error}" } }
                     if !client_notice().is_empty() { p { "{client_notice}" } }
                     if let Err(e) = registry() { p { class: "error", "Não foi possível carregar o registro de downloads: {e}" } }
                     else if download_sync::has_pending(&registry()) { p { "Alterações de downloads aguardam sincronização." } }
-                    button { onclick: move |_| refresh += 1, "Atualizar biblioteca" }
                     input { r#type: "search", placeholder: "Buscar na biblioteca", value: "{search}", oninput: move |event| { search.set(event.value()); visible_items.set(30); } }
                     div { class: "filters", for choice in ["Todos", "Vídeos", "Áudios", "Downloads"] { button { class: if filter() == choice { "active" } else { "" }, onclick: move |_| { filter.set(choice); visible_items.set(30); }, "{choice}" } } }
-                    div { class: "breadcrumbs",
+                    if !path().is_empty() { div { class: "breadcrumbs",
                         button { onclick: move |_| { folder.set(None); path.write().clear(); visible_items.set(30); }, "Biblioteca" }
                         for (index, (id, name)) in path().into_iter().enumerate() { button { onclick: move |_| { folder.set(Some(id.clone())); path.write().truncate(index + 1); visible_items.set(30); }, "{name}" } }
-                    }
+                    } }
                     if folder().is_none() && query.is_empty() && (filter() == "Todos" || filter() == "Vídeos") && !continuing().is_empty() {
                         section { aria_label: "Continuar assistindo", h3 { "Continuar assistindo" }
                             for (item, fraction) in continuing() {
@@ -1581,13 +1587,13 @@ fn App() -> Element {
                         }
                         for (item, ancestry) in folders.into_iter().take(folder_limit) {
                             div { key: "{item.id}", class: "media-row",
-                                button { class: "entry", onclick: { let item = item.clone(); move |_| { folder.set(Some(item.id.clone())); path.set(ancestry.clone()); search.set(String::new()); visible_items.set(30); } }, "▸  {item.name}" }
-                                button { aria_label: "Baixar {item.name} e subpastas", onclick: { let id = item.id.clone(); move |_| {
+                                button { class: "entry", onclick: { let item = item.clone(); move |_| { folder.set(Some(item.id.clone())); path.set(ancestry.clone()); search.set(String::new()); visible_items.set(30); } }, span { aria_hidden: "true", FolderIcon { size: 18 } } span { class: "entry-title", "{item.name}" } }
+                                button { class: "icon-button", aria_label: "Baixar {item.name} e subpastas", title: "Baixar pasta", onclick: { let id = item.id.clone(); move |_| {
                                     let data = library().unwrap_or_default();
                                     let ids: std::collections::HashSet<_> = data.folders.iter().filter(|entry| folder_path(&data.folders, entry).iter().any(|(ancestor, _)| ancestor == &id)).map(|entry| entry.id.clone()).collect();
                                     let items: Vec<_> = data.media.into_iter().filter(|entry| entry.folder_id.as_ref().is_some_and(|folder_id| ids.contains(folder_id))).collect();
                                     client_notice.set(if items.is_empty() { "Nenhuma mídia nesta pasta ou nas subpastas.".into() } else { match download_sync::change_many(registry, &items, true) { Ok(()) => format!("{} itens adicionados aos downloads.", items.len()), Err(e) => e } });
-                                } }, "Baixar pasta" }
+                                } }, span { aria_hidden: "true", Download { size: 18 } } }
                             }
                         }
                         for item in media.into_iter().take(media_limit) {
@@ -1608,26 +1614,32 @@ fn App() -> Element {
                                         } else { format!("{}/api/media/{}", media_base(), item.id).into() };
                                         if let Err(e) = std::process::Command::new("open").arg(target).spawn() { client_notice.set(format!("Não foi possível abrir o arquivo: {e}")); }
                                     }
-                                } }, "▶  {item.title}" }
+                                } },
+                                    span { aria_hidden: "true", if item.content_type.starts_with("video/") { FilePlay { size: 18 } } else if item.content_type.starts_with("audio/") { FileMusic { size: 18 } } else { FileText { size: 18 } } }
+                                    span { class: "entry-title", "{item.title}" }
+                                    if let Some(state) = item.processing_state.as_deref().filter(|state| *state != "ready") {
+                                        small { class: "media-status", match state { "pending" => "Aguardando preparo", "processing" => "Em preparo", "failed" => "Falha no preparo", _ => "Estado de preparo não reconhecido" } }
+                                    }
+                                }
                                 if let Some(file) = media_path(&item).filter(|p| p.is_file()) {
-                                    button { aria_label: "Remover download de {item.title}", onclick: { let item = item.clone(); move |_| {
+                                    button { class: "icon-button", aria_label: "Remover download de {item.title}", title: "Remover download", onclick: { let item = item.clone(); move |_| {
                                         match download_sync::change(registry, &item, false) {
                                             Ok(()) => match std::fs::remove_file(&file) { Ok(()) => { client_notice.set("Download removido deste dispositivo.".into()); downloads_version += 1; }, Err(e) => client_notice.set(format!("Não foi possível remover o arquivo local: {e}")) },
                                             Err(e) => client_notice.set(e),
                                         }
-                                    } }, "Remover download" }
+                                    } }, span { aria_hidden: "true", Trash { size: 18 } } }
                                 } else if download_sync::wanted(&registry(), &item) {
                                     button { aria_label: "Cancelar download de {item.title}", onclick: { let item = item.clone(); move |_| {
                                         client_notice.set(match download_sync::change(registry, &item, false) { Ok(()) => "Cancelamento solicitado.".into(), Err(e) => e });
                                     } }, "Cancelar download" }
                                 } else {
-                                    button { aria_label: "Baixar {item.title}", disabled: downloading().is_some() || item.processing_state.as_deref().is_some_and(|state| state != "ready"), onclick: { let item = item.clone(); move |_| {
+                                    button { class: "icon-button", aria_label: "Baixar {item.title}", title: "Baixar", disabled: downloading().is_some() || item.processing_state.as_deref().is_some_and(|state| state != "ready"), onclick: { let item = item.clone(); move |_| {
                                         let item = item.clone();
                                         match download_sync::change(registry, &item, true) {
                                             Ok(()) => { downloading.set(Some(item.id.clone())); spawn(async move { run_requested_download(item, registry, downloading, downloads_version, client_notice).await; }); }
                                             Err(e) => client_notice.set(e),
                                         }
-                                    } }, "Baixar" }
+                                    } }, span { aria_hidden: "true", Download { size: 18 } } }
                                 }
                             }
                         }
