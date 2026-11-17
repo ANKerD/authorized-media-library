@@ -994,6 +994,7 @@ fn App() -> Element {
                             }
                         }
                     }
+                    div { class: "filters",
                     button { disabled: sending(), onclick: move |_| { sending.set(true); spawn(async move {
                         notice.set(match queue_action("queue/dismiss-completed", None).await { Ok(()) => "Solicitação de limpeza da fila processada.".into(), Err(e) => e });
                         sending.set(false); refresh += 1;
@@ -1006,6 +1007,7 @@ fn App() -> Element {
                             Err(e) => notice.set(format!("Não foi possível confirmar a operação: {e}")),
                         }
                     }); }, "Tentar novamente os itens com falha" }
+                    }
                     if let Some(current) = status().filter(|_| admin_error().is_empty()).map(|s| config().unwrap_or(s.config)) {
                         h3 { "Configuração do servidor da POC" }
                         label { "Pasta de mídia"
