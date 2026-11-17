@@ -151,7 +151,7 @@ fn combine_catalogs(
     cached: &std::collections::BTreeMap<String, Library>,
     preferred: &[String],
     discovered: &std::collections::BTreeMap<String, String>,
-) -> Library {
+) -> Option<Library> {
     let mut combined = Library::default();
     let mut new_routes = std::collections::BTreeMap::new();
     let mut seen = std::collections::BTreeSet::new();
@@ -188,7 +188,7 @@ fn combine_catalogs(
     if let Ok(mut current) = routes().write() {
         *current = new_routes;
     }
-    combined
+    (!seen.is_empty()).then_some(combined)
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -1116,7 +1116,7 @@ fn App() -> Element {
             })
             .unwrap_or_default()
     });
-    let mut library = use_signal(|| Some(combine_catalogs(&cached_catalogs(), &[], &discovered())));
+    let mut library = use_signal(|| combine_catalogs(&cached_catalogs(), &[], &discovered()));
     let mut status = use_signal(|| None::<Status>);
     let mut error = use_signal(String::new);
     let mut admin_error = use_signal(String::new);
@@ -1480,8 +1480,9 @@ fn App() -> Element {
             }
             if let Some((mut current, source)) = player() {
                 if let Some(updated) = data
-                    .media
-                    .iter()
+                    .as_ref()
+                    .into_iter()
+                    .flat_map(|library| library.media.iter())
                     .find(|item| item.id == current.id && item.server_id == current.server_id)
                 {
                     if updated.visual_languages != current.visual_languages {
@@ -1490,7 +1491,7 @@ fn App() -> Element {
                     }
                 }
             }
-            library.set(Some(data));
+            library.set(data);
             error.set(if failures.is_empty() { String::new() } else { format!("Não foi possível atualizar todas as bibliotecas; os dados salvos podem estar desatualizados: {}", failures.join("; ")) });
             match fetch::<Status>(format!("{}/api/admin/status", admin_base())).await {
                 Ok(data) => {
