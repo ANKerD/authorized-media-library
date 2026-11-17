@@ -152,6 +152,47 @@ fn cached_catalogs() -> std::collections::BTreeMap<String, Library> {
     cached
 }
 
+fn retain_local_missing<'a>(current: &mut Library, previous: impl Iterator<Item = &'a Library>) {
+    let mut media_ids: std::collections::HashSet<_> =
+        current.media.iter().map(|item| item.id.clone()).collect();
+    let mut folder_ids: std::collections::HashSet<_> = current
+        .folders
+        .iter()
+        .map(|folder| folder.id.clone())
+        .collect();
+    for old in previous.filter(|old| old.server_id == current.server_id) {
+        let mut folders = None;
+        for item in &old.media {
+            if media_ids.contains(&item.id) || !media_path(item).is_some_and(|path| path.is_file())
+            {
+                continue;
+            }
+            media_ids.insert(item.id.clone());
+            let mut item = item.clone();
+            let folders: &std::collections::HashMap<_, _> = folders.get_or_insert_with(|| {
+                old.folders
+                    .iter()
+                    .map(|folder| (&folder.id, folder))
+                    .collect()
+            });
+            let mut parent = item.folder_id.as_ref();
+            for _ in 0..folders.len() {
+                let Some(folder) = parent.and_then(|id| folders.get(id)) else {
+                    break;
+                };
+                if folder_ids.insert(folder.id.clone()) {
+                    let mut saved = (*folder).clone();
+                    saved.missing_from_server = true;
+                    current.folders.push(saved);
+                }
+                parent = folder.parent_id.as_ref();
+            }
+            item.missing_from_server = true;
+            current.media.push(item);
+        }
+    }
+}
+
 fn combine_catalogs(
     cached: &std::collections::BTreeMap<String, Library>,
     preferred: &[String],
@@ -195,16 +236,47 @@ fn combine_catalogs(
                     name.to_owned()
                 },
             );
-            combined
-                .folders
-                .extend(data.folders.iter().cloned().map(|mut folder| {
-                    folder.server_id = data.server_id.clone();
-                    folder.search_name = search_key(&folder.name);
-                    folder
-                }));
+            let available: Vec<_> = data
+                .media
+                .iter()
+                .filter(|item| {
+                    !item.missing_from_server || media_path(item).is_some_and(|path| path.is_file())
+                })
+                .collect();
+            let mut needed = std::collections::HashSet::new();
+            if available.iter().any(|item| item.missing_from_server) {
+                let folder_map: std::collections::HashMap<_, _> = data
+                    .folders
+                    .iter()
+                    .map(|folder| (&folder.id, folder))
+                    .collect();
+                for item in available.iter().filter(|item| item.missing_from_server) {
+                    let mut parent = item.folder_id.as_ref();
+                    for _ in 0..folder_map.len() {
+                        let Some(folder) = parent.and_then(|id| folder_map.get(id)) else {
+                            break;
+                        };
+                        if !needed.insert(folder.id.clone()) {
+                            break;
+                        }
+                        parent = folder.parent_id.as_ref();
+                    }
+                }
+            }
+            combined.folders.extend(
+                data.folders
+                    .iter()
+                    .filter(|folder| !folder.missing_from_server || needed.contains(&folder.id))
+                    .cloned()
+                    .map(|mut folder| {
+                        folder.server_id = data.server_id.clone();
+                        folder.search_name = search_key(&folder.name);
+                        folder
+                    }),
+            );
             combined
                 .media
-                .extend(data.media.iter().cloned().map(|mut item| {
+                .extend(available.into_iter().cloned().map(|mut item| {
                     item.search_title = search_key(&item.title);
                     item.search_sort_key = search_key(&item.sort_key);
                     item
@@ -239,6 +311,8 @@ struct Folder {
     parent_id: Option<String>,
     #[serde(default)]
     media_kind: Option<String>,
+    #[serde(default)]
+    missing_from_server: bool,
 }
 #[derive(Clone, PartialEq, Deserialize, Serialize)]
 struct Media {
@@ -254,6 +328,8 @@ struct Media {
     server_id: String,
     folder_id: Option<String>,
     content_type: String,
+    #[serde(default)]
+    missing_from_server: bool,
     #[serde(default)]
     thumbnail_id: Option<String>,
     #[serde(default)]
@@ -1753,7 +1829,14 @@ fn App() -> Element {
                             Ok(data)
                         }
                     }) {
-                    Ok(data) => {
+                    Ok(mut data) => {
+                        for item in &mut data.media {
+                            item.missing_from_server = false;
+                        }
+                        for folder in &mut data.folders {
+                            folder.missing_from_server = false;
+                        }
+                        retain_local_missing(&mut data, cached.values());
                         reachable.push(base.clone());
                         if let Some(previous) = cached
                             .get(&base)
@@ -2465,6 +2548,7 @@ fn App() -> Element {
                                     Artwork { item: item.clone(), source: thumbnail_url(&item, refresh()) }
                                     span { class: "entry-title", "{item.title}" }
                                     if server_names.len() > 1 { if let Some(name) = server_names.get(&item.server_id) { small { class: "media-status", "{name}" } } }
+                                    if item.missing_from_server { small { class: "media-status", "Não constava no último catálogo recebido" } }
                                     if let Some(state) = item.processing_state.as_deref().filter(|state| *state != "ready") {
                                         small { class: "media-status", match state { "pending" => "Aguardando preparo", "processing" => "Em preparo", "failed" => "Falha no preparo", _ => "Estado de preparo não reconhecido" } }
                                     }
@@ -2482,7 +2566,7 @@ fn App() -> Element {
                                 if let Some(file) = media_path(&item).filter(|p| p.is_file()) {
                                     button { class: "icon-button", aria_label: action_label("Remover download de", &item.title, &item.server_id, &server_names), title: "Remover download", onclick: { let item = item.clone(); move |_| {
                                         match download_sync::change(registry, &item, false) {
-                                            Ok(()) => match std::fs::remove_file(&file) { Ok(()) => { client_notice.set(match remove_cached_thumbnail(&item) { Ok(()) => "Download removido deste dispositivo.".into(), Err(e) => format!("Download removido, mas não foi possível remover a miniatura: {e}") }); downloads_version += 1; }, Err(e) => client_notice.set(format!("Não foi possível remover o arquivo local: {e}")) },
+                                            Ok(()) => match std::fs::remove_file(&file) { Ok(()) => { client_notice.set(match remove_cached_thumbnail(&item) { Ok(()) => "Download removido deste dispositivo.".into(), Err(e) => format!("Download removido, mas não foi possível remover a miniatura: {e}") }); downloads_version += 1; if item.missing_from_server { refresh += 1; } }, Err(e) => client_notice.set(format!("Não foi possível remover o arquivo local: {e}")) },
                                             Err(e) => client_notice.set(e),
                                         }
                                     } }, span { aria_hidden: "true", Trash { size: 18 } } }
