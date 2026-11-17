@@ -63,6 +63,8 @@ pub fn TvControls(
     syncing: Signal<bool>,
     notice: Signal<String>,
     mut progress_version: Signal<u64>,
+    mut remote_playback: Signal<bool>,
+    mut stale_local: Signal<Option<String>>,
 ) -> Element {
     let mut devices = use_signal(Vec::<Device>::new);
     let mut session = use_signal(|| None::<Session>);
@@ -148,7 +150,7 @@ pub fn TvControls(
                                 spawn(async move {
                                     let result = command(&current, action, 0.0).await;
                                     match result {
-                                        Ok(()) if action == "stop" => { session.set(None); status.set(None); message.set("Pedido para parar aceito pela TV.".into()); }
+                                        Ok(()) if action == "stop" => { session.set(None); remote_playback.set(false); status.set(None); message.set("Pedido para parar aceito pela TV.".into()); }
                                         Ok(()) => { status.set(None); message.set("Comando aceito; aguardando estado da TV.".into()); }
                                         Err(e) => { status.set(None); message.set(e); }
                                     }
@@ -186,6 +188,8 @@ pub fn TvControls(
                                 spawn(async move {
                                     let base = match media_base_for(&item.server_id) { Ok(value) => value, Err(e) => { message.set(e); busy.set(false); return; } };
                                     let current = Session { device, item: item.clone(), base };
+                                    remote_playback.set(true);
+                                    stale_local.set(Some(item.id.clone()));
                                     let eval = document::eval("const p = document.getElementById('bjorn-player'); return p && p.dataset.mediaId === (await dioxus.recv()) && Number.isFinite(p.currentTime) ? p.currentTime : 0;");
                                     let _ = eval.send(item.id.clone());
                                     let position = eval.await.ok().and_then(|v| v.as_f64()).filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(0.0);
@@ -196,7 +200,7 @@ pub fn TvControls(
                                             let matched = matches!(pause.await, Ok(serde_json::Value::Bool(true)));
                                             if !matched {
                                                 match command(&current, "stop", 0.0).await {
-                                                    Ok(()) => message.set("A mídia mudou; foi solicitado parar a TV.".into()),
+                                                    Ok(()) => { remote_playback.set(false); message.set("A mídia mudou; foi solicitado parar a TV.".into()); },
                                                     Err(e) => { session.set(Some(current)); message.set(format!("A mídia mudou e não foi possível confirmar a parada da TV: {e}")); }
                                                 }
                                             } else { session.set(Some(current)); status.set(None); message.set("Reprodução confirmada pela TV; aguarde o estado atualizado.".into()); }
