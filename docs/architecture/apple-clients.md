@@ -19,7 +19,7 @@ flowchart LR
 
 O seletor AirPlay prepara a mídia de vídeo antes de apresentar os destinos no Mobile e no Desktop. Quando a reprodução externa é ativada, o cliente também verifica se a fonte compatível foi preparada. No iOS, TVs são priorizadas quando o item é vídeo; para áudio, a lista usa a ordenação padrão. A lista de destinos é controlada pelo sistema e pode conter aparelhos apenas de áudio. A reprodução efetiva depende do receptor e da rota selecionada.
 
-No Desktop, o vídeo usa controles sempre visíveis para reprodução, posição, velocidade, áudio, legendas e transmissão. O botão de fechar salva a posição, encerra o AVPlayer e retorna à biblioteca; a fila lateral pode ser aberta ou fechada.
+No Desktop, o vídeo usa controles sempre visíveis para reprodução, posição, velocidade, áudio, legendas e transmissão. Um botão no canto inferior direito maximiza o vídeo na janela e Esc retorna à visualização normal. O botão de fechar salva a posição, encerra o AVPlayer e retorna à biblioteca; a fila lateral pode ser aberta ou fechada.
 
 Miniaturas de vídeos locais são extraídas no dispositivo; vídeos transmitidos usam a miniatura gerada pelo servidor, com a revisão do arquivo na URL.
 

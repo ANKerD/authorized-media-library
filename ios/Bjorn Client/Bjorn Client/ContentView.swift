@@ -248,6 +248,7 @@ struct ContentView: View {
     @State private var showsSpeedPicker = false
     @State private var showsPlaylist = false
     #if os(macOS)
+    @State private var isDesktopVideoExpanded = false
     @State private var showsDesktopQueue = true
     #endif
     @State private var playbackQueue: [MediaItem] = []
@@ -422,11 +423,20 @@ struct ContentView: View {
         GeometryReader { geometry in
             #if os(macOS)
             let landscapeVideo = false
+            let expandedVideo = isDesktopVideoExpanded && selectedTab == 1 && playingItem?.content_type.hasPrefix("video/") == true
             #else
             let landscapeVideo = selectedTab == 1 && geometry.size.width > geometry.size.height && playingItem?.content_type.hasPrefix("video/") == true
+            let expandedVideo = false
             #endif
             Group {
-                if landscapeVideo, let player {
+                if expandedVideo, let player, let item = playingItem {
+                    #if os(macOS)
+                    desktopVideo(player, item)
+                        .background(.black)
+                        .sheet(isPresented: $showsSpeedPicker) { speedPicker(player) }
+                        .onExitCommand { isDesktopVideoExpanded = false }
+                    #endif
+                } else if landscapeVideo, let player {
                     HStack(spacing: 0) {
                         landscapePlayer(player)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1523,58 +1533,7 @@ struct ContentView: View {
                 .accessibilityLabel(showsDesktopQueue ? "Ocultar fila de reprodução" : "Mostrar fila de reprodução")
             }
             if item.content_type.hasPrefix("video/") {
-                VStack(spacing: 0) {
-                    ZStack {
-                        VideoSurface(player: player)
-                        if showVisualText, let visualTrack, !airPlayRouteActive {
-                            VisualSubtitleOverlay(track: visualTrack, time: playbackPosition).allowsHitTesting(false)
-                        }
-                        if isBuffering { ProgressView().tint(.white).allowsHitTesting(false) }
-                    }
-                    .aspectRatio(16 / 9, contentMode: .fit)
-                    .background(.black)
-                    .overlay(alignment: .topTrailing) {
-                        Button { closeVideo() } label: {
-                            Image(systemName: "xmark").frame(width: 40, height: 40)
-                                .background(.black.opacity(0.7), in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.white)
-                        .padding(8)
-                        .help("Fechar vídeo")
-                        .accessibilityLabel("Fechar vídeo e encerrar reprodução")
-                    }
-                    HStack(spacing: 8) {
-                        Button { togglePlayback() } label: {
-                            Image(systemName: isPlaying ? "pause.fill" : "play.fill").frame(width: 44, height: 44)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(isPlaying ? "Pausar" : "Reproduzir")
-                        Text(timeLabel(playbackPosition)).font(.caption.monospacedDigit())
-                        if playbackDuration > 0 { playbackTimeline(player) }
-                        else { ProgressView().frame(maxWidth: .infinity) }
-                        Text(timeLabel(playbackDuration)).font(.caption.monospacedDigit())
-                    }
-                    .padding(.horizontal, 8)
-                    .background(.black.opacity(0.85))
-                    .foregroundStyle(.white)
-                    .environment(\.colorScheme, .dark)
-                    HStack(spacing: 8) {
-                        Button { showsSpeedPicker = true } label: {
-                            Label("\(speed, specifier: "%.2g")×", systemImage: "speedometer")
-                        }
-                        .accessibilityLabel("Velocidade de reprodução")
-                        audioTracksButton(player)
-                        subtitlesButton(player, item)
-                        Spacer()
-                        airPlayButton(player)
-                    }
-                    .padding(.horizontal, 8)
-                    .background(.black.opacity(0.85))
-                    .foregroundStyle(.white)
-                    .environment(\.colorScheme, .dark)
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                desktopVideo(player, item)
             } else {
                 mediaArtwork(item, size: 176)
                     .frame(maxWidth: .infinity, alignment: .center)
@@ -1598,6 +1557,69 @@ struct ContentView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func desktopVideo(_ player: AVPlayer, _ item: MediaItem) -> some View {
+        VStack(spacing: 0) {
+            ZStack {
+                VideoSurface(player: player)
+                if showVisualText, let visualTrack, !airPlayRouteActive {
+                    VisualSubtitleOverlay(track: visualTrack, time: playbackPosition).allowsHitTesting(false)
+                }
+                if isBuffering { ProgressView().tint(.white).allowsHitTesting(false) }
+            }
+            .aspectRatio(isDesktopVideoExpanded ? nil : 16 / 9, contentMode: .fit)
+            .frame(maxWidth: .infinity, maxHeight: isDesktopVideoExpanded ? .infinity : nil)
+            .background(.black)
+            .overlay(alignment: .topTrailing) {
+                Button { closeVideo() } label: {
+                    Image(systemName: "xmark").frame(width: 40, height: 40)
+                        .background(.black.opacity(0.7), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.white)
+                .padding(8)
+                .help("Fechar vídeo")
+                .accessibilityLabel("Fechar vídeo e encerrar reprodução")
+            }
+            HStack(spacing: 8) {
+                Button { togglePlayback() } label: {
+                    Image(systemName: isPlaying ? "pause.fill" : "play.fill").frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isPlaying ? "Pausar" : "Reproduzir")
+                Text(timeLabel(playbackPosition)).font(.caption.monospacedDigit())
+                if playbackDuration > 0 { playbackTimeline(player) }
+                else { ProgressView().frame(maxWidth: .infinity) }
+                Text(timeLabel(playbackDuration)).font(.caption.monospacedDigit())
+            }
+            .padding(.horizontal, 8)
+            .background(.black.opacity(0.85))
+            .foregroundStyle(.white)
+            .environment(\.colorScheme, .dark)
+            HStack(spacing: 8) {
+                Button { showsSpeedPicker = true } label: {
+                    Label("\(speed, specifier: "%.2g")×", systemImage: "speedometer")
+                }
+                .accessibilityLabel("Velocidade de reprodução")
+                audioTracksButton(player)
+                subtitlesButton(player, item)
+                Spacer()
+                airPlayButton(player)
+                Button { isDesktopVideoExpanded.toggle() } label: {
+                    Image(systemName: isDesktopVideoExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .help(isDesktopVideoExpanded ? "Sair do vídeo maximizado" : "Maximizar vídeo")
+                .accessibilityLabel(isDesktopVideoExpanded ? "Sair do vídeo maximizado" : "Maximizar vídeo")
+            }
+            .padding(.horizontal, 8)
+            .background(.black.opacity(0.85))
+            .foregroundStyle(.white)
+            .environment(\.colorScheme, .dark)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 
     private func closeVideo() {
@@ -1624,6 +1646,7 @@ struct ContentView: View {
         preloadedItem = nil; preloadedID = nil
         isBuffering = false; preparingAirPlay = false; preparingSpeed = false; airPlayRouteActive = false
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        isDesktopVideoExpanded = false
         selectedTab = 0
     }
 
