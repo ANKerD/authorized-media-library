@@ -1611,6 +1611,39 @@ async fn apply_playback_speed(id: &str, speed: f64) -> bool {
     matches!(eval.await, Ok(serde_json::Value::Bool(true)))
 }
 
+#[derive(Clone, Deserialize)]
+struct PlaybackTrack {
+    label: String,
+    selected: bool,
+}
+
+#[derive(Clone, Deserialize)]
+struct PlaybackTracks {
+    audio: Vec<PlaybackTrack>,
+    subtitles: Vec<PlaybackTrack>,
+}
+
+async fn playback_tracks(id: &str) -> Result<PlaybackTracks, String> {
+    let eval = document::eval(
+        r#"const id = await dioxus.recv(); const p = document.getElementById('bjorn-player'); if (!p || p.dataset.mediaId !== id) throw new Error('Reprodução alterada'); const label = (t, i) => t.label || t.language || `Faixa ${i + 1}`; return { audio: Array.from(p.audioTracks || [], (t, i) => ({label: label(t, i), selected: t.enabled})), subtitles: Array.from(p.textTracks || [], (t, i) => ({label: label(t, i), selected: t.mode === 'showing'})) };"#,
+    );
+    eval.send(id).map_err(|e| e.to_string())?;
+    serde_json::from_value(eval.await.map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+}
+
+async fn select_playback_track(id: &str, kind: &str, index: i32) -> bool {
+    let eval = document::eval(
+        r#"const v = await dioxus.recv(); const p = document.getElementById('bjorn-player'); if (!p || p.dataset.mediaId !== v.id) return false; const list = v.kind === 'audio' ? p.audioTracks : p.textTracks; if (!list || v.index < -1 || v.index >= list.length || (v.kind === 'audio' && v.index < 0)) return false; for (let i = 0; i < list.length; i++) { if (v.kind === 'audio') list[i].enabled = i === v.index; else list[i].mode = i === v.index ? 'showing' : 'disabled'; } return v.index < 0 ? Array.from(list).every(t => t.mode === 'disabled') : (v.kind === 'audio' ? list[v.index].enabled : list[v.index].mode === 'showing');"#,
+    );
+    if eval
+        .send(serde_json::json!({"id": id, "kind": kind, "index": index}))
+        .is_err()
+    {
+        return false;
+    }
+    matches!(eval.await, Ok(serde_json::Value::Bool(true)))
+}
+
 async fn save_position(
     item: Media,
     syncing: Signal<bool>,
@@ -1857,6 +1890,7 @@ fn App() -> Element {
     let remote_playback = use_signal(|| !matches!(tv_session(), Ok(None)));
     let mut stale_local = use_signal(|| tv::session_media(&tv_session()));
     let mut playback_speed = use_signal(|| 1.0_f64);
+    let mut tracks = use_signal(|| None::<(u64, String, PlaybackTracks)>);
     let mut queue_origin = use_signal(|| None::<Media>);
     let mut queued_extras = use_signal(Vec::<(String, String)>::new);
     let mut shuffle_enabled = use_signal(|| false);
@@ -3340,6 +3374,39 @@ fn App() -> Element {
                                     }); } }
                                 } }, for rate in [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0] { option { value: "{rate}", "{rate}×" } } }
                             }
+                            button { disabled: remote_playback(), onclick: { let id = item.id.clone(); move |_| { let id = id.clone(); let epoch = active_player_epoch(); spawn(async move {
+                                match playback_tracks(&id).await {
+                                    Ok(value) if active_player_epoch() == epoch => tracks.set(Some((epoch, id, value))),
+                                    Err(e) if active_player_epoch() == epoch => client_notice.set(format!("Não foi possível consultar as faixas: {e}")),
+                                    _ => (),
+                                }
+                            }); } }, "Atualizar faixas de áudio e legenda" }
+                            if remote_playback() { p { "A seleção de faixas controla apenas a reprodução local." } }
+                            if let Some((_, _, available)) = tracks().filter(|(epoch, id, _)| *epoch == active_player_epoch() && id == &item.id) {
+                                if available.audio.len() > 1 {
+                                    label { "Áudio"
+                                        select { disabled: remote_playback(), value: "{available.audio.iter().position(|track| track.selected).map(|index| index.to_string()).unwrap_or_default()}", onchange: { let id = item.id.clone(); move |event| { let id = id.clone(); let index = event.value().parse::<i32>().unwrap_or(-1); let epoch = active_player_epoch(); spawn(async move {
+                                            if !select_playback_track(&id, "audio", index).await { client_notice.set("Não foi possível selecionar o áudio.".into()); }
+                                            if let Ok(value) = playback_tracks(&id).await { if active_player_epoch() == epoch { tracks.set(Some((epoch, id, value))); } }
+                                        }); } },
+                                            for (index, track) in available.audio.iter().enumerate() { option { value: "{index}", "{track.label} · {index + 1}" } }
+                                        }
+                                    }
+                                }
+                                if !available.subtitles.is_empty() {
+                                    label { "Legendas"
+                                        select { disabled: remote_playback(), value: available.subtitles.iter().position(|track| track.selected).map(|index| index.to_string()).unwrap_or_else(|| "-2".into()), onchange: { let id = item.id.clone(); move |event| { let id = id.clone(); let index = event.value().parse::<i32>().unwrap_or(-1); let epoch = active_player_epoch(); spawn(async move {
+                                            if !select_playback_track(&id, "subtitles", index).await { client_notice.set("Não foi possível selecionar a legenda.".into()); }
+                                            if let Ok(value) = playback_tracks(&id).await { if active_player_epoch() == epoch { tracks.set(Some((epoch, id, value))); } }
+                                        }); } },
+                                            option { value: "-2", disabled: true, "Seleção automática ou não confirmada" }
+                                            option { value: "-1", "Desativar legendas" }
+                                            for (index, track) in available.subtitles.iter().enumerate() { option { value: "{index}", "{track.label} · {index + 1}" } }
+                                        }
+                                    }
+                                }
+                                if available.audio.len() <= 1 && available.subtitles.is_empty() { p { "Nenhuma faixa alternativa informada pelo reprodutor." } }
+                            }
                             if !queue.is_empty() {
                                 details { summary { "Fila de reprodução ({queue.len()})" }
                                     if playback_kind.as_deref() == Some("music") {
@@ -3372,7 +3439,7 @@ fn App() -> Element {
                                 }
                             }
                             if item.content_type.starts_with("audio/") { audio { id: "bjorn-player", "data-media-id": "{item.id}", controls: true, autoplay: stale_local().as_deref() != Some(&item.id), src: "{source}",
-                                onloadedmetadata: { let item = item.clone(); move |_| { let item = item.clone(); let speed = playback_speed(); let epoch = active_player_epoch(); spawn(async move { if !apply_playback_speed(&item.id, speed).await && active_player_epoch() == epoch { client_notice.set("Não foi possível aplicar a velocidade de reprodução.".into()); } let seconds = resume(&item).await; if seconds > 0.0 { let _ = document::eval(&format!("const p = document.getElementById('bjorn-player'); if (p && p.dataset.mediaId === '{}' && p.currentTime < 2 && (!Number.isFinite(p.duration) || {seconds} < p.duration - 1)) p.currentTime = {seconds};", item.id)).await; } }); } },
+                                onloadedmetadata: { let item = item.clone(); move |_| { let item = item.clone(); let speed = playback_speed(); let epoch = active_player_epoch(); spawn(async move { if !apply_playback_speed(&item.id, speed).await && active_player_epoch() == epoch { client_notice.set("Não foi possível aplicar a velocidade de reprodução.".into()); } let track_id = item.id.clone(); spawn(async move { tokio::time::sleep(std::time::Duration::from_millis(700)).await; if let Ok(value) = playback_tracks(&track_id).await { if active_player_epoch() == epoch { tracks.set(Some((epoch, track_id, value))); } } }); let seconds = resume(&item).await; if seconds > 0.0 { let _ = document::eval(&format!("const p = document.getElementById('bjorn-player'); if (p && p.dataset.mediaId === '{}' && p.currentTime < 2 && (!Number.isFinite(p.duration) || {seconds} < p.duration - 1)) p.currentTime = {seconds};", item.id)).await; } }); } },
                                 ontimeupdate: { let item = item.clone(); move |_| { if !remote_playback() && last_position().elapsed().as_secs() >= 5 { last_position.set(std::time::Instant::now()); let item = item.clone(); spawn(async move { save_position(item, syncing, client_notice, progress_version, remote_playback, stale_local).await; }); } } },
                                 onerror: move |_| client_notice.set("Não foi possível reproduzir esta mídia. Verifique o formato e a conexão.".into()),
                                 onplaying: { let id = item.id.clone(); move |_| { if remote_playback() { spawn(async move { let _ = document::eval("const p = document.getElementById('bjorn-player'); if (p) p.pause();").await; }); } else { if stale_local().as_deref() == Some(&id) { stale_local.set(None); } if client_notice() == "Não foi possível reproduzir esta mídia. Verifique o formato e a conexão." { client_notice.set(String::new()); } } } },
@@ -3380,7 +3447,7 @@ fn App() -> Element {
                                 onended: { let item = item.clone(); let next = next_item.clone(); let epoch = active_player_epoch(); move |_| finish_playback(item.clone(), next.clone(), player, player_epoch, active_player_epoch, epoch, visual_language, syncing, client_notice, progress_version, remote_playback, stale_local) }
                             } }
                             else { div { class: "video-stage", video { id: "bjorn-player", "data-media-id": "{item.id}", controls: true, autoplay: stale_local().as_deref() != Some(&item.id), src: "{source}",
-                                onloadedmetadata: { let item = item.clone(); move |_| { let item = item.clone(); let speed = playback_speed(); let epoch = active_player_epoch(); spawn(async move { if !apply_playback_speed(&item.id, speed).await && active_player_epoch() == epoch { client_notice.set("Não foi possível aplicar a velocidade de reprodução.".into()); } let seconds = resume(&item).await; if seconds > 0.0 { let _ = document::eval(&format!("const p = document.getElementById('bjorn-player'); if (p && p.dataset.mediaId === '{}' && p.currentTime < 2 && (!Number.isFinite(p.duration) || {seconds} < p.duration - 1)) p.currentTime = {seconds};", item.id)).await; } }); } },
+                                onloadedmetadata: { let item = item.clone(); move |_| { let item = item.clone(); let speed = playback_speed(); let epoch = active_player_epoch(); spawn(async move { if !apply_playback_speed(&item.id, speed).await && active_player_epoch() == epoch { client_notice.set("Não foi possível aplicar a velocidade de reprodução.".into()); } let track_id = item.id.clone(); spawn(async move { tokio::time::sleep(std::time::Duration::from_millis(700)).await; if let Ok(value) = playback_tracks(&track_id).await { if active_player_epoch() == epoch { tracks.set(Some((epoch, track_id, value))); } } }); let seconds = resume(&item).await; if seconds > 0.0 { let _ = document::eval(&format!("const p = document.getElementById('bjorn-player'); if (p && p.dataset.mediaId === '{}' && p.currentTime < 2 && (!Number.isFinite(p.duration) || {seconds} < p.duration - 1)) p.currentTime = {seconds};", item.id)).await; } }); } },
                                 ontimeupdate: { let item = item.clone(); move |_| { if !remote_playback() && last_position().elapsed().as_secs() >= 5 { last_position.set(std::time::Instant::now()); let item = item.clone(); spawn(async move { save_position(item, syncing, client_notice, progress_version, remote_playback, stale_local).await; }); } } },
                                 onerror: move |_| client_notice.set("Não foi possível reproduzir esta mídia. Verifique o formato e a conexão.".into()),
                                 onplaying: { let id = item.id.clone(); move |_| { if remote_playback() { spawn(async move { let _ = document::eval("const p = document.getElementById('bjorn-player'); if (p) p.pause();").await; }); } else { if stale_local().as_deref() == Some(&id) { stale_local.set(None); } if client_notice() == "Não foi possível reproduzir esta mídia. Verifique o formato e a conexão." { client_notice.set(String::new()); } } } },

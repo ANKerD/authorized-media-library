@@ -1,5 +1,7 @@
 # POC: Bjorn com Dioxus
 
+O player lista as faixas de áudio e legenda disponibilizadas pela WebView, permite selecionar uma faixa e desativar legendas, e oferece atualizar a lista. A seleção depende do suporte da WebView ao arquivo; alterações feitas pelos controles nativos podem exigir atualização da lista. Em vídeos sintéticos foram verificadas a seleção entre duas faixas de áudio e a desativação de uma legenda embutida. A troca de áudio foi confirmada pelo estado da WebView, sem captura independente do som; a preferência não é persistida entre reproduções.
+
 Um torrent `.torrent` sintético foi enviado pela interface ao servidor isolado e concluído com o `aria2`; o arquivo apareceu na biblioteca e seu SHA-256 correspondeu ao da origem. O teste usou rastreador e fonte HTTP locais, sem peers externos, com DHT e descoberta local desativados. O `aria2` registrou falha ao associar a porta IPv6, mas concluiu pela fonte HTTP. Em outra verificação, um link magnet foi enviado pela interface e o servidor recebeu metadados e conteúdo de um peer local, sem fonte HTTP de conteúdo; o arquivo concluído também correspondeu ao SHA-256 da origem. Conexões com peers externos não foram verificadas.
 
 Protótipo macOS independente para explorar Dioxus 0.7. Usa um Bjorn Server separado: a biblioteca usa `127.0.0.1:18081` e a administração usa `127.0.0.1:18082`. O servidor da POC mantém configuração e pasta de mídia próprias; por padrão escuta apenas no próprio Mac e não anuncia Bonjour. Não substitui os aplicativos atuais.
