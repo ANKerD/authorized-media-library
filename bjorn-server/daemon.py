@@ -566,7 +566,7 @@ class BjornDaemon:
             if entries is None: entries = [info]
             if not entries: raise ValueError('A playlist não contém itens disponíveis.')
             title = re.sub(r'[\\/:\x00]', '-', str(info.get('title') or 'Playlist')).strip()[:120] or 'Playlist'
-            folder = title if info.get('entries') is not None else f'{title.lstrip(".") or "Áudio"} ({job_id[:8]})' if kind in {'music', 'podcast'} else ''
+            folder = f'{title.lstrip(".") or "Mídia"} ({job_id[:8]})' if info.get('entries') is not None or kind in {'music', 'podcast'} else ''
             if folder and not (root / folder).resolve().is_relative_to(root.resolve()): raise ValueError('Pasta da playlist inválida.')
             items = []
             youtube = (urlparse(url).hostname or '').lower() in YOUTUBE_HOSTS
@@ -574,7 +574,7 @@ class BjornDaemon:
                 if not entry:
                     items.append((job_id, index, f'Item {index}', '', 'failed', 'Item indisponível na playlist.'))
                     continue
-                item_url = entry.get('webpage_url') or entry.get('url') or ''
+                item_url = (entry.get('url') if entry.get('extractor_key') == 'HTML5MediaEmbed' else entry.get('webpage_url') or entry.get('url')) or ''
                 if youtube and re.fullmatch(r'[A-Za-z0-9_-]{11}', str(entry.get('id', ''))):
                     item_url = 'https://www.youtube.com/watch?v=' + entry['id']
                 parsed = urlparse(item_url)
