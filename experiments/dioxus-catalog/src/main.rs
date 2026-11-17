@@ -3,7 +3,8 @@ mod subtitle_patch;
 
 use dioxus::prelude::*;
 use lucide_dioxus::{
-    Download, FileMusic, FilePlay, FileText, Folder as FolderIcon, RefreshCw, Trash,
+    ArrowDown, ArrowUp, Download, FileMusic, FilePlay, FileText, Folder as FolderIcon, RefreshCw,
+    Trash,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -1041,6 +1042,47 @@ async fn fetch<T: serde::de::DeserializeOwned>(url: String) -> Result<T, String>
         .map_err(|e| e.to_string())
 }
 
+async fn reorder_media(item: &Media, data: &Library, down: bool) -> Result<(), String> {
+    let mut ids: Vec<_> = data
+        .media
+        .iter()
+        .filter(|entry| {
+            entry.server_id == item.server_id
+                && entry.folder_id == item.folder_id
+                && !entry.missing_from_server
+        })
+        .map(|entry| entry.id.clone())
+        .collect();
+    let index = ids
+        .iter()
+        .position(|id| id == &item.id)
+        .ok_or("Mídia não encontrada no catálogo")?;
+    let next = if down {
+        index.checked_add(1).filter(|next| *next < ids.len())
+    } else {
+        index.checked_sub(1)
+    }
+    .ok_or("A mídia já está no limite da lista")?;
+    ids.swap(index, next);
+    let response = reqwest::Client::new()
+        .put(format!(
+            "{}/api/library/order",
+            media_base_for(&item.server_id)?
+        ))
+        .json(&serde_json::json!({"folder_id": item.folder_id, "media_ids": ids}))
+        .timeout(std::time::Duration::from_secs(10))
+        .send()
+        .await
+        .map_err(|e| e.without_url().to_string())?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "Servidor recusou a alteração ({}). Confira a lista atualizada e tente novamente.",
+            response.status()
+        ));
+    }
+    Ok(())
+}
+
 fn data_dir() -> Option<std::path::PathBuf> {
     std::env::var_os("BJORN_POC_DATA_DIR")
         .map(std::path::PathBuf::from)
@@ -1625,6 +1667,7 @@ fn App() -> Element {
     let mut server_items = use_signal(Vec::<AdminItem>::new);
     let mut server_error = use_signal(String::new);
     let mut sending = use_signal(|| false);
+    let mut reordering = use_signal(|| false);
     let mut notice = use_signal(String::new);
     let mut refresh = use_signal(|| 0u64);
     use_future(move || async move {
@@ -2230,6 +2273,27 @@ fn App() -> Element {
         .cloned()
         .collect();
     let total_items = folders.len() + media.len();
+    let mut order_groups = std::collections::HashMap::<&str, Vec<&str>>::new();
+    if selected_filter == "Todos" && query.is_empty() {
+        for item in data
+            .media
+            .iter()
+            .filter(|item| item.folder_id == current_folder && !item.missing_from_server)
+        {
+            order_groups
+                .entry(item.server_id.as_str())
+                .or_default()
+                .push(item.id.as_str());
+        }
+    }
+    let order_positions: std::collections::HashMap<_, _> = order_groups
+        .values()
+        .flat_map(|ids| {
+            ids.iter()
+                .enumerate()
+                .map(|(index, id)| (*id, (index > 0, index + 1 < ids.len())))
+        })
+        .collect();
     let folder_limit = folders.len().min(visible_items());
     let media_limit = visible_items().saturating_sub(folder_limit);
     rsx! {
@@ -2791,6 +2855,19 @@ fn App() -> Element {
                                     else if local_media(&item).is_some_and(|local| local.revision != item.revision) { small { class: "media-status", "Cópia local anterior" } }
                                     if let Some(state) = item.processing_state.as_deref().filter(|state| *state != "ready") {
                                         small { class: "media-status", match state { "pending" => "Aguardando preparo", "processing" => "Em preparo", "failed" => "Falha no preparo", _ => "Estado de preparo não reconhecido" } }
+                                    }
+                                }
+                                if let Some((can_up, can_down)) = order_positions.get(item.id.as_str()).copied().filter(|(up, down)| *up || *down) {
+                                    for (down, enabled) in [(false, can_up), (true, can_down)] {
+                                        button { class: "icon-button", disabled: reordering() || !enabled,
+                                            aria_label: action_label(if down { "Mover para baixo" } else { "Mover para cima" }, &item.title, &item.server_id, &server_names),
+                                            title: if down { "Mover para baixo" } else { "Mover para cima" },
+                                            onclick: { let item = item.clone(); move |_| { let item = item.clone(); let data = library().unwrap_or_default(); reordering.set(true); spawn(async move {
+                                                client_notice.set(match reorder_media(&item, &data, down).await { Ok(()) => "Ordem atualizada.".into(), Err(e) => format!("Não foi possível confirmar a ordem: {e}") });
+                                                reordering.set(false); refresh += 1;
+                                            }); } },
+                                            if down { span { aria_hidden: "true", ArrowDown { size: 18 } } } else { span { aria_hidden: "true", ArrowUp { size: 18 } } }
+                                        }
                                     }
                                 }
                                 if let Some(transfer) = downloading().filter(|transfer| transfer.id == item.id) {
