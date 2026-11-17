@@ -1126,6 +1126,22 @@ fn data_dir() -> Option<std::path::PathBuf> {
         })
 }
 
+fn navigate_server(
+    path: String,
+    mut current: Signal<String>,
+    mut error: Signal<String>,
+    mut notice: Signal<String>,
+) {
+    let result = data_dir()
+        .ok_or("Pasta de dados indisponível".to_owned())
+        .and_then(|dir| write_private(&dir.join("server-folder"), path.as_bytes()));
+    if let Err(e) = result {
+        notice.set(format!("Não foi possível guardar a pasta aberta: {e}"));
+    }
+    error.set(String::new());
+    current.set(path);
+}
+
 fn draft_path() -> Option<std::path::PathBuf> {
     data_dir().map(|path| path.join("download-draft"))
 }
@@ -1857,7 +1873,12 @@ fn App() -> Element {
     let mut preview = use_signal(|| None::<(String, ImportPreview)>);
     let mut preview_loading = use_signal(|| false);
     let mut preview_epoch = use_signal(|| 0u64);
-    let mut server_path = use_signal(|| ".".to_owned());
+    let server_path = use_signal(|| {
+        data_dir()
+            .and_then(|dir| std::fs::read_to_string(dir.join("server-folder")).ok())
+            .filter(|path| !path.is_empty())
+            .unwrap_or_else(|| ".".to_owned())
+    });
     let mut new_folder = use_signal(|| {
         data_dir()
             .and_then(|p| std::fs::read_to_string(p.join("folder-draft")).ok())
@@ -1873,6 +1894,12 @@ fn App() -> Element {
     let mut clear_failed_imports = use_signal(|| false);
     let mut folder_download_removal = use_signal(|| None::<String>);
     let mut server_items = use_signal(Vec::<AdminItem>::new);
+    let mut server_items_path = use_signal(|| None::<String>);
+    let mut server_search = use_signal(|| {
+        data_dir()
+            .and_then(|path| std::fs::read_to_string(path.join("server-search-draft")).ok())
+            .unwrap_or_default()
+    });
     let mut server_error = use_signal(String::new);
     let mut sending = use_signal(|| false);
     let mut reordering = use_signal(|| false);
@@ -2369,13 +2396,22 @@ fn App() -> Element {
             let result = reqwest::Client::new()
                 .post(format!("{}/api/admin/library", admin_base()))
                 .json(&serde_json::json!({"path": selected_path, "include_tree": false}))
+                .timeout(std::time::Duration::from_secs(10))
                 .send()
                 .await;
+            if server_path() != selected_path {
+                return;
+            }
             match result {
                 Ok(response) if response.status().is_success() => {
-                    match response.json::<AdminLibrary>().await {
+                    let decoded = response.json::<AdminLibrary>().await;
+                    if server_path() != selected_path {
+                        return;
+                    }
+                    match decoded {
                         Ok(value) => {
                             server_items.set(value.items);
+                            server_items_path.set(Some(selected_path.clone()));
                             server_error.set(String::new());
                         }
                         Err(e) => {
@@ -2540,6 +2576,7 @@ fn App() -> Element {
     let playback_kind =
         queue_origin().map(|origin| media_kind(&origin, &playback_folders).to_owned());
     let query = search_key(search().trim());
+    let admin_query = search_key(server_search().trim());
     let current_folder = folder();
     let selected_filter = filter();
     let mut matching_folders = std::collections::HashSet::new();
@@ -2928,7 +2965,16 @@ fn App() -> Element {
                         });
                     }, "Criar pasta" }
                     if !server_error().is_empty() { p { class: "error", "{server_error}" } }
-                    div { class: "breadcrumbs", button { onclick: move |_| server_path.set(".".to_owned()), "Biblioteca" } span { "{server_path}" } }
+                    div { class: "breadcrumbs", button { onclick: move |_| navigate_server(".".to_owned(), server_path, server_error, notice), "Biblioteca" } span { "{server_path}" } }
+                    label { "Pesquisar nesta pasta"
+                        input { r#type: "search", value: "{server_search}", oninput: move |event| {
+                            let value = event.value();
+                            server_search.set(value.clone());
+                            if let Some(path) = data_dir() {
+                                if let Err(e) = write_private(&path.join("server-search-draft"), value.as_bytes()) { notice.set(format!("Não foi possível guardar a pesquisa: {e}")); }
+                            } else { notice.set("Não foi possível guardar a pesquisa: pasta de dados indisponível.".into()); }
+                        } }
+                    }
                     if let Some(value) = move_draft() {
                         div { class: "queue-job",
                             p { "Organizar: {value.source}" }
@@ -2975,9 +3021,12 @@ fn App() -> Element {
                             button { disabled: sending(), onclick: move |_| trash_selection.set(None), "Cancelar" }
                         }
                     }
-                    for item in server_items() {
+                    if server_items_path().as_deref() != Some(&server_path()) && server_error().is_empty() { p { "Carregando arquivos desta pasta…" } }
+                    if server_items_path().as_deref() == Some(&server_path()) && server_error().is_empty() {
+                        if server_items().iter().all(|item| !search_key(&item.name).contains(&admin_query)) { p { if server_search().trim().is_empty() { "Pasta sem itens." } else { "Nenhum item encontrado nesta pasta." } } }
+                        for item in server_items().into_iter().filter(|item| search_key(&item.name).contains(&admin_query)) {
                         div { class: "media-row",
-                            if item.kind == "folder" { button { class: "entry", onclick: { let path = item.path.clone(); move |_| server_path.set(path.clone()) }, "▸ {item.name}" } }
+                            if item.kind == "folder" { button { class: "entry", onclick: { let path = item.path.clone(); move |_| navigate_server(path.clone(), server_path, server_error, notice) }, "▸ {item.name}" } }
                             else { span { class: "entry", "{item.name}" } }
                             if item.kind == "folder" {
                                 details { summary { "Classificar {item.name}" }
@@ -3019,6 +3068,7 @@ fn App() -> Element {
                                 move_draft.set(Some(value));
                             } }, "Organizar {item.name}" }
                             button { disabled: sending() || trash_selection().is_some() || move_draft().is_some(), onclick: { let item = item.clone(); move |_| trash_selection.set(Some(item.clone())) }, "Lixeira: {item.name}" }
+                        }
                         }
                     }
                 } else {
