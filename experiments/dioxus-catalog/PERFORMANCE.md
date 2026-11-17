@@ -173,3 +173,18 @@ Foram feitos cinco pares, alternando a ordem dos clientes. Cada vídeo foi inici
 Entre o início da primeira janela de medição e o fim da última, o servidor registrou 19 respostas HTTP 206 para mídia: nove com agente AppleCoreMedia e dez com agente WebKit. Os pedidos podem incluir várias faixas por reprodução e não foram associados individualmente a todas as rodadas; a observação do avanço dos players foi feita separadamente. A carga média de um minuto era 1,83 no início e 2,58 após as rodadas. O intervalo efetivamente coberto pelas leituras variou de 3,697 a 3,962 segundos, pois as leituras não coincidiram exatamente com as bordas das janelas.
 
 **Resultado: nenhuma diferença de CPU demonstrada nesta amostra.** A diferença entre as medianas é pequena diante da variação das rodadas. O método mede apenas os processos listados: não inclui GPU, decodificadores ou serviços compartilhados do sistema, nem mede energia ou latência da interface. As janelas tinham dimensões diferentes (900 × 450 e 800 × 632 pontos), as interfaces e funcionalidades diferem, e os clientes não foram reiniciados entre rodadas. O arquivo e a carga são sintéticos e não representam todos os vídeos ou redes. Perfis separados durante reprodução mostraram espera de eventos em ambos e trabalho de renderização no WebKit, mas não identificaram o limitador nem quantificaram o custo de decodificação. Esses dados não demonstram que uma versão seja mais rápida ou que consuma menos energia.
+
+## Diagnóstico da cópia de itens da lista na POC
+
+Em 17/11/2026, foram comparadas duas builds Release instrumentadas da POC: o commit `8e809ff` e o commit `b15ee2a`, cuja única alteração adia a cópia das mídias até depois do limite de itens exibidos. Um servidor HTTP isolado na porta 18081 forneceu o mesmo catálogo sintético de 5.000 PDFs. As builds usaram diretórios separados e permaneceram abertas simultaneamente; a lista inicial mostrava 30 itens em cada uma.
+
+Em cada uma de dez rodadas por build, a automação mudou o filtro para Vídeos e depois voltou para Todos. Antes de cada retorno, confirmou que Vídeos estava vazio; depois, confirmou o primeiro item e o botão para mostrar mais de um total de 5.000. As duas primeiras renderizações de cada build serviram de aquecimento e não constam na tabela. O relógio instrumentado mediu o trecho síncrono do componente Rust desde a leitura do catálogo até a construção do resultado `rsx!`, incluindo a filtragem e as estruturas de ordenação. Não mediu o processamento posterior do Dioxus, a comunicação com a WebView nem o quadro visível. As primeiras cinco rodadas foram na ordem anterior–otimizada e as cinco restantes na ordem inversa. Os valores estão em [view-clones.tsv](benchmarks/view-clones.tsv).
+
+| Build | Mediana | Faixa | Rodadas |
+| --- | ---: | ---: | ---: |
+| Antes | 1,805 ms | 1,662–2,023 ms | 10 |
+| Cópia limitada aos itens exibidos | 0,822 ms | 0,786–0,965 ms | 10 |
+
+Uma amostragem separada da build anterior durante interações encontrou cópias de `Media` e alocações no caminho do componente, mas não mediu sua participação exata no tempo total. A carga média de um minuto passou de 2,23 a 3,59 em dez núcleos, com outros aplicativos ativos. O mesmo processo foi usado em todas as rodadas de cada build; não foram medidas aberturas independentes.
+
+**Resultado limitado:** o trecho síncrono medido foi menor após a alteração nesta fixture. A diferença entre medianas foi cerca de 0,98 ms; não há medição de quadro apresentado ou de tempo de interação completo que demonstre uma melhora perceptível. Esta comparação é entre duas versões da POC e não estabelece vantagem sobre o Bjorn SwiftUI, nem comportamento em bibliotecas reais.
