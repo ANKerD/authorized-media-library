@@ -960,7 +960,7 @@ class BjornDaemon:
             raise ValueError("Escolha uma pasta de mídia e informe uma URL HTTP ou HTTPS.")
         if self.playlist_active or self.download_state["state"] in {"prefetching", "downloading"}: raise ValueError("Já há um download em andamento.")
         if torrent:
-            self.download_state = {"state": "downloading", "url": url, "media_kind": media_kind, "message": "Obtendo torrent e procurando peers…", "progress": 0, "logs": []}
+            self.download_state = {"state": "downloading", "url": url, "media_kind": media_kind, "include_video": include_video, "shared": shared, "max_height": max_height, "message": "Obtendo torrent e procurando peers…", "progress": 0, "logs": []}
             threading.Thread(target=self._download_torrent, args=(root, url, media_kind), daemon=True).start()
             return
         if shared:
@@ -969,7 +969,7 @@ class BjornDaemon:
             destination.mkdir(exist_ok=True)
             root = destination
         self.download_status = "Preparando documento…" if media_kind == "document" else "Identificando conteúdo do link…"
-        self.download_state = {"state": "prefetching", "url": url, "media_kind": media_kind, "include_video": include_video, "audio_only": media_kind in {"music", "podcast"} and not (media_kind == "podcast" and include_video), "message": self.download_status, "progress": 0, "logs": []}
+        self.download_state = {"state": "prefetching", "url": url, "media_kind": media_kind, "include_video": include_video, "shared": shared, "max_height": max_height, "audio_only": media_kind in {"music", "podcast"} and not (media_kind == "podcast" and include_video), "message": self.download_status, "progress": 0, "logs": []}
         target = self._download_document if media_kind == "document" else self._download
         arguments = (root, url, media_kind) if media_kind == "document" else (root, url, media_kind, include_video, max_height)
         threading.Thread(target=target, args=arguments, daemon=True).start()

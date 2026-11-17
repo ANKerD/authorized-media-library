@@ -664,6 +664,8 @@ struct Status {
     running: bool,
     network_paused: bool,
     download_status: String,
+    #[serde(default)]
+    download: Option<ServerDownload>,
     conversion_status: String,
     #[serde(default)]
     subtitles: SubtitleServerStatus,
@@ -672,6 +674,24 @@ struct Status {
     playlist_queue: Vec<PlaylistJob>,
     #[serde(default)]
     imports: Vec<ImportJob>,
+}
+
+#[derive(Clone, Deserialize)]
+struct ServerDownload {
+    state: String,
+    url: String,
+    #[serde(default)]
+    progress: Option<f64>,
+    #[serde(default)]
+    error: Option<String>,
+    #[serde(default)]
+    media_kind: Option<String>,
+    #[serde(default)]
+    include_video: Option<bool>,
+    #[serde(default)]
+    shared: Option<bool>,
+    #[serde(default)]
+    max_height: Option<u32>,
 }
 
 #[derive(Clone, Default, Deserialize)]
@@ -2549,6 +2569,24 @@ fn App() -> Element {
                         }); }, "Reiniciar servidor da POC" }
                         if state.network_paused { p { "Transferências pausadas pela rede." } }
                         if !state.download_status.is_empty() { p { "{state.download_status}" } }
+                        if let Some(download) = state.download.filter(|job| job.state != "idle") {
+                            section { class: "queue-job", aria_label: "Download do servidor",
+                                h3 { "Download do servidor" }
+                                p { "{queue_state(&download.state)} · {download.url}" }
+                                if let Some(progress) = download.progress.filter(|value| value.is_finite() && *value > 0.0 && *value <= 100.0) {
+                                    progress { max: "100", value: "{progress}", aria_label: "Progresso do download do servidor" }
+                                    span { "{progress:.0}%" }
+                                }
+                                if let Some(error) = download.error.as_ref().filter(|value| !value.is_empty()) { p { class: "error", "{error}" } }
+                                if download.state == "failed" && download.shared == Some(false) && download.media_kind.as_deref().is_some_and(|kind| ["video", "music", "podcast", "document"].contains(&kind)) && !download.url.is_empty() {
+                                    button { disabled: sending(), onclick: { let job = download.clone(); move |_| { let job = job.clone(); sending.set(true); spawn(async move {
+                                        let body = serde_json::json!({"url": job.url, "media_kind": job.media_kind, "include_video": job.include_video.unwrap_or(false), "shared": false, "max_height": job.max_height});
+                                        notice.set(match queue_action("download", Some(body)).await { Ok(()) => "Nova tentativa solicitada.".into(), Err(e) => e });
+                                        sending.set(false); refresh += 1;
+                                    }); } }, "Tentar download novamente" }
+                                }
+                            }
+                        }
                         if !state.conversion_status.is_empty() { p { "{state.conversion_status}" } }
                         if !state.subtitles.status.is_empty() { p { "Legendas: {state.subtitles.status}" } }
                         h3 { "Fila" }
