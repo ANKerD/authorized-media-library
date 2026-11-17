@@ -76,3 +76,18 @@ O comando `footprint -p` forneceu o campo `phys_footprint` de cada processo. A t
 Os componentes da POC variaram entre 23–26 MB no processo principal, 11–14 MB na GPU, aproximadamente 5 MB na rede e 25–34 MB no conteúdo. As leituras ocorreram após a verificação pela árvore de acessibilidade, sem intervalo idêntico desde cada abertura; a carga média de um minuto variou de 3,87 a 2,19 em dez núcleos, com outros aplicativos em uso.
 
 **Interpretação limitada:** nesta amostra, a soma observada para a POC foi menor, mas somar footprints pode contar regiões compartilhadas mais de uma vez; não é uma medida de memória exclusiva. A POC exibe 30 entradas inicialmente e o SwiftUI usa sua própria lista virtualizada, e as funcionalidades não são idênticas. Os dados não demonstram menor memória para cargas equivalentes, nem velocidade melhor. Não foram medidos tempo até o quadro visível, rolagem, reprodução ou energia.
+
+## Busca em 5.000 itens
+
+Em 17/11/2026, uma fixture HTTP isolada em `127.0.0.1:18081` serviu um catálogo sintético de 5.000 PDFs. As cópias Release do SwiftUI 0.2.25 e da POC no commit `63b4cf4` acessaram essa mesma resposta. Antes da medição, ambas encontraram `Benchmark 4999`; isso confirmou que a busca alcançava o final da lista. Os dados são sintéticos e não representam transferência ou reprodução de arquivos.
+
+Foram realizadas cinco buscas distintas por cliente, alternando a ordem dentro dos pares. O cronômetro mediu a chamada de acessibilidade para alterar o texto mais a leitura da árvore de acessibilidade; cada amostra só foi considerada correta quando a árvore continha a ação de abrir o título solicitado. Todas as dez amostras retornaram o título esperado.
+
+| Cliente | Buscas em ms | Mediana | Faixa |
+| --- | --- | ---: | ---: |
+| SwiftUI | 1.060, 735, 1.046, 1.125, 974 | 1.046 | 735–1.125 |
+| Dioxus | 586, 923, 655, 768, 948 | 768 | 586–948 |
+
+Para calibrar o custo da ferramenta, repetir o texto já presente e ler a árvore levou 608 e 1.289 ms no SwiftUI e 1.395 e 915 ms no Dioxus. Essa repetição não é uma medida pura da ferramenta: ela ainda pode disparar trabalho nos clientes. Uma amostragem de 15 segundos realizada separadamente durante buscas mostrou chamadas de acessibilidade nos dois processos e, no Dioxus, cópias de objetos da biblioteca e normalização de texto. Ela não mede a participação precisa de cada etapa no intervalo acima. A carga média de um minuto passou de 5,52 a 7,05 em dez núcleos, com outros trabalhos ativos.
+
+**Resultado: inconclusivo.** A diferença entre medianas é menor do que a variação observada na própria calibração, e a medição inclui a automação e a leitura da árvore, sem medir o momento em que o quadro é apresentado na tela. Os clientes ainda diferem em funcionalidades e renderização. Os dados não sustentam uma afirmação de maior velocidade de nenhuma das implementações.
