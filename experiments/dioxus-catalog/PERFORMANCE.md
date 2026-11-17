@@ -108,3 +108,22 @@ Foram 20 buscas distintas por cliente, alternadas; a ordem inicial foi invertida
 Nos pares com o mesmo título, o callback da POC ocorreu em menos tempo em 19 de 20 observações; a mediana das diferenças pareadas foi de 17,3 ms. A carga média de um minuto variou aproximadamente de 5 a 8 em dez núcleos, com outros trabalhos ativos. Uma amostragem separada durante buscas mostrou trabalho de acessibilidade nos dois processos e cópia de objetos e normalização de texto no Dioxus, mas não estabeleceu o custo preciso de cada etapa.
 
 **Resultado limitado ao diagnóstico:** esses registros indicam tempos diferentes até os callbacks instrumentados nesta fixture. Eles não provam uma diferença equivalente na apresentação visual, nem que a POC completa seja mais rápida: os pontos de início e fim não são idênticos, a tela e as funcionalidades diferem, e não foram medidos rolagem, reprodução ou energia. Uma decisão de migração ainda depende dessas medições e da equivalência funcional.
+
+## Início de reprodução por streaming local
+
+Foram preparadas builds Release instrumentadas do Bjorn Desktop SwiftUI 0.2.25 e da POC no commit `36fc3d7`, com dados separados da instalação. Um servidor de mídia Bjorn isolado na porta 18081 serviu cópias do mesmo MP4 sintético de 24 segundos, com áudio silencioso e 26.478 bytes por arquivo. Para iniciar todos os vídeos em zero, uma camada de teste respondeu `0` às consultas de progresso; a biblioteca e os arquivos foram servidos pelo código de mídia. As cópias tinham nomes e identificadores diferentes. Foi usado um vídeo de aquecimento antes das medições.
+
+O relógio começou ao acionar a mídia na lista. No SwiftUI, terminou quando `AVPlayer.timeControlStatus` informou `.playing` para o arquivo solicitado; na POC, terminou quando o evento `playing` da WebView chegou ao código Rust para o mesmo arquivo. A reprodução não foi pausada pela instrumentação. Esses pontos são próximos, mas não idênticos: o evento da WebView atravessa a comunicação entre processos e o observador Swift é despachado para a thread principal. Nenhum dos dois marca a apresentação do primeiro quadro na tela.
+
+Foram medidos dez pares, alternando qual cliente iniciava primeiro. Os vídeos selecionados não eram consecutivos, pois o SwiftUI pode pré-carregar o próximo item da fila. Em cada par, ambos abriram o vídeo solicitado; o servidor registrou respostas HTTP 206 a pedidos de faixa de cada player, e os registros locais de progresso posteriores mostram posição maior que zero nos dois clientes. As medições e as posições verificadas estão em [playback-start.tsv](benchmarks/playback-start.tsv).
+
+| Cliente | Mediana até o evento de reprodução | Faixa | Pares |
+| --- | ---: | ---: | ---: |
+| SwiftUI | 191,9 ms | 141,9–292,4 ms | 10 |
+| Dioxus | 175,5 ms | 61,2–267,2 ms | 10 |
+
+A mediana nos primeiros cinco pares foi 232,3 ms no SwiftUI e 124,3 ms no Dioxus; nos cinco seguintes, foi 191,3 ms e 211,1 ms, respectivamente. A carga média de um minuto foi de aproximadamente 5,9 a 10,4 em dez núcleos, com outros trabalhos ativos. O aquecimento do sistema e a variação de carga não foram isolados. Uma tentativa de perfil separada não conseguiu iniciar os dois vídeos e não identificou o custo dominante.
+
+Uma rodada anterior foi descartada antes desta medição porque a instrumentação pausava o SwiftUI ao primeiro estado `.playing`, antes de confirmar o avanço do vídeo. Nessa rodada também houve um tempo limite da automação e uma amostra que podia ter sido pré-carregada; seus números não foram misturados aos dez pares acima.
+
+**Resultado: nenhuma diferença de velocidade demonstrada neste cenário.** As faixas se sobrepõem, o sentido da diferença muda entre as metades e os pontos de observação não são equivalentes ao primeiro quadro visível. O arquivo é muito pequeno e os caches estavam aquecidos; os resultados não estabelecem desempenho com vídeos reais maiores, rede remota, rolagem ou consumo de energia.
