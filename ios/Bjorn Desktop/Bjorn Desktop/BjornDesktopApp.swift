@@ -1,6 +1,6 @@
 import SwiftUI
 
-final class DesktopAppDelegate: NSObject, NSApplicationDelegate {
+final class DesktopAppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     var stopPlayback: (() async -> Void)?
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -20,6 +20,6 @@ struct BjornDesktopApp: App {
     @NSApplicationDelegateAdaptor(DesktopAppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        WindowGroup { ContentView() }
+        WindowGroup { ContentView().environmentObject(appDelegate) }
     }
 }

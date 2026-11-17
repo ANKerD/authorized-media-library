@@ -213,6 +213,9 @@ private final class PlaybackPresentation: ObservableObject {
 
 struct ContentView: View {
     @StateObject private var cache = MediaCache()
+    #if os(macOS)
+    @EnvironmentObject private var desktopDelegate: DesktopAppDelegate
+    #endif
     @AppStorage("bjorn-import-server-id") private var importServerID = ""
     @AppStorage("api-base") private var apiBase = ""
     @AppStorage("private-server-urls") private var privateURLs = ""
@@ -315,7 +318,7 @@ struct ContentView: View {
         .tint(BjornDesign.accent)
         .onAppear {
             #if os(macOS)
-            (NSApp.delegate as? DesktopAppDelegate)?.stopPlayback = {
+            desktopDelegate.stopPlayback = {
                 player?.pause()
                 if let selectedNetworkTV, let item = playingItem {
                     try? await cache.commandTV("stop", device: selectedNetworkTV.id, item: item)
