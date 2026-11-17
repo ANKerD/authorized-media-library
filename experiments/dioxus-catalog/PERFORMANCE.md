@@ -221,7 +221,7 @@ A medição soma somente os processos indicados, sem contabilizar GPU, decodific
 
 ## CPU na reprodução com a base atualizada
 
-Em uma repetição posterior com a POC atual, a inspeção visual mostrou o player fora da área visível. Essas leituras foram descartadas. As capturas do ensaio abaixo registraram o tamanho das janelas, mas não demonstram que o vídeo da POC estivesse visível durante cada leitura; portanto, a comparação de CPU também não isola o custo de apresentação do vídeo.
+Em uma repetição posterior com a POC atual, a inspeção visual mostrou o player inicialmente fora da área visível. Depois de rolar até ele, a captura da janela mostrou a área do vídeo preta enquanto o progresso avançava; uma captura do desktop constatou que as janelas de teste não estavam visíveis na área de trabalho naquele momento. Isso não permite determinar se a POC apresentava os quadros na tela. Essas leituras foram descartadas. As capturas do ensaio abaixo registraram o tamanho das janelas, mas não demonstram que o vídeo da POC estivesse visível durante cada leitura; portanto, a comparação de CPU também não isola o custo de apresentação do vídeo.
 
 **Resultado: esta amostra não demonstra diferença de CPU entre os clientes.** Em 17/11/2026, foram feitas cinco reproduções por cliente no mesmo Mac de dez núcleos lógicos. A cópia Swift Release foi compilada a partir do código da branch `main` no commit `cca2f2d`; os arquivos dos clientes Apple são idênticos aos do commit `1e9b4eb`, correspondente ao Bjorn Desktop 0.2.25 instalado. A POC Release partiu do commit `8afe821`, com a dimensão inicial da janela ajustada somente na cópia de medição. Não foram alteradas as instalações em uso.
 
