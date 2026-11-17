@@ -1,0 +1,11 @@
+ordem	cliente	intervalo_s	cpu_s	cpu_percentual	posicao_final_s
+1	swift	3.721	0.34	9.14	4
+2	poc	3.702	0.35	9.45	4
+3	poc	3.708	0.34	9.17	4
+4	swift	3.722	0.37	9.94	4
+5	swift	3.700	0.35	9.46	4
+6	poc	3.697	0.32	8.66	4
+7	poc	3.706	0.36	9.71	4
+8	swift	3.962	0.34	8.58	4
+9	swift	3.722	0.37	9.94	4
+10	poc	3.721	0.39	10.48	4
