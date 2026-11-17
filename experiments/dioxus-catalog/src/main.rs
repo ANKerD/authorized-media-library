@@ -3623,8 +3623,16 @@ fn App() -> Element {
                                             }
                                         } }, if shuffle_enabled() { "Desativar ordem aleatória" } else { "Ativar ordem aleatória" } }
                                     }
-                                    for queued in queue.iter() {
+                                    for (index, queued) in queue.iter().enumerate() {
                                         div { class: "queue-item", button { class: "entry", aria_label: action_label("Reproduzir da fila", &queued.title, &queued.server_id, &server_names), onclick: { let queued = queued.clone(); move |_| { start_playback(queued.clone(), player, player_epoch, active_player_epoch, visual_language, syncing, client_notice, progress_version, remote_playback, stale_local); } }, "{queued.title}" }
+                                            button { class: "icon-button", title: "Mover para cima", disabled: index == 0, aria_label: action_label("Mover para cima na fila", &queued.title, &queued.server_id, &server_names), onclick: { let queue = queue.clone(); move |_| {
+                                                let mut order = queue.iter().map(|entry| (entry.server_id.clone(), entry.id.clone())).collect::<Vec<_>>();
+                                                order.swap(index, index - 1); shuffle_order.set(order);
+                                            } }, span { aria_hidden: "true", ArrowUp { size: 18 } } }
+                                            button { class: "icon-button", title: "Mover para baixo", disabled: index + 1 == queue.len(), aria_label: action_label("Mover para baixo na fila", &queued.title, &queued.server_id, &server_names), onclick: { let queue = queue.clone(); move |_| {
+                                                let mut order = queue.iter().map(|entry| (entry.server_id.clone(), entry.id.clone())).collect::<Vec<_>>();
+                                                order.swap(index, index + 1); shuffle_order.set(order);
+                                            } }, span { aria_hidden: "true", ArrowDown { size: 18 } } }
                                             if queued.id == item.id && queued.server_id == item.server_id { span { "Em reprodução" } }
                                             else {
                                                 button { aria_label: action_label("Remover da fila", &queued.title, &queued.server_id, &server_names), onclick: { let key = (queued.server_id.clone(), queued.id.clone()); move |_| { queued_extras.write().retain(|entry| entry != &key); queue_excluded.write().entry(key.0.clone()).or_default().insert(key.1.clone()); } }, "Remover" }
