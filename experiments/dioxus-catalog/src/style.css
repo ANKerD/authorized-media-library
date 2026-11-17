@@ -64,6 +64,8 @@ button.active:hover:not(:disabled) { background: var(--accent); }
 .queue-job { padding: 12px 0; border-bottom: 1px solid var(--border); }
 .queue-item { padding: 8px 0 8px 16px; }
 .player { margin: 16px 0; }
+.playback-controls { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.playback-controls span { color: var(--muted); font-variant-numeric: tabular-nums; }
 video { display: block; width: min(100%, 800px); max-height: 55vh; background: black; }
 audio { display: block; width: min(100%, 800px); }
 .player details { margin: 12px 0; max-width: 800px; }
