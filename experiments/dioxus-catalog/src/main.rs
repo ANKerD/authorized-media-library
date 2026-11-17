@@ -1,6 +1,7 @@
 use dioxus::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
+use tokio::io::AsyncWriteExt;
 
 fn media_base() -> String {
     std::env::var("BJORN_POC_MEDIA")
@@ -502,33 +503,45 @@ fn offline_url(item: &Media) -> Result<Option<String>, String> {
 
 async fn download(item: &Media) -> Result<(), String> {
     let target = media_path(item).ok_or("Identificador de mídia inválido")?;
-    std::fs::create_dir_all(target.parent().ok_or("Diretório inválido")?)
+    tokio::fs::create_dir_all(target.parent().ok_or("Diretório inválido")?)
+        .await
         .map_err(|e| e.to_string())?;
     let partial = target.with_extension("partial");
     let result = async {
-        let mut response = reqwest::get(format!("{}/api/media/{}", media_base(), item.id))
+        let client = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .read_timeout(std::time::Duration::from_secs(30))
+            .build()
+            .map_err(|e| e.to_string())?;
+        let mut response = client
+            .get(format!("{}/api/media/{}", media_base(), item.id))
+            .send()
             .await
             .map_err(|e| e.to_string())?
             .error_for_status()
             .map_err(|e| e.to_string())?;
         let expected = response.content_length();
-        let mut file = std::fs::File::create(&partial).map_err(|e| e.to_string())?;
+        let mut file = tokio::fs::File::create(&partial)
+            .await
+            .map_err(|e| e.to_string())?;
         let mut bytes = 0;
         while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
-            file.write_all(&chunk).map_err(|e| e.to_string())?;
+            file.write_all(&chunk).await.map_err(|e| e.to_string())?;
             bytes += chunk.len() as u64;
         }
         if expected.is_some_and(|size| size != bytes) || item.size.is_some_and(|size| size != bytes)
         {
             return Err("O tamanho recebido não corresponde ao arquivo do servidor.".to_owned());
         }
-        file.sync_all().map_err(|e| e.to_string())?;
-        std::fs::rename(&partial, &target).map_err(|e| e.to_string())?;
+        file.sync_all().await.map_err(|e| e.to_string())?;
+        tokio::fs::rename(&partial, &target)
+            .await
+            .map_err(|e| e.to_string())?;
         Ok(())
     }
     .await;
     if result.is_err() {
-        let _ = std::fs::remove_file(partial);
+        let _ = tokio::fs::remove_file(partial).await;
     }
     result
 }
