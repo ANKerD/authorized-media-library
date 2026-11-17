@@ -351,6 +351,32 @@ fn save_subtitle_draft(value: &SubtitleDraft) -> Result<(), String> {
     write_private(&path, &bytes)
 }
 
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
+struct MoveDraft {
+    source: String,
+    destination: String,
+    name: String,
+}
+
+fn save_move_draft(value: &MoveDraft) -> Result<(), String> {
+    let path = data_dir()
+        .ok_or("Pasta de dados indisponível")?
+        .join("move-draft.json");
+    let bytes = serde_json::to_vec(value).map_err(|e| e.to_string())?;
+    write_private(&path, &bytes)
+}
+
+fn remove_move_draft() -> Result<(), String> {
+    let path = data_dir()
+        .ok_or("Pasta de dados indisponível")?
+        .join("move-draft.json");
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 #[derive(Clone, Deserialize)]
 struct AdminItem {
     name: String,
@@ -677,6 +703,11 @@ fn App() -> Element {
         data_dir()
             .and_then(|p| std::fs::read_to_string(p.join("folder-draft")).ok())
             .unwrap_or_default()
+    });
+    let mut move_draft = use_signal(|| {
+        data_dir()
+            .and_then(|p| std::fs::read(p.join("move-draft.json")).ok())
+            .and_then(|bytes| serde_json::from_slice::<MoveDraft>(&bytes).ok())
     });
     let mut server_items = use_signal(Vec::<AdminItem>::new);
     let mut server_error = use_signal(String::new);
@@ -1067,9 +1098,47 @@ fn App() -> Element {
                     }, "Criar pasta" }
                     if !server_error().is_empty() { p { class: "error", "{server_error}" } }
                     div { class: "breadcrumbs", button { onclick: move |_| server_path.set(".".to_owned()), "Biblioteca" } span { "{server_path}" } }
+                    if let Some(value) = move_draft() {
+                        div { class: "queue-job",
+                            p { "Organizar: {value.source}" }
+                            label { "Pasta de destino (relativa à biblioteca; . indica a raiz)"
+                                input { value: "{value.destination}", oninput: move |event| {
+                                    if let Some(mut value) = move_draft() { value.destination = event.value(); move_draft.set(Some(value.clone()));
+                                        if let Err(e) = save_move_draft(&value) { notice.set(format!("Não foi possível guardar o rascunho: {e}")); }
+                                    }
+                                } }
+                            }
+                            label { "Nome no destino"
+                                input { value: "{value.name}", oninput: move |event| {
+                                    if let Some(mut value) = move_draft() { value.name = event.value(); move_draft.set(Some(value.clone()));
+                                        if let Err(e) = save_move_draft(&value) { notice.set(format!("Não foi possível guardar o rascunho: {e}")); }
+                                    }
+                                } }
+                            }
+                            button { disabled: sending() || value.name.trim().is_empty() || value.destination.trim().is_empty(), onclick: move |_| {
+                                let original = value.clone(); sending.set(true);
+                                spawn(async move {
+                                    let body = serde_json::json!({"source": original.source, "destination_folder": original.destination.trim(), "new_name": original.name.trim()});
+                                    match queue_action("move", Some(body)).await {
+                                        Ok(()) => { notice.set("Item organizado na biblioteca.".into()); if move_draft().as_ref() == Some(&original) { match remove_move_draft() { Ok(()) => move_draft.set(None), Err(e) => notice.set(format!("Item organizado, mas não foi possível remover o rascunho: {e}")) } } refresh += 1; }
+                                        Err(e) => notice.set(e),
+                                    }
+                                    sending.set(false);
+                                });
+                            }, "Mover ou renomear" }
+                            button { disabled: sending(), onclick: move |_| { match remove_move_draft() { Ok(()) => move_draft.set(None), Err(e) => notice.set(format!("Não foi possível descartar o rascunho: {e}")) } }, "Descartar edição" }
+                        }
+                    }
                     for item in server_items() {
-                        if item.kind == "folder" { button { class: "entry", onclick: move |_| server_path.set(item.path.clone()), "▸ {item.name}" } }
-                        else { div { class: "entry", "{item.name}" } }
+                        div { class: "media-row",
+                            if item.kind == "folder" { button { class: "entry", onclick: { let path = item.path.clone(); move |_| server_path.set(path.clone()) }, "▸ {item.name}" } }
+                            else { span { class: "entry", "{item.name}" } }
+                            button { disabled: sending() || move_draft().is_some(), onclick: { let item = item.clone(); move |_| {
+                                let value = MoveDraft { source: item.path.clone(), destination: server_path(), name: item.name.clone() };
+                                if let Err(e) = save_move_draft(&value) { notice.set(format!("Não foi possível guardar o rascunho: {e}")); }
+                                move_draft.set(Some(value));
+                            } }, "Organizar {item.name}" }
+                        }
                     }
                 } else {
                     h2 { "Biblioteca" }
