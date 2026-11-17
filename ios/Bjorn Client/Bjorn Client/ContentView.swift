@@ -1011,6 +1011,10 @@ struct ContentView: View {
                     Button("Atualizar biblioteca") { Task { await cache.load(base: apiBase, privateURLs: privateURLs, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular) } }
                 }
                 if !cache.status.isEmpty { Section { Text(cache.status).foregroundStyle(.secondary) } }
+                Section("Sobre") {
+                    LabeledContent("Versão", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Indisponível")
+                    LabeledContent("Build", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "Indisponível")
+                }
                 Section("Debug") {
                     LabeledContent("Último commit", value: Bundle.main.object(forInfoDictionaryKey: "BjornCommit") as? String ?? "Indisponível")
                         .textSelection(.enabled)
