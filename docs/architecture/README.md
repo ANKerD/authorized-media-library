@@ -61,6 +61,7 @@ Por padrão, a API de mídia usa TCP `8081`; a administração usa `127.0.0.1:80
 ## Persistência e offline
 
 Importações de torrent mantêm na fila o tipo de mídia escolhido; música e podcast também classificam a pasta resultante no catálogo.
+Links individuais de música e podcast também recebem uma pasta própria com a classificação escolhida.
 
 Os arquivos do servidor definem o conteúdo da biblioteca. SQLite guarda identidades, progresso, downloads desejados por dispositivo, importações e trabalhos de legenda. Cada cliente preserva seu catálogo e os arquivos baixados. Ao mover pastas pela API administrativa, o servidor atualiza os caminhos das classificações próprias. Na POC, um download que deixou de constar no catálogo confirmado permanece acessível com sua hierarquia até ser removido localmente; falhas de comunicação não confirmam ausência. Ao receber uma revisão nova, o cliente mantém acessível a cópia anterior até concluir a nova transferência e só remove revisões antigas quando o download é removido. O cliente da POC também guarda localmente a duração e a posição para oferecer a retomada de vídeos; o servidor sincroniza a posição. O servidor limita o cache de AirPlay sem apagar os originais; os detalhes e a janela de proteção estão em [Servidor](server.md).
 

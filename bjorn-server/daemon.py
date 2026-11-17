@@ -565,7 +565,7 @@ class BjornDaemon:
             if entries is None: entries = [info]
             if not entries: raise ValueError('A playlist não contém itens disponíveis.')
             title = re.sub(r'[\\/:\x00]', '-', str(info.get('title') or 'Playlist')).strip()[:120] or 'Playlist'
-            folder = title if info.get('entries') is not None else ''
+            folder = title if info.get('entries') is not None else f'{title.lstrip(".") or "Áudio"} ({job_id[:8]})' if kind in {'music', 'podcast'} else ''
             if folder and not (root / folder).resolve().is_relative_to(root.resolve()): raise ValueError('Pasta da playlist inválida.')
             items = []
             youtube = (urlparse(url).hostname or '').lower() in YOUTUBE_HOSTS
