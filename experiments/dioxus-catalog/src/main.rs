@@ -665,11 +665,19 @@ struct Status {
     network_paused: bool,
     download_status: String,
     conversion_status: String,
+    #[serde(default)]
+    subtitles: SubtitleServerStatus,
     config: ServerConfig,
     #[serde(default)]
     playlist_queue: Vec<PlaylistJob>,
     #[serde(default)]
     imports: Vec<ImportJob>,
+}
+
+#[derive(Clone, Default, Deserialize)]
+struct SubtitleServerStatus {
+    #[serde(default)]
+    status: String,
 }
 
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
@@ -2384,6 +2392,7 @@ fn App() -> Element {
                         if state.network_paused { p { "Transferências pausadas pela rede." } }
                         if !state.download_status.is_empty() { p { "{state.download_status}" } }
                         if !state.conversion_status.is_empty() { p { "{state.conversion_status}" } }
+                        if !state.subtitles.status.is_empty() { p { "Legendas: {state.subtitles.status}" } }
                         h3 { "Fila" }
                         if state.playlist_queue.is_empty() && state.imports.is_empty() { p { "Nenhum item na fila." } }
                         for job in state.playlist_queue {
