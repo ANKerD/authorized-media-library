@@ -1502,10 +1502,11 @@ async fn run_requested_download(
     mut downloading: Signal<Transfers>,
     mut downloads_version: Signal<u64>,
     mut notice: Signal<String>,
-) {
+) -> bool {
     notice.set(format!("Baixando {}…", item.title));
     let result = download(&item, registry, downloading).await;
     let still_wanted = download_sync::wanted(&registry(), &item);
+    let retry = still_wanted && result.is_err();
     if !still_wanted {
         notice.set("Download cancelado.".into());
         if result.is_ok() {
@@ -1536,6 +1537,7 @@ async fn run_requested_download(
         }
     }
     downloading.write().remove(&transfer_key(&item));
+    retry
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -2344,10 +2346,11 @@ fn App() -> Element {
         move || {
             let wakeup = wakeup.clone();
             async move {
-                let mut attempted = std::collections::HashMap::<
-                    (String, String, Option<String>),
-                    std::time::Instant,
-                >::new();
+                let attempted =
+                    std::rc::Rc::new(std::cell::RefCell::new(std::collections::HashMap::<
+                        (String, String, Option<String>),
+                        std::time::Instant,
+                    >::new()));
                 let mut patch_attempted = std::collections::HashMap::<
                     (String, String, Option<String>),
                     std::time::Instant,
@@ -2372,26 +2375,25 @@ fn App() -> Element {
                                         .processing_state
                                         .as_deref()
                                         .is_none_or(|state| state == "ready")
-                                    && attempted
-                                        .get(&(
-                                            item.server_id.clone(),
-                                            item.id.clone(),
-                                            item.revision.clone(),
-                                        ))
-                                        .is_none_or(|time| time.elapsed().as_secs() >= 15)
+                                    && (download_sync::is_priority(&desired, item)
+                                        || attempted
+                                            .borrow()
+                                            .get(&(
+                                                item.server_id.clone(),
+                                                item.id.clone(),
+                                                item.revision.clone(),
+                                            ))
+                                            .is_none_or(|time| time.elapsed().as_secs() >= 15))
                             })
                             .cloned()
                             .collect();
                         candidates.sort_by_key(|item| !download_sync::is_priority(&desired, item));
                         let slots = 6usize.saturating_sub(downloading.peek().len());
                         for item in candidates.into_iter().take(slots) {
-                            attempted.insert(
-                                (
-                                    item.server_id.clone(),
-                                    item.id.clone(),
-                                    item.revision.clone(),
-                                ),
-                                std::time::Instant::now(),
+                            let key = (
+                                item.server_id.clone(),
+                                item.id.clone(),
+                                item.revision.clone(),
                             );
                             downloading.write().insert(
                                 transfer_key(&item),
@@ -2401,8 +2403,9 @@ fn App() -> Element {
                                 },
                             );
                             let wakeup = wakeup.clone();
+                            let attempted = attempted.clone();
                             spawn(async move {
-                                run_requested_download(
+                                let retry = run_requested_download(
                                     item.clone(),
                                     registry,
                                     downloading,
@@ -2410,6 +2413,13 @@ fn App() -> Element {
                                     client_notice,
                                 )
                                 .await;
+                                if retry {
+                                    attempted
+                                        .borrow_mut()
+                                        .insert(key, std::time::Instant::now());
+                                } else {
+                                    attempted.borrow_mut().remove(&key);
+                                }
                                 if let Err(e) = download_sync::clear_priority(registry, &item) {
                                     client_notice.set(format!(
                                         "Não foi possível atualizar a prioridade: {e}"

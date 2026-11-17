@@ -50,7 +50,7 @@ O painel administrativo da POC também solicita a geração de legendas para arq
 
 O player da POC consulta as faixas de áudio e legenda expostas pela WebView e permite selecioná-las ou desativar legendas. A disponibilidade depende do formato e do suporte da WebView. As preferências de idioma são guardadas no cliente e reaplicadas após o carregamento das faixas, quando compatíveis.
 
-A fila local da POC inicia até seis downloads simultâneos; o cancelamento e o progresso são individuais. A atualização incremental de legendas aguarda a conclusão das transferências ativas.
+A fila local da POC inicia até seis downloads simultâneos; o cancelamento e o progresso são individuais. Após falha, uma nova tentativa automática aguarda pelo menos 15 segundos; priorizar o item libera a próxima tentativa. A atualização incremental de legendas aguarda a conclusão das transferências ativas.
 
 Bonjour anuncia `_bjorn._tcp.local.` na rede local. Os clientes associam endereços à identidade retornada pelo servidor e lembram rotas para novas tentativas. Endereços manuais permitem acesso por Tailscale. A conexão persistente significa cadastro e reconexão, sem um socket permanente.
 
