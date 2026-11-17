@@ -1081,7 +1081,7 @@ class BjornDaemon:
         if deno: command += ['--js-runtimes', f'deno:{deno}']
         if audio_only:
             if not ffmpeg: raise ValueError("O download apenas de áudio requer o ffmpeg instalado.")
-            command += ["--no-warnings", "--ffmpeg-location", ffmpeg, "--format", "bestaudio[ext=m4a]/bestaudio", "--extract-audio", "--audio-format", "m4a"]
+            command += ["--no-warnings", "--ffmpeg-location", ffmpeg, "--format", "bestaudio[ext=m4a]/bestaudio/best", "--extract-audio", "--audio-format", "m4a"]
         elif ffmpeg:
             command += ["--no-warnings", "--ffmpeg-location", ffmpeg, "--format", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/bestvideo+bestaudio/best", "--merge-output-format", "mp4"]
         else:

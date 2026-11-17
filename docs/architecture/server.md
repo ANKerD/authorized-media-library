@@ -60,6 +60,7 @@ A ação “Tentar todas novamente” reenfileira de uma vez as consultas de pla
 
 Links de áudio e vídeo enviados pela interface entram em uma fila persistente. O servidor consulta os itens e baixa cada um automaticamente em rede não tarifada e sem restrições. Em rede tarifada ou restrita, a consulta do link exige confirmação e cada item exige autorização própria; uma mudança de rede pausa os downloads não autorizados. A fila sobrevive a reinícios e preserva arquivos existentes. Uma playlist colocada em pausa administrativa mantém a liberação individual e oferece retomada dos downloads automáticos pela interface.
 Para links individuais de música e podcast, o servidor cria uma pasta identificada pela solicitação e aplica nela o tipo escolhido. Downloads anteriores não são movidos nem reclassificados.
+Ao extrair áudio, o servidor prefere uma faixa de áudio separada; se não houver uma disponível, tenta a mídia combinada e extrai o áudio com ffmpeg.
 
 Quando o download falha, LM Studio pode escolher entre URLs de mídia extraídas de uma quantidade limitada do HTML. O fallback não executa código proposto pelo modelo e não garante suporte a qualquer site.
 
