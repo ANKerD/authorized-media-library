@@ -24,6 +24,8 @@ fn admin_base() -> String {
 
 #[derive(Clone, Default, Deserialize, Serialize)]
 struct Library {
+    #[serde(default)]
+    server_id: String,
     folders: Vec<Folder>,
     media: Vec<Media>,
 }
@@ -1158,7 +1160,11 @@ fn App() -> Element {
         let _ = refresh();
         let selected_path = server_path();
         async move {
-            match fetch::<Library>(format!("{}/api/library", media_base())).await {
+            match fetch::<Library>(format!("{}/api/library", media_base())).await.and_then(|data| {
+                if data.server_id.is_empty() || data.media.iter().any(|item| item.server_id != data.server_id) {
+                    Err("O catálogo não identifica consistentemente seu servidor.".into())
+                } else { Ok(data) }
+            }) {
             Ok(data) => {
                 let cached = data_dir().ok_or("Pasta de dados indisponível".to_owned())
                     .and_then(|dir| serde_json::to_vec(&data).map_err(|e| e.to_string()).and_then(|bytes| write_private(&dir.join("library.json"), &bytes)));

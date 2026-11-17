@@ -46,7 +46,7 @@ flowchart TB
 
 Bonjour anuncia `_bjorn._tcp.local.` na rede local. Os clientes associam endereços à identidade retornada pelo servidor e lembram rotas para novas tentativas. Endereços manuais permitem acesso por Tailscale. A conexão persistente significa cadastro e reconexão, sem um socket permanente.
 
-Por padrão, a API de mídia usa TCP `8081`; a administração usa `127.0.0.1:8082`. A POC Dioxus pode iniciar uma instância isolada em `127.0.0.1:18081` e `127.0.0.1:18082`, com configuração e biblioteca separadas. Seu cliente mantém e sincroniza a lista de downloads desejados por dispositivo e tenta novamente os arquivos ausentes enquanto está aberto. O painel da POC consulta resoluções pela API administrativa e preserva as opções de envio em rascunho local. Os contratos estão em [core.py](../../bjorn-server/core.py) e [daemon.py](../../bjorn-server/daemon.py). A busca da biblioteca nos clientes Apple opera sobre os catálogos já recebidos.
+Por padrão, a API de mídia usa TCP `8081`; a administração usa `127.0.0.1:8082`. A POC Dioxus pode iniciar uma instância isolada em `127.0.0.1:18081` e `127.0.0.1:18082`, com configuração e biblioteca separadas. Seu cliente valida o identificador do servidor e a propriedade das mídias recebidas antes de substituir o catálogo local. Mantém e sincroniza a lista de downloads desejados por dispositivo e tenta novamente os arquivos ausentes enquanto está aberto. O painel da POC consulta resoluções pela API administrativa e preserva as opções de envio em rascunho local. Os contratos estão em [core.py](../../bjorn-server/core.py) e [daemon.py](../../bjorn-server/daemon.py). A busca da biblioteca nos clientes Apple opera sobre os catálogos já recebidos.
 
 ## Persistência e offline
 
