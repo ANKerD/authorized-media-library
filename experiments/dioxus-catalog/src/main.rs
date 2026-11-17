@@ -39,6 +39,8 @@ struct Media {
     size: Option<u64>,
     #[serde(default)]
     revision: Option<String>,
+    #[serde(default)]
+    visual_languages: Vec<String>,
 }
 fn folder_path(folders: &[Folder], selected: &Folder) -> Vec<(String, String)> {
     let mut path = Vec::new();
@@ -141,11 +143,13 @@ struct ImportJob {
 
 fn queue_state(state: &str) -> &str {
     match state {
+        "idle" => "Nenhuma solicitação em andamento",
         "listing" => "Consultando",
         "ready" => "Ativa",
         "paused" => "Pausada",
         "queued" => "Na fila",
-        "downloading" | "processing" => "Baixando",
+        "downloading" => "Baixando",
+        "processing" => "Em processamento",
         "downloaded" | "completed" => "Concluído",
         "failed" | "dlq" => "Falhou",
         other => other,
@@ -175,6 +179,176 @@ async fn queue_action(path: &str, body: Option<serde_json::Value>) -> Result<(),
             .and_then(|v| v.get("detail").and_then(|x| x.as_str()).map(str::to_owned));
         Err(detail.unwrap_or_else(|| format!("Servidor recusou a operação: {status}")))
     }
+}
+
+#[derive(Clone)]
+struct VisualTrack {
+    media_id: String,
+    language: String,
+    revision: String,
+    data: serde_json::Value,
+}
+
+fn visual_html() -> Option<&'static str> {
+    let source = include_str!("../../../ios/Bjorn Client/Bjorn Client/SubtitleSupport.swift");
+    source
+        .split_once("    static let html = #\"\"\"")?
+        .1
+        .split_once("    \"\"\"#")
+        .map(|(html, _)| html)
+}
+
+fn valid_visual(data: &serde_json::Value, item: &Media, language: &str) -> bool {
+    let dimensions = ["width", "height"].iter().all(|key| {
+        data.get(key)
+            .and_then(|v| v.as_f64())
+            .is_some_and(|v| v > 0.0 && v <= 32768.0)
+    });
+    let valid_box = |value: &serde_json::Value| {
+        value.as_array().is_some_and(|values| {
+            values.len() == 4
+                && values
+                    .iter()
+                    .all(|v| v.as_f64().is_some_and(|v| (0.0..=1.0).contains(&v)))
+        })
+    };
+    let valid_time = |value: &serde_json::Value| {
+        let start = value.get("start").and_then(|v| v.as_f64());
+        let end = value.get("end").and_then(|v| v.as_f64());
+        matches!((start, end), (Some(start), Some(end)) if start >= 0.0 && end > start)
+    };
+    item.revision.is_some()
+        && data.get("version").and_then(|v| v.as_u64()) == Some(1)
+        && data.get("language").and_then(|v| v.as_str()) == Some(language)
+        && data.get("source_revision").and_then(|v| v.as_str()) == item.revision.as_deref()
+        && dimensions
+        && data.get("revision").and_then(|v| v.as_str()).is_some()
+        && data
+            .get("cues")
+            .and_then(|v| v.as_array())
+            .is_some_and(|cues| {
+                cues.iter().all(|cue| {
+                    valid_time(cue)
+                        && cue.get("box").is_some_and(&valid_box)
+                        && cue.get("text").and_then(|v| v.as_str()).is_some()
+                        && cue.get("original").and_then(|v| v.as_str()).is_some()
+                        && cue.get("font").and_then(|v| v.as_str()).is_some()
+                        && cue.get("color").and_then(|v| v.as_str()).is_some()
+                })
+            })
+        && data
+            .get("frames")
+            .and_then(|v| v.as_array())
+            .is_some_and(|frames| {
+                frames.iter().all(|frame| {
+                    valid_time(frame)
+                        && frame
+                            .get("avoid")
+                            .and_then(|v| v.as_array())
+                            .is_some_and(|boxes| boxes.iter().all(&valid_box))
+                })
+            })
+}
+
+fn visual_path(item: &Media, language: &str) -> Option<std::path::PathBuf> {
+    if progress_path(item).is_none()
+        || !(2..=3).contains(&language.len())
+        || !language.bytes().all(|b| b.is_ascii_lowercase())
+    {
+        return None;
+    }
+    data_dir().map(|dir| {
+        dir.join("visual")
+            .join(format!("{}.{}.json", item.id, language))
+    })
+}
+
+async fn load_visual(
+    item: &Media,
+    language: &str,
+) -> Result<(serde_json::Value, Option<String>), String> {
+    let path = visual_path(item, language).ok_or("Idioma ou identificador inválido")?;
+    let cached = || {
+        std::fs::read(&path)
+            .ok()
+            .filter(|bytes| bytes.len() <= 16 * 1024 * 1024)
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            .filter(|data| valid_visual(data, item, language))
+    };
+    let local_video = media_path(item).is_some_and(|path| path.is_file());
+    let result = async {
+        let mut response = reqwest::Client::new()
+            .get(format!(
+                "{}/api/media/{}/visual-subtitles/{language}",
+                media_base(),
+                item.id
+            ))
+            .timeout(std::time::Duration::from_secs(15))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .error_for_status()
+            .map_err(|e| e.to_string())?;
+        if response
+            .content_length()
+            .is_some_and(|size| size > 16 * 1024 * 1024)
+        {
+            return Err("Tradução visual excede o limite de tamanho".into());
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+            if bytes.len() + chunk.len() > 16 * 1024 * 1024 {
+                return Err("Tradução visual excede o limite de tamanho".into());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let data: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        if !valid_visual(&data, item, language) {
+            return Err("Tradução visual não corresponde à mídia".into());
+        }
+        let warning = write_private(&path, &bytes)
+            .err()
+            .map(|e| format!("Não foi possível salvar a tradução visual para uso offline: {e}"));
+        Ok((data, warning))
+    }
+    .await;
+    match result {
+        Ok(value) => Ok(value),
+        Err(error) => match local_video.then(cached).flatten() {
+            Some(data) => Ok((data, None)),
+            None => Err(error),
+        },
+    }
+}
+
+#[derive(Clone, Deserialize)]
+struct SubtitleStatus {
+    state: String,
+    error: String,
+}
+
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
+struct SubtitleDraft {
+    target: String,
+    source: String,
+    mode: String,
+}
+impl Default for SubtitleDraft {
+    fn default() -> Self {
+        Self {
+            target: "pt".into(),
+            source: "auto".into(),
+            mode: "dialogue".into(),
+        }
+    }
+}
+
+fn save_subtitle_draft(value: &SubtitleDraft) -> Result<(), String> {
+    let path = data_dir()
+        .ok_or("Pasta de dados indisponível")?
+        .join("subtitle-draft.json");
+    let bytes = serde_json::to_vec(value).map_err(|e| e.to_string())?;
+    write_private(&path, &bytes)
 }
 
 #[derive(Clone, Deserialize)]
@@ -460,6 +634,20 @@ fn App() -> Element {
     let mut search = use_signal(String::new);
     let mut filter = use_signal(|| "Todos");
     let mut player = use_signal(|| None::<(Media, String)>);
+    let mut visual_language = use_signal(String::new);
+    let mut visual_track = use_signal(|| None::<VisualTrack>);
+    let mut visual_error = use_signal(String::new);
+    let mut subtitle_draft = use_signal(|| {
+        data_dir()
+            .and_then(|p| std::fs::read(p.join("subtitle-draft.json")).ok())
+            .and_then(|bytes| serde_json::from_slice::<SubtitleDraft>(&bytes).ok())
+            .unwrap_or_default()
+    });
+    let mut subtitle_status = use_signal(|| None::<(String, SubtitleStatus)>);
+    let mut subtitle_error = use_signal(|| None::<(String, String)>);
+    let mut subtitle_message = use_signal(|| None::<(String, String)>);
+    let mut subtitle_sending = use_signal(|| false);
+    let mut subtitle_epoch = use_signal(|| 0u64);
     let syncing = use_signal(|| false);
     let mut last_position = use_signal(std::time::Instant::now);
     let mut downloading = use_signal(|| None::<String>);
@@ -487,6 +675,81 @@ fn App() -> Element {
     let mut sending = use_signal(|| false);
     let mut notice = use_signal(String::new);
     let mut refresh = use_signal(|| 0u64);
+    use_resource(move || {
+        let item = player().map(|(item, _)| item);
+        let language = visual_language();
+        async move {
+            visual_track.set(None);
+            visual_error.set(String::new());
+            if let Some(item) = item
+                .filter(|item| !language.is_empty() && item.visual_languages.contains(&language))
+            {
+                match load_visual(&item, &language).await {
+                    Ok((data, warning)) => {
+                        if let Some(warning) = warning {
+                            client_notice.set(warning);
+                        }
+                        let revision = data
+                            .get("revision")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default()
+                            .to_owned();
+                        visual_track.set(Some(VisualTrack {
+                            media_id: item.id,
+                            language,
+                            revision,
+                            data,
+                        }));
+                    }
+                    Err(error) => visual_error.set(format!(
+                        "Não foi possível carregar a tradução visual: {error}"
+                    )),
+                }
+            }
+        }
+    });
+    use_future(move || async move {
+        loop {
+            if let Some((item, _)) = player().filter(|(item, _)| {
+                item.content_type.starts_with("video/") && progress_path(item).is_some()
+            }) {
+                let epoch = subtitle_epoch();
+                let id = item.id.clone();
+                let result =
+                    fetch::<SubtitleStatus>(format!("{}/api/media/{id}/subtitles", media_base()))
+                        .await;
+                if subtitle_epoch() == epoch
+                    && player()
+                        .as_ref()
+                        .is_some_and(|(current, _)| current.id == id)
+                {
+                    match result {
+                        Ok(value) => {
+                            if value.state == "completed"
+                                && subtitle_status().is_some_and(|(previous_id, previous)| {
+                                    previous_id == id
+                                        && ["queued", "processing"]
+                                            .contains(&previous.state.as_str())
+                                })
+                            {
+                                refresh += 1;
+                            }
+                            subtitle_status.set(Some((id, value)));
+                            subtitle_error.set(None);
+                        }
+                        Err(e) => {
+                            subtitle_status.set(None);
+                            subtitle_error.set(Some((
+                                id,
+                                format!("Não foi possível verificar o estado das legendas: {e}"),
+                            )));
+                        }
+                    }
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        }
+    });
     use_future(move || async move {
         loop {
             let items = library().map(|value| value.media).unwrap_or_default();
@@ -519,6 +782,14 @@ fn App() -> Element {
                 let cached = data_dir().ok_or("Pasta de dados indisponível".to_owned())
                     .and_then(|dir| serde_json::to_vec(&data).map_err(|e| e.to_string()).and_then(|bytes| write_private(&dir.join("library.json"), &bytes)));
                 if let Err(e) = cached { client_notice.set(format!("Não foi possível atualizar a biblioteca offline: {e}")); }
+                if let Some((mut current, source)) = player() {
+                    if let Some(updated) = data.media.iter().find(|item| item.id == current.id) {
+                        if updated.visual_languages != current.visual_languages {
+                            current.visual_languages = updated.visual_languages.clone();
+                            player.set(Some((current, source)));
+                        }
+                    }
+                }
                 library.set(Some(data));
                 error.set(String::new());
             }
@@ -713,7 +984,10 @@ fn App() -> Element {
                                 let result = reqwest::Client::new().put(format!("{}/api/admin/config", admin_base())).json(&value).timeout(std::time::Duration::from_secs(15)).send().await;
                                 match result {
                                     Ok(response) if response.status().is_success() => {
-                                        notice.set("Configuração salva.".into());
+                                        match response.json::<Status>().await {
+                                            Ok(updated) => { status.set(Some(updated)); admin_error.set(String::new()); notice.set("Configuração salva.".into()); },
+                                            Err(_) => { admin_error.set("Configuração salva; verificando o estado atual do servidor.".into()); notice.set("Configuração salva.".into()); },
+                                        }
                                         if config().as_ref() == Some(&value) { config.set(None); if let Some(dir) = data_dir() { let _ = std::fs::remove_file(dir.join("server-config-draft.json")); } }
                                         refresh += 1;
                                     }
@@ -792,12 +1066,91 @@ fn App() -> Element {
                                 onerror: move |_| client_notice.set("Não foi possível reproduzir esta mídia. Verifique o formato e a conexão.".into()),
                                 onpause: { let item = item.clone(); move |_| { let item = item.clone(); spawn(async move { save_position(item, syncing, client_notice).await; }); } }
                             } }
-                            else { video { id: "bjorn-player", "data-media-id": "{item.id}", controls: true, autoplay: true, src: "{source}",
+                            else { div { class: "video-stage", video { id: "bjorn-player", "data-media-id": "{item.id}", controls: true, autoplay: true, src: "{source}",
                                 onloadedmetadata: { let item = item.clone(); move |_| { let item = item.clone(); spawn(async move { let seconds = resume(&item).await; if seconds > 0.0 { let _ = document::eval(&format!("const p = document.getElementById('bjorn-player'); if (p && p.dataset.mediaId === '{}' && p.currentTime < 2) p.currentTime = {seconds};", item.id)).await; } }); } },
                                 ontimeupdate: { let item = item.clone(); move |_| { if last_position().elapsed().as_secs() >= 5 { last_position.set(std::time::Instant::now()); let item = item.clone(); spawn(async move { save_position(item, syncing, client_notice).await; }); } } },
                                 onerror: move |_| client_notice.set("Não foi possível reproduzir esta mídia. Verifique o formato e a conexão.".into()),
                                 onpause: { let item = item.clone(); move |_| { let item = item.clone(); spawn(async move { save_position(item, syncing, client_notice).await; }); } }
+                            }
+                            if let Some(track) = visual_track().filter(|track| track.media_id == item.id && track.language == visual_language()) {
+                                if let Some(html) = visual_html() {
+                                    iframe { key: "{track.media_id}-{track.language}-{track.revision}", id: "visual-overlay", class: "visual-overlay", title: "Tradução de texto na imagem", srcdoc: "{html}",
+                                        onload: move |_| { let track = track.clone(); spawn(async move {
+                                            let eval = document::eval(r#"const payload = await dioxus.recv(); const frame = document.getElementById('visual-overlay'); const video = document.getElementById('bjorn-player'); if (!frame || !video || video.dataset.mediaId !== payload.id || typeof frame.contentWindow.setTrack !== 'function') return false; const target = frame.contentWindow; target.setTrack(payload.track); const draw = () => { if (frame.isConnected && video.isConnected) target.render(video.currentTime, 64); }; video.addEventListener('timeupdate', draw); video.addEventListener('seeked', draw); video.addEventListener('loadedmetadata', draw); draw(); return true;"#);
+                                            let sent = eval.send(serde_json::json!({"id": track.media_id, "track": track.data}));
+                                            if sent.is_err() || !matches!(eval.await, Ok(serde_json::Value::Bool(true))) { visual_error.set("Não foi possível exibir a tradução visual.".into()); }
+                                        }); }
+                                    }
+                                } else { p { class: "error", "Não foi possível carregar a apresentação da tradução visual." } }
+                            }
                             } }
+                            if item.content_type.starts_with("video/") {
+                                if !item.visual_languages.is_empty() {
+                                    label { "Texto na imagem"
+                                        select { value: "{visual_language}", onchange: move |event| visual_language.set(event.value()),
+                                            option { value: "", "Desativado" }
+                                            for language in item.visual_languages.iter().filter(|language| visual_path(&item, language).is_some()) {
+                                                option { value: "{language}", "{language}" }
+                                            }
+                                        }
+                                    }
+                                    if !visual_error().is_empty() { p { class: "error", "{visual_error}" } }
+                                }
+                                details {
+                                    summary { "Gerar legendas" }
+                                    p { "A geração usa a configuração atual do servidor da POC." }
+                                    label { "Idioma de destino"
+                                        input { value: "{subtitle_draft().target}", placeholder: "Ex.: pt ou espanhol", oninput: move |event| {
+                                            let mut value = subtitle_draft(); value.target = event.value(); subtitle_draft.set(value.clone());
+                                            if let Err(e) = save_subtitle_draft(&value) { client_notice.set(format!("Não foi possível guardar o rascunho: {e}")); }
+                                        } }
+                                    }
+                                    label { "Idioma do áudio"
+                                        select { value: "{subtitle_draft().source}", onchange: move |event| {
+                                            let mut value = subtitle_draft(); value.source = event.value(); subtitle_draft.set(value.clone());
+                                            if let Err(e) = save_subtitle_draft(&value) { client_notice.set(format!("Não foi possível guardar o rascunho: {e}")); }
+                                        },
+                                            option { value: "auto", "Detectar automaticamente" }
+                                            option { value: "en", "Inglês" } option { value: "pt", "Português" }
+                                            option { value: "fr", "Francês" } option { value: "de", "Alemão" }
+                                            option { value: "es", "Espanhol" } option { value: "ja", "Japonês" }
+                                            option { value: "zh", "Chinês" } option { value: "ko", "Coreano" } option { value: "th", "Tailandês" }
+                                        }
+                                    }
+                                    label { "Conteúdo"
+                                        select { value: "{subtitle_draft().mode}", onchange: move |event| {
+                                            let mut value = subtitle_draft(); value.mode = event.value(); subtitle_draft.set(value.clone());
+                                            if let Err(e) = save_subtitle_draft(&value) { client_notice.set(format!("Não foi possível guardar o rascunho: {e}")); }
+                                        },
+                                            option { value: "dialogue", "Diálogo" }
+                                            option { value: "both", "Diálogo e texto na imagem" }
+                                            option { value: "visual", "Texto na imagem" }
+                                        }
+                                    }
+                                    if let Some((_, job)) = subtitle_status().filter(|(id, _)| id == &item.id) {
+                                        p { "Estado: {queue_state(&job.state)}" }
+                                        if !job.error.is_empty() { p { class: "error", "{job.error}" } }
+                                    } else if let Some((_, error)) = subtitle_error().filter(|(id, _)| id == &item.id) { p { class: "error", "{error}" } }
+                                    else { p { "Verificando estado das legendas…" } }
+                                    if let Some((_, message)) = subtitle_message().filter(|(id, _)| id == &item.id) { p { "{message}" } }
+                                    button { disabled: subtitle_sending() || progress_path(&item).is_none() || subtitle_draft().target.trim().chars().count() < 2 || subtitle_draft().target.trim().chars().count() > 80 || !subtitle_status().is_some_and(|(id, job)| id == item.id && !["queued", "processing"].contains(&job.state.as_str())),
+                                        onclick: { let id = item.id.clone(); move |_| { let id = id.clone(); let original = subtitle_draft(); let mut value = original.clone(); value.target = value.target.trim().to_owned(); subtitle_sending.set(true); subtitle_epoch += 1; subtitle_message.set(None);
+                                            spawn(async move {
+                                                let result = reqwest::Client::new().post(format!("{}/api/media/{id}/subtitles", media_base())).json(&value).timeout(std::time::Duration::from_secs(30)).send().await;
+                                                match result {
+                                                    Ok(response) if response.status() == reqwest::StatusCode::ACCEPTED => {
+                                                        subtitle_message.set(Some((id.clone(), "Solicitação enviada ao servidor.".into())));
+                                                        subtitle_status.set(Some((id.clone(), SubtitleStatus { state: "queued".into(), error: String::new() })));
+                                                        if subtitle_draft() == original { subtitle_draft.set(SubtitleDraft::default()); if let Some(dir) = data_dir() { let _ = std::fs::remove_file(dir.join("subtitle-draft.json")); } }
+                                                    }
+                                                    Ok(response) => { let code = response.status(); let detail = response.json::<serde_json::Value>().await.ok().and_then(|v| v.get("detail").and_then(|v| v.as_str()).map(str::to_owned)); subtitle_message.set(Some((id, detail.unwrap_or_else(|| format!("Servidor recusou o pedido: {code}"))))); }
+                                                    Err(e) => subtitle_message.set(Some((id, format!("Não foi possível confirmar a solicitação: {e}")))),
+                                                }
+                                                subtitle_sending.set(false);
+                                            });
+                                        } }, "Solicitar geração" }
+                                }
+                            }
                         }
                     }
                     section { aria_label: "Itens da biblioteca",
@@ -805,7 +1158,7 @@ fn App() -> Element {
                         for item in media {
                             div { class: "media-row",
                                 button { class: "entry", disabled: item.processing_state.as_deref().is_some_and(|state| state != "ready") && !media_path(&item).is_some_and(|p| p.is_file()), onclick: { let item = item.clone(); move |_| {
-                                    if item.content_type.starts_with("video/") || item.content_type.starts_with("audio/") { match offline_url(&item) { Ok(source) => player.set(Some((item.clone(), source.unwrap_or_else(|| format!("{}/api/media/{}", media_base(), item.id))))), Err(e) => client_notice.set(format!("Não foi possível acessar o arquivo local: {e}")) } }
+                                    if item.content_type.starts_with("video/") || item.content_type.starts_with("audio/") { visual_language.set(String::new()); match offline_url(&item) { Ok(source) => player.set(Some((item.clone(), source.unwrap_or_else(|| format!("{}/api/media/{}", media_base(), item.id))))), Err(e) => client_notice.set(format!("Não foi possível acessar o arquivo local: {e}")) } }
                                     else if let Err(e) = std::process::Command::new("open").arg(format!("{}/api/media/{}", media_base(), item.id)).spawn() { client_notice.set(format!("Não foi possível abrir o arquivo: {e}")); }
                                 } }, "▶  {item.title}" }
                                 if let Some(file) = media_path(&item).filter(|p| p.is_file()) {
