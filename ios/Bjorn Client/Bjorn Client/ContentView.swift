@@ -250,6 +250,7 @@ struct ContentView: View {
     #if os(macOS)
     @State private var desktopVolume = 1.0
     @State private var desktopMuted = false
+    @State private var showsDesktopVolume = false
     @State private var isDesktopVideoExpanded = false
     @State private var showsDesktopQueue = true
     #endif
@@ -1579,54 +1580,74 @@ struct ContentView: View {
                 .help("Fechar vídeo")
                 .accessibilityLabel("Fechar vídeo e encerrar reprodução")
             }
-            HStack(spacing: 8) {
-                Button { togglePlayback() } label: {
-                    Image(systemName: isPlaying ? "pause.fill" : "play.fill").frame(width: 44, height: 44)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(isPlaying ? "Pausar" : "Reproduzir")
-                Button {
-                    desktopMuted.toggle()
-                    player.isMuted = desktopMuted
-                } label: {
-                    Image(systemName: desktopMuted || desktopVolume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                        .frame(width: 44, height: 44)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(desktopMuted ? "Ativar som" : "Silenciar")
-                Slider(value: Binding(get: { desktopVolume }, set: { value in
-                    desktopVolume = value
-                    desktopMuted = false
-                    player.isMuted = false
-                    player.volume = Float(value)
-                }), in: 0...1)
-                .frame(width: 64)
-                .accessibilityLabel("Volume")
-                Text(timeLabel(playbackPosition)).font(.caption.monospacedDigit())
+            VStack(spacing: 0) {
                 if playbackDuration > 0 { playbackTimeline(player) }
                 else { ProgressView().frame(maxWidth: .infinity) }
-                Text(timeLabel(playbackDuration)).font(.caption.monospacedDigit())
-            }
-            .padding(.horizontal, 8)
-            .background(.black.opacity(0.85))
-            .foregroundStyle(.white)
-            .environment(\.colorScheme, .dark)
-            HStack(spacing: 8) {
-                Button { showsSpeedPicker = true } label: {
-                    Label("\(speed, specifier: "%.2g")×", systemImage: "speedometer")
-                }
-                .accessibilityLabel("Velocidade de reprodução")
-                audioTracksButton(player)
-                subtitlesButton(player, item)
-                Spacer()
-                castButton()
-                Button { isDesktopVideoExpanded.toggle() } label: {
-                    Image(systemName: isDesktopVideoExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                        .frame(width: 44, height: 44)
+                HStack(spacing: 4) {
+                    Button { togglePlayback() } label: {
+                        Image(systemName: isPlaying ? "pause.fill" : "play.fill").frame(width: 36, height: 44)
+                    }
+                    .accessibilityLabel(isPlaying ? "Pausar" : "Reproduzir")
+                    Button { showsDesktopVolume.toggle() } label: {
+                        Image(systemName: desktopMuted || desktopVolume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                            .frame(width: 36, height: 44)
+                    }
+                    .accessibilityLabel("Volume")
+                    .help("Volume")
+                    .popover(isPresented: $showsDesktopVolume) {
+                        HStack {
+                            Button {
+                                desktopMuted.toggle()
+                                player.isMuted = desktopMuted
+                            } label: {
+                                Image(systemName: desktopMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                            }
+                            .accessibilityLabel(desktopMuted ? "Ativar som" : "Silenciar")
+                            Slider(value: Binding(get: { desktopVolume }, set: { value in
+                                desktopVolume = value
+                                desktopMuted = false
+                                player.isMuted = false
+                                player.volume = Float(value)
+                            }), in: 0...1)
+                            .frame(width: 120)
+                            .accessibilityLabel("Volume")
+                        }
+                        .padding()
+                    }
+                    Text("\(timeLabel(playbackPosition)) / \(timeLabel(playbackDuration))")
+                        .font(.caption.monospacedDigit())
+                        .fixedSize()
+                    Spacer(minLength: 0)
+                    audioTracksButton(player)
+                    subtitlesButton(player, item)
+                    Menu {
+                        Menu("Velocidade de reprodução") {
+                            ForEach([0.5, 1, 1.25, 1.5, 2, 3, 4], id: \.self) { rate in
+                                Button {
+                                    setSpeed(rate, player)
+                                } label: {
+                                    if rate == speed { Label("\(rate, specifier: "%.2g")×", systemImage: "checkmark") }
+                                    else { Text("\(rate, specifier: "%.2g")×") }
+                                }
+                                .disabled(rate > maximumPlaybackSpeed)
+                            }
+                            Divider()
+                            Button("Personalizada…") { showsSpeedPicker = true }
+                        }
+                    } label: {
+                        Image(systemName: "gearshape").frame(width: 36, height: 44)
+                    }
+                    .accessibilityLabel("Configurações de reprodução")
+                    .help("Configurações de reprodução")
+                    castButton()
+                    Button { isDesktopVideoExpanded.toggle() } label: {
+                        Image(systemName: isDesktopVideoExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                            .frame(width: 36, height: 44)
+                    }
+                    .help(isDesktopVideoExpanded ? "Sair do vídeo maximizado" : "Maximizar vídeo")
+                    .accessibilityLabel(isDesktopVideoExpanded ? "Sair do vídeo maximizado" : "Maximizar vídeo")
                 }
                 .buttonStyle(.plain)
-                .help(isDesktopVideoExpanded ? "Sair do vídeo maximizado" : "Maximizar vídeo")
-                .accessibilityLabel(isDesktopVideoExpanded ? "Sair do vídeo maximizado" : "Maximizar vídeo")
             }
             .padding(.horizontal, 8)
             .background(.black.opacity(0.85))
