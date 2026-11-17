@@ -1,3 +1,5 @@
+mod download_sync;
+
 use dioxus::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
@@ -501,7 +503,10 @@ fn offline_url(item: &Media) -> Result<Option<String>, String> {
     Ok(Some(format!("{root}/{name}")))
 }
 
-async fn download(item: &Media) -> Result<(), String> {
+async fn download(
+    item: &Media,
+    registry: Signal<Result<download_sync::Registry, String>>,
+) -> Result<(), String> {
     let target = media_path(item).ok_or("Identificador de mídia inválido")?;
     tokio::fs::create_dir_all(target.parent().ok_or("Diretório inválido")?)
         .await
@@ -520,12 +525,18 @@ async fn download(item: &Media) -> Result<(), String> {
             .map_err(|e| e.to_string())?
             .error_for_status()
             .map_err(|e| e.to_string())?;
+        if !download_sync::wanted(&registry(), item) {
+            return Err("Download cancelado.".into());
+        }
         let expected = response.content_length();
         let mut file = tokio::fs::File::create(&partial)
             .await
             .map_err(|e| e.to_string())?;
         let mut bytes = 0;
         while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+            if !download_sync::wanted(&registry(), item) {
+                return Err("Download cancelado.".into());
+            }
             file.write_all(&chunk).await.map_err(|e| e.to_string())?;
             bytes += chunk.len() as u64;
         }
@@ -534,6 +545,9 @@ async fn download(item: &Media) -> Result<(), String> {
             return Err("O tamanho recebido não corresponde ao arquivo do servidor.".to_owned());
         }
         file.sync_all().await.map_err(|e| e.to_string())?;
+        if !download_sync::wanted(&registry(), item) {
+            return Err("Download cancelado.".into());
+        }
         tokio::fs::rename(&partial, &target)
             .await
             .map_err(|e| e.to_string())?;
@@ -544,6 +558,42 @@ async fn download(item: &Media) -> Result<(), String> {
         let _ = tokio::fs::remove_file(partial).await;
     }
     result
+}
+
+async fn run_requested_download(
+    item: Media,
+    registry: Signal<Result<download_sync::Registry, String>>,
+    mut downloading: Signal<Option<String>>,
+    mut downloads_version: Signal<u64>,
+    mut notice: Signal<String>,
+) {
+    notice.set(format!("Baixando {}…", item.title));
+    let result = download(&item, registry).await;
+    let still_wanted = download_sync::wanted(&registry(), &item);
+    if !still_wanted {
+        notice.set("Download cancelado.".into());
+        if result.is_ok() {
+            if let Some(path) = media_path(&item) {
+                if let Err(e) = tokio::fs::remove_file(path).await {
+                    notice.set(format!(
+                        "Não foi possível remover o download cancelado: {e}"
+                    ));
+                }
+            }
+        }
+    } else {
+        match result {
+            Ok(()) => {
+                notice.set(format!("Download concluído: {}", item.title));
+                downloads_version += 1;
+            }
+            Err(e) => notice.set(format!(
+                "Não foi possível baixar {}; nova tentativa pendente: {e}",
+                item.title
+            )),
+        }
+    }
+    downloading.set(None);
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -713,6 +763,7 @@ fn App() -> Element {
     let syncing = use_signal(|| false);
     let mut last_position = use_signal(std::time::Instant::now);
     let mut downloading = use_signal(|| None::<String>);
+    let registry = use_signal(download_sync::load);
     let mut downloads_version = use_signal(|| 0u64);
     let mut client_notice = use_signal(String::new);
     let mut draft = use_signal(|| {
@@ -822,6 +873,44 @@ fn App() -> Element {
         loop {
             let items = library().map(|value| value.media).unwrap_or_default();
             flush_progress(items, syncing, client_notice).await;
+            tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+        }
+    });
+    use_future(move || async move {
+        let mut last_attempted = None::<String>;
+        loop {
+            let items = library().map(|value| value.media).unwrap_or_default();
+            download_sync::flush(registry, &items).await;
+            if downloading().is_none() {
+                let candidates: Vec<_> = items
+                    .into_iter()
+                    .filter(|item| {
+                        download_sync::wanted(&registry(), item)
+                            && !media_path(item).is_some_and(|p| p.is_file())
+                            && item
+                                .processing_state
+                                .as_deref()
+                                .is_none_or(|state| state == "ready")
+                    })
+                    .collect();
+                let index = last_attempted
+                    .as_ref()
+                    .and_then(|id| candidates.iter().position(|item| &item.id == id))
+                    .map(|index| (index + 1) % candidates.len())
+                    .unwrap_or(0);
+                if let Some(item) = candidates.get(index).cloned() {
+                    last_attempted = Some(item.id.clone());
+                    downloading.set(Some(item.id.clone()));
+                    run_requested_download(
+                        item,
+                        registry,
+                        downloading,
+                        downloads_version,
+                        client_notice,
+                    )
+                    .await;
+                }
+            }
             tokio::time::sleep(std::time::Duration::from_secs(15)).await;
         }
     });
@@ -1194,6 +1283,8 @@ fn App() -> Element {
                     h2 { "Biblioteca" }
                     if !error().is_empty() { p { class: "error", "{error}" } }
                     if !client_notice().is_empty() { p { "{client_notice}" } }
+                    if let Err(e) = registry() { p { class: "error", "Não foi possível carregar o registro de downloads: {e}" } }
+                    else if download_sync::has_pending(&registry()) { p { "Alterações de downloads aguardam sincronização." } }
                     button { onclick: move |_| refresh += 1, "Atualizar biblioteca" }
                     input { r#type: "search", placeholder: "Buscar na biblioteca", value: "{search}", oninput: move |event| { search.set(event.value()); visible_items.set(30); } }
                     div { class: "filters", for choice in ["Todos", "Vídeos", "Áudios", "Downloads"] { button { class: if filter() == choice { "active" } else { "" }, onclick: move |_| { filter.set(choice); visible_items.set(30); }, "{choice}" } } }
@@ -1318,11 +1409,24 @@ fn App() -> Element {
                                     }
                                 } }, "▶  {item.title}" }
                                 if let Some(file) = media_path(&item).filter(|p| p.is_file()) {
-                                    button { aria_label: "Remover download de {item.title}", onclick: move |_| {
-                                        match std::fs::remove_file(&file) { Ok(()) => { client_notice.set("Download removido deste dispositivo.".into()); downloads_version += 1; }, Err(e) => client_notice.set(format!("Não foi possível remover o download: {e}")) }
-                                    }, "Remover download" }
+                                    button { aria_label: "Remover download de {item.title}", onclick: { let item = item.clone(); move |_| {
+                                        match download_sync::change(registry, &item, false) {
+                                            Ok(()) => match std::fs::remove_file(&file) { Ok(()) => { client_notice.set("Download removido deste dispositivo.".into()); downloads_version += 1; }, Err(e) => client_notice.set(format!("Não foi possível remover o arquivo local: {e}")) },
+                                            Err(e) => client_notice.set(e),
+                                        }
+                                    } }, "Remover download" }
+                                } else if download_sync::wanted(&registry(), &item) {
+                                    button { aria_label: "Cancelar download de {item.title}", onclick: { let item = item.clone(); move |_| {
+                                        client_notice.set(match download_sync::change(registry, &item, false) { Ok(()) => "Cancelamento solicitado.".into(), Err(e) => e });
+                                    } }, "Cancelar download" }
                                 } else {
-                                    button { aria_label: "Baixar {item.title}", disabled: downloading().is_some() || item.processing_state.as_deref().is_some_and(|state| state != "ready"), onclick: { let item = item.clone(); move |_| { let item = item.clone(); downloading.set(Some(item.id.clone())); client_notice.set(format!("Baixando {}…", item.title)); spawn(async move { match download(&item).await { Ok(()) => { client_notice.set(format!("Download concluído: {}", item.title)); downloads_version += 1; }, Err(e) => client_notice.set(format!("Não foi possível baixar {}: {e}", item.title)) }; downloading.set(None); }); } }, "Baixar" }
+                                    button { aria_label: "Baixar {item.title}", disabled: downloading().is_some() || item.processing_state.as_deref().is_some_and(|state| state != "ready"), onclick: { let item = item.clone(); move |_| {
+                                        let item = item.clone();
+                                        match download_sync::change(registry, &item, true) {
+                                            Ok(()) => { downloading.set(Some(item.id.clone())); spawn(async move { run_requested_download(item, registry, downloading, downloads_version, client_notice).await; }); }
+                                            Err(e) => client_notice.set(e),
+                                        }
+                                    } }, "Baixar" }
                                 }
                             }
                         }

@@ -1,0 +1,199 @@
+use crate::{data_dir, media_base, media_path, write_private, Media};
+use dioxus::prelude::*;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Registry {
+    device_id: uuid::Uuid,
+    owners: BTreeMap<String, BTreeSet<String>>,
+    pending: BTreeSet<String>,
+    #[serde(default)]
+    initialized: BTreeSet<String>,
+    #[serde(default)]
+    removed: BTreeMap<String, BTreeSet<String>>,
+}
+
+fn save(value: &Registry) -> Result<(), String> {
+    let path = data_dir()
+        .ok_or("Pasta de dados indisponível")?
+        .join("download-registry.json");
+    let bytes = serde_json::to_vec(value).map_err(|e| e.to_string())?;
+    write_private(&path, &bytes)
+}
+
+pub fn load() -> Result<Registry, String> {
+    let path = data_dir()
+        .ok_or("Pasta de dados indisponível")?
+        .join("download-registry.json");
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map_err(|e| format!("Registro de downloads inválido: {e}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let value = Registry {
+                device_id: uuid::Uuid::new_v4(),
+                owners: BTreeMap::new(),
+                pending: BTreeSet::new(),
+                initialized: BTreeSet::new(),
+                removed: BTreeMap::new(),
+            };
+            save(&value)?;
+            Ok(value)
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+pub fn wanted(state: &Result<Registry, String>, item: &Media) -> bool {
+    state
+        .as_ref()
+        .ok()
+        .and_then(|v| v.owners.get(&item.server_id))
+        .is_some_and(|ids| ids.contains(&item.id))
+}
+
+pub fn change(
+    mut state: Signal<Result<Registry, String>>,
+    item: &Media,
+    add: bool,
+) -> Result<(), String> {
+    let mut next = state().map_err(|e| format!("Não foi possível guardar o download: {e}"))?;
+    if item.server_id.is_empty() {
+        return Err("Servidor da mídia não identificado.".into());
+    }
+    let ids = next.owners.entry(item.server_id.clone()).or_default();
+    let removed = next.removed.entry(item.server_id.clone()).or_default();
+    let changed = if add {
+        let inserted = ids.insert(item.id.clone());
+        removed.remove(&item.id) || inserted
+    } else {
+        let erased = ids.remove(&item.id);
+        removed.insert(item.id.clone()) || erased
+    };
+    if changed {
+        next.pending.insert(item.server_id.clone());
+        save(&next)?;
+        state.set(Ok(next));
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct RemoteDownloads {
+    configured: bool,
+    media_ids: BTreeSet<String>,
+}
+
+pub fn has_pending(state: &Result<Registry, String>) -> bool {
+    state
+        .as_ref()
+        .ok()
+        .is_some_and(|value| !value.pending.is_empty())
+}
+
+pub async fn flush(mut state: Signal<Result<Registry, String>>, items: &[Media]) {
+    for item in items {
+        let Ok(snapshot) = state() else { return };
+        if !snapshot.initialized.contains(&item.server_id)
+            && !snapshot
+                .removed
+                .get(&item.server_id)
+                .is_some_and(|ids| ids.contains(&item.id))
+            && media_path(item).is_some_and(|path| path.is_file())
+            && !wanted(&Ok(snapshot), item)
+        {
+            if change(state, item, true).is_err() {
+                return;
+            }
+        }
+    }
+    let Ok(snapshot) = state() else { return };
+    let owners: BTreeSet<_> = items
+        .iter()
+        .map(|item| item.server_id.clone())
+        .filter(|id| !id.is_empty())
+        .chain(snapshot.pending.iter().cloned())
+        .collect();
+    let client = reqwest::Client::new();
+    for owner in owners {
+        let Ok(current) = state() else { return };
+        let url = format!(
+            "{}/api/devices/{}/downloads",
+            media_base(),
+            current.device_id
+        );
+        if !current.initialized.contains(&owner) || !current.pending.contains(&owner) {
+            let response = client
+                .get(&url)
+                .query(&[("owner_id", &owner)])
+                .timeout(std::time::Duration::from_secs(3))
+                .send()
+                .await;
+            let Ok(response) = response else { continue };
+            let Ok(response) = response.error_for_status() else {
+                continue;
+            };
+            let Ok(remote) = response.json::<RemoteDownloads>().await else {
+                continue;
+            };
+            if remote.media_ids.iter().any(|id| {
+                id.len() != 64
+                    || !id
+                        .bytes()
+                        .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+            }) {
+                continue;
+            }
+            let Ok(mut current) = state() else { return };
+            if !current.initialized.contains(&owner) || !current.pending.contains(&owner) {
+                let previous = current.clone();
+                let removed = current.removed.get(&owner).cloned().unwrap_or_default();
+                let ids = current.owners.entry(owner.clone()).or_default();
+                ids.extend(
+                    remote
+                        .media_ids
+                        .iter()
+                        .filter(|id| !removed.contains(*id))
+                        .cloned(),
+                );
+                if (!remote.configured && !ids.is_empty())
+                    || (remote.configured && *ids != remote.media_ids)
+                {
+                    current.pending.insert(owner.clone());
+                }
+                current.initialized.insert(owner.clone());
+                if current != previous {
+                    if save(&current).is_err() {
+                        continue;
+                    }
+                    state.set(Ok(current));
+                }
+            }
+        }
+        let Ok(snapshot) = state() else { return };
+        if !snapshot.pending.contains(&owner) {
+            continue;
+        }
+        let ids = snapshot.owners.get(&owner).cloned().unwrap_or_default();
+        let result = client
+            .put(&url)
+            .json(&serde_json::json!({"owner_id": owner, "media_ids": ids}))
+            .timeout(std::time::Duration::from_secs(3))
+            .send()
+            .await;
+        if !matches!(result, Ok(ref response) if response.status().is_success()) {
+            continue;
+        }
+        if let Ok(mut current) = state() {
+            if current.owners.get(&owner) == snapshot.owners.get(&owner)
+                && current.removed.get(&owner) == snapshot.removed.get(&owner)
+            {
+                current.pending.remove(&owner);
+                current.removed.remove(&owner);
+                if save(&current).is_ok() {
+                    state.set(Ok(current));
+                }
+            }
+        }
+    }
+}
