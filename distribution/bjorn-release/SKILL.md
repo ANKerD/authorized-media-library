@@ -1,12 +1,12 @@
 ---
 name: bjorn-release
-description: Compilar e distribuir versões assinadas do Bjorn pela rede local e atualizar os aparelhos registrados. Use ao concluir alterações ou publicar uma versão do Bjorn.
+description: Publicar, distribuir e instalar uma release assinada do Bjorn quando Anderson solicitar uma release explicitamente.
 ---
 
-Use o checkout do Bjorn e consulte `docs/architecture/distribution.md`, `distribution/auto-release.py`, `distribution/release.py` e `distribution/package-mac.sh` antes de publicar. Não crie, configure ou use recursos GCP para este projeto.
+Use esta skill somente quando Anderson solicitar uma release, deploy, publicação ou instalação do Bjorn. Concluir uma tarefa, commitar ou fazer push não é um pedido de release.
 
-Após validar, commitar e enviar a mudança para main, execute `python3 distribution/auto-release.py wake`. O LaunchAgent prepara os artefatos assinados no Mac e os instala quando possível. Consulte `python3 distribution/auto-release.py status` e `~/Library/Logs/Bjorn Releases/auto-release.log`; não afirme que uma versão foi instalada sem conferir. O Server espera downloads e conversões terminarem antes de reiniciar. Preserve arquivos, bookmarks, keychains, identidades de assinatura, instalação única e alterações não commitadas.
+No checkout do Bjorn, consulte `docs/architecture/distribution.md` e os scripts em `distribution/` antes de publicar. Não crie, configure ou use recursos GCP; não faça upload ao TestFlight como parte da release local.
 
-Os artefatos ficam em `~/Library/Application Support/Bjorn Releases/local`, servidos pelo Bjorn Server em `/bjorn-releases/` na LAN ou Tailscale. Mac usa Developer ID e assinatura com carimbo de tempo; mantenha a chave Sparkle e o keystore Android existentes. O iPhone registrado usa exportação assinada e instalação direta; confirme perfil, identidade e inventário offline antes e depois. A instalação e o funcionamento em um aparelho não são comprovados pela compilação. O Deck e o Fire TV não têm atualização automática local implementada; instale pela página local.
+Valide e envie a versão solicitada à branch principal. Verifique `python3 distribution/auto-release.py status` e o log `~/Library/Logs/Bjorn Releases/auto-release.log`; não inicie outra release enquanto houver uma em execução. Instale o serviço sob demanda com `python3 distribution/auto-release.py install` e acione-o com `python3 distribution/auto-release.py wake`. O serviço não executa por intervalo nem ao iniciar a sessão. Se uma etapa aguardar disponibilidade ou falhar, examine o estado e acione `wake` ou `retry` novamente conforme necessário durante a release solicitada.
 
-Ao investigar falhas, preserve os jobs e estados existentes e evite compilar ou publicar simultaneamente. O serviço local usa `distribution/auto-release.py install` para instalação. Não publique no GCP nem faça upload ao TestFlight como parte da release local.
+Verifique a instalação e funcionamento do Desktop e Server neste Mac e do app no iPhone registrado; compilação ou publicação não comprovam instalação. Informe impedimentos e estados pendentes. O Server espera downloads e conversões terminarem antes de reiniciar. Preserve arquivos, bookmarks, keychains, assinaturas, instalação única e alterações não commitadas. Confira o inventário offline do iPhone antes e depois. Os artefatos locais são servidos pelo Bjorn Server em `/bjorn-releases/`; Deck e Fire TV exigem instalação pela página local.

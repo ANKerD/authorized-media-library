@@ -19,7 +19,9 @@ flowchart LR
 
 O seletor AirPlay prepara a mídia de vídeo antes de apresentar os destinos no Mobile e no Desktop. Quando a reprodução externa é ativada, o cliente também verifica se a fonte compatível foi preparada. No iOS, TVs são priorizadas quando o item é vídeo; para áudio, a lista usa a ordenação padrão. A lista de destinos é controlada pelo sistema e pode conter aparelhos apenas de áudio. A reprodução efetiva depende do receptor e da rota selecionada.
 
-No Desktop, o vídeo pode ocupar a área interna da janela sem acionar a tela cheia do macOS; a fila lateral pode ser aberta ou fechada na visualização normal. A troca preserva o mesmo AVPlayer.
+Ao fechar a última janela do Desktop, o cliente pausa a reprodução local e solicita a parada da TV DLNA selecionada antes de encerrar; se a TV ou o servidor não responderem, a parada remota não é confirmada. O daemon do Server continua independente.
+
+No Desktop, o vídeo usa controles sempre visíveis para reprodução, posição, volume, velocidade, áudio, legendas e transmissão. Um botão no canto inferior direito maximiza o vídeo na janela e Esc retorna à visualização normal. O botão de fechar salva a posição, encerra o AVPlayer e retorna à biblioteca; a fila lateral pode ser aberta ou fechada.
 
 Miniaturas de vídeos locais são extraídas no dispositivo; vídeos transmitidos usam a miniatura gerada pelo servidor, com a revisão do arquivo na URL.
 
@@ -57,3 +59,5 @@ No iOS, [SharedImports.swift](../../ios/Bjorn%20Client/Bjorn%20Client/SharedImpo
 [AirPlayFileServer.swift](../../ios/Bjorn%20Client/Bjorn%20Client/AirPlayFileServer.swift) serve arquivos locais por FlyingFox. [AirPlaySpeedAsset.swift](../../ios/Bjorn%20Client/Bjorn%20Client/AirPlaySpeedAsset.swift) gera HLS retimado sob demanda com AVFoundation. A TV precisa alcançar o aparelho pela LAN. A seleção de rede pressupõe IPv4 em `en0`; o overlay HTML não acompanha AirPlay.
 
 As sessões background não garantem, por si só, retomada em toda situação de encerramento pelo sistema. O funcionamento físico e a recuperação precisam ser verificados no dispositivo. Veja o [guia iOS](../../ios/README.md).
+
+O player oferece um botão de transmissão com o seletor AirPlay do sistema e a busca de TVs DLNA pelo servidor da mídia. A TV recebe o arquivo do servidor; ao retomar um vídeo, o servidor prepara uma cópia temporária a partir do quadro-chave mais próximo da posição pedida. O download no iPhone não é usado nesse caminho. O seletor conecta a TV e os controles do player enviam reprodução, pausa e busca; a posição é consultada na TV. Volume, velocidade e seleção de trilhas locais não controlam a TV DLNA. A TV pode recusar comandos. Se recusar pausa durante um vídeo, o Server para a TV e guarda a posição; ao retomar, prepara o vídeo novamente, e o player informa esse comportamento. No teste com a Samsung UN49MU6100, imagem, som e parada funcionaram; a TV recusou pausa pelo UPnP.

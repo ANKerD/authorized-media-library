@@ -213,6 +213,9 @@ private final class PlaybackPresentation: ObservableObject {
 
 struct ContentView: View {
     @StateObject private var cache = MediaCache()
+    #if os(macOS)
+    @EnvironmentObject private var desktopDelegate: DesktopAppDelegate
+    #endif
     @AppStorage("bjorn-import-server-id") private var importServerID = ""
     @AppStorage("api-base") private var apiBase = ""
     @AppStorage("private-server-urls") private var privateURLs = ""
@@ -248,10 +251,11 @@ struct ContentView: View {
     @State private var showsSpeedPicker = false
     @State private var showsPlaylist = false
     #if os(macOS)
+    @State private var desktopVolume = 1.0
+    @State private var desktopMuted = false
+    @State private var showsDesktopVolume = false
     @State private var isDesktopVideoExpanded = false
     @State private var showsDesktopQueue = true
-    @State private var showsDesktopControls = true
-    @State private var desktopControlsTask: Task<Void, Never>?
     #endif
     @State private var playbackQueue: [MediaItem] = []
     @State private var playbackQueueIndex = 0
@@ -278,7 +282,7 @@ struct ContentView: View {
     @State private var selectedTab = 0
     @State private var libraryFilter: LibraryFilter = .all
     @StateObject private var playbackPresentation = PlaybackPresentation()
-    private var isPlaying: Bool { playbackPresentation.isPlaying }
+    private var isPlaying: Bool { selectedNetworkTV == nil ? playbackPresentation.isPlaying : (networkTVPlaying ?? false) }
     @State private var subtitleRequest: MediaItem?
     @State private var subtitleSubmitted = false
     @State private var showSubtitleConfirmation = false
@@ -298,6 +302,12 @@ struct ContentView: View {
     @State private var externalPlaybackObserver: NSKeyValueObservation?
     @State private var preparingAirPlay = false
     @State private var airPlayFileServer = AirPlayFileServer()
+    @State private var showsNetworkTV = false
+    @State private var selectedNetworkTV: MediaCache.NetworkTV?
+    @State private var networkTVPlaying: Bool?
+    @State private var networkTVStatusError = false
+    @State private var networkTVResumeFromStop = false
+    @State private var networkTVCommandPending = false
     @State private var airPlayRouteActive = false
     @State private var resetPlaybackAfterAirPlay = false
     @State private var playbackError: String?
@@ -311,6 +321,14 @@ struct ContentView: View {
         mainLayout
         .tint(BjornDesign.accent)
         .onAppear {
+            #if os(macOS)
+            desktopDelegate.stopPlayback = {
+                player?.pause()
+                if let selectedNetworkTV, let item = playingItem {
+                    try? await cache.commandTV("stop", device: selectedNetworkTV.id, item: item)
+                }
+            }
+            #endif
             let bundle = Bundle.main
             let attributes = try? FileManager.default.attributesOfItem(atPath: bundle.bundleURL.path)
             let inode = (attributes?[.systemFileNumber] as? NSNumber)?.stringValue ?? ""
@@ -370,11 +388,6 @@ struct ContentView: View {
             guard let item = notification.object as? AVPlayerItem, player?.currentItem === item else { return }
             updateMediaTrackSelection(item)
         }
-        #if os(macOS)
-        .onChange(of: playingItem?.id) { _, _ in
-            if playingItem?.content_type.hasPrefix("video/") != true { isDesktopVideoExpanded = false }
-        }
-        #endif
         .onChange(of: cache.downloads) { _ in
             useDownloadedPlaybackIfAvailable()
             if let id = openWhenReadyID, let item = cache.items.first(where: { $0.id == id }) {
@@ -412,6 +425,28 @@ struct ContentView: View {
             Button("Ativar") { syncOnCellular = true }
             Button("Cancelar", role: .cancel) { }
         } message: { Text("Isso pode consumir uma quantidade significativa do seu plano de dados.") }
+        .task(id: selectedNetworkTV?.id) {
+            guard let device = selectedNetworkTV, let item = playingItem else {
+                networkTVPlaying = nil; networkTVResumeFromStop = false; networkTVStatusError = false
+                return
+            }
+            networkTVResumeFromStop = false
+            while !Task.isCancelled {
+                do {
+                    let status = try await cache.networkTVStatus(device.id, item: item)
+                    guard !Task.isCancelled else { return }
+                    networkTVStatusError = false
+                    networkTVResumeFromStop = status.resume_from_stop == true
+                    networkTVPlaying = status.state == "PLAYING" ? true : status.state == "PAUSED_PLAYBACK" || status.state == "STOPPED" ? false : nil
+                    if !isScrubbing, let position = status.position { playbackPosition = position }
+                    if let duration = status.duration, duration > 0 { playbackDuration = duration }
+                } catch { networkTVPlaying = nil; networkTVStatusError = true }
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+        .sheet(isPresented: $showsNetworkTV) {
+            if let item = playingItem, let player { NetworkTVView(cache: cache, item: item, player: player, selected: $selectedNetworkTV, position: { pendingSeek ?? player.currentTime().seconds * playbackTimeScale }, prepareAirPlay: { prepareAirPlay(player) }) }
+        }
         .sheet(isPresented: $showsQuotaPicker) { quotaPicker }
         .sheet(isPresented: $showsDownloadQueue) { downloadQueue }
         .alert("Não foi possível reproduzir", isPresented: Binding(get: { playbackError != nil }, set: { if !$0 { playbackError = nil } })) {
@@ -432,8 +467,10 @@ struct ContentView: View {
             Group {
                 if expandedVideo, let player, let item = playingItem {
                     #if os(macOS)
-                    desktopExpandedPlayer(player, item)
+                    desktopVideo(player, item)
+                        .background(.black)
                         .sheet(isPresented: $showsSpeedPicker) { speedPicker(player) }
+                        .onExitCommand { isDesktopVideoExpanded = false }
                     #endif
                 } else if landscapeVideo, let player {
                     HStack(spacing: 0) {
@@ -615,7 +652,7 @@ struct ContentView: View {
                 playbackTimeline(player).frame(minWidth: 80, maxWidth: .infinity)
                 Text(timeLabel(playbackDuration)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             } else { Spacer(minLength: 0) }
-            airPlayButton(player)
+            castButton()
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 16)
@@ -1097,7 +1134,7 @@ struct ContentView: View {
                 HStack {
                     if isBuffering { ProgressView().tint(.white) }
                     Spacer()
-                    airPlayButton(player)
+                    castButton()
                 }
                 audioPlaybackControls(player)
                 if playbackDuration > 0 {
@@ -1220,7 +1257,7 @@ struct ContentView: View {
                             Spacer()
                             audioTracksButton(player)
                             if let item = playingItem, item.content_type.hasPrefix("video/") { subtitlesButton(player, item) }
-                            airPlayButton(player).environment(\.colorScheme, .dark); playlistButton(); speedButton()
+                            castButton().environment(\.colorScheme, .dark); playlistButton(); speedButton()
                         }
                         Spacer()
                         Button { togglePlayback(); showLandscapeControls() } label: {
@@ -1308,11 +1345,12 @@ struct ContentView: View {
         }
     }
 
-    private func airPlayButton(_ player: AVPlayer) -> some View {
-        let video = playingItem?.content_type.hasPrefix("video/") == true
-        return AirPlayPicker(player: player, video: video, prepare: { prepareAirPlay(player) })
-            .frame(width: 44, height: 44)
-            .accessibilityLabel(video ? "Transmitir vídeo para a TV" : "Transmitir áudio")
+    private func castButton() -> some View {
+        Button { showsNetworkTV = true } label: {
+            Image(systemName: "airplay.video").frame(width: 44, height: 44)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Transmitir para outro aparelho")
     }
 
     private func prepareAirPlay(_ player: AVPlayer) {
@@ -1526,20 +1564,7 @@ struct ContentView: View {
                 .accessibilityLabel(showsDesktopQueue ? "Ocultar fila de reprodução" : "Mostrar fila de reprodução")
             }
             if item.content_type.hasPrefix("video/") {
-                pinnedPlayer(player)
-                    .overlay(alignment: .topTrailing) {
-                        Button { isDesktopVideoExpanded = true } label: {
-                            Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                .frame(width: 40, height: 40)
-                                .background(.black.opacity(0.7), in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.white)
-                        .padding(10)
-                        .help("Expandir vídeo na janela")
-                        .accessibilityLabel("Expandir vídeo na janela")
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                desktopVideo(player, item)
             } else {
                 mediaArtwork(item, size: 176)
                     .frame(maxWidth: .infinity, alignment: .center)
@@ -1551,96 +1576,161 @@ struct ContentView: View {
                     Text(folder.name).font(.subheadline).foregroundStyle(.secondary)
                 }
             }
-            HStack(spacing: 8) {
-                Button { showsSpeedPicker = true } label: {
-                    Label("\(speed, specifier: "%.2g")×", systemImage: "speedometer")
+            if !item.content_type.hasPrefix("video/") {
+                HStack(spacing: 8) {
+                    Button { showsSpeedPicker = true } label: {
+                        Label("\(speed, specifier: "%.2g")×", systemImage: "speedometer")
+                    }
+                    .accessibilityLabel("Velocidade de reprodução")
+                    audioTracksButton(player)
+                    if isBuffering { ProgressView().controlSize(.small) }
                 }
-                .accessibilityLabel("Velocidade de reprodução")
-                audioTracksButton(player)
-                if item.content_type.hasPrefix("video/") { subtitlesButton(player, item) }
-                if isBuffering { ProgressView().controlSize(.small) }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func desktopExpandedPlayer(_ player: AVPlayer, _ item: MediaItem) -> some View {
-        ZStack(alignment: .top) {
-            Color.black
-            VideoSurface(player: player)
-            if showVisualText, let visualTrack, !airPlayRouteActive {
-                VisualSubtitleOverlay(track: visualTrack, time: playbackPosition).allowsHitTesting(false)
-            }
-            if isBuffering { ProgressView().controlSize(.large).tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity).allowsHitTesting(false) }
-            HStack(spacing: 8) {
-                Text(item.title).font(.subheadline.weight(.medium)).lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Button { showsSpeedPicker = true } label: {
-                    Label("\(speed, specifier: "%.2g")×", systemImage: "speedometer")
+    private func desktopVideo(_ player: AVPlayer, _ item: MediaItem) -> some View {
+        VStack(spacing: 0) {
+            ZStack {
+                VideoSurface(player: player)
+                if let device = selectedNetworkTV {
+                    Color.black
+                    VStack(spacing: 8) {
+                        Image(systemName: "tv").font(.title2)
+                        Text(device.name).font(.headline)
+                        if networkTVStatusError { Text("Não foi possível consultar a TV.").font(.caption).foregroundStyle(.secondary) }
+                        else if networkTVCommandPending { ProgressView("Enviando comando à TV…").controlSize(.small) }
+                        else if networkTVResumeFromStop { Text("TV parada. Ao retomar, o vídeo será preparado novamente.").font(.caption).foregroundStyle(.secondary) }
+                    }
+                    .foregroundStyle(.white)
                 }
-                .accessibilityLabel("Velocidade de reprodução")
-                audioTracksButton(player)
-                subtitlesButton(player, item)
-                airPlayButton(player)
-                Button { isDesktopVideoExpanded = false } label: {
-                    Image(systemName: "arrow.down.right.and.arrow.up.left").frame(width: 40, height: 40)
+                if showVisualText, let visualTrack, !airPlayRouteActive, selectedNetworkTV == nil {
+                    VisualSubtitleOverlay(track: visualTrack, time: playbackPosition).allowsHitTesting(false)
+                }
+                if isBuffering { ProgressView().tint(.white).allowsHitTesting(false) }
+            }
+            .aspectRatio(isDesktopVideoExpanded ? nil : 16 / 9, contentMode: .fit)
+            .frame(maxWidth: .infinity, maxHeight: isDesktopVideoExpanded ? .infinity : nil)
+            .background(.black)
+            .overlay(alignment: .topTrailing) {
+                Button { closeVideo() } label: {
+                    Image(systemName: "xmark").frame(width: 40, height: 40)
+                        .background(.black.opacity(0.7), in: Circle())
                 }
                 .buttonStyle(.plain)
-                .help("Sair do vídeo expandido")
-                .accessibilityLabel("Sair do vídeo expandido")
+                .foregroundStyle(.white)
+                .padding(8)
+                .help("Fechar vídeo")
+                .accessibilityLabel("Fechar vídeo e encerrar reprodução")
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .background(.black.opacity(0.7))
-            .foregroundStyle(.white)
-            .environment(\.colorScheme, .dark)
-            .opacity(showsDesktopControls ? 1 : 0)
-            .allowsHitTesting(showsDesktopControls)
-            VStack(spacing: 6) {
-                HStack(spacing: 12) {
-                    Button { togglePlayback(); showDesktopControls() } label: {
-                        Image(systemName: isPlaying ? "pause.fill" : "play.fill").frame(width: 44, height: 44)
+            VStack(spacing: 0) {
+                if playbackDuration > 0 { playbackTimeline(player) }
+                else { ProgressView().frame(maxWidth: .infinity) }
+                HStack(spacing: 4) {
+                    Button { togglePlayback() } label: {
+                        Image(systemName: isPlaying ? "pause.fill" : "play.fill").frame(width: 36, height: 44)
                     }
                     .accessibilityLabel(isPlaying ? "Pausar" : "Reproduzir")
-                    if playbackDuration > 0 {
-                        Text(timeLabel(playbackPosition)).font(.caption.monospacedDigit())
-                        playbackTimeline(player, onEditingChanged: { _ in showDesktopControls() })
-                        Text(timeLabel(playbackDuration)).font(.caption.monospacedDigit())
+                    .disabled(selectedNetworkTV != nil && (networkTVPlaying == nil || networkTVCommandPending))
+                    Button { showsDesktopVolume.toggle() } label: {
+                        Image(systemName: desktopMuted || desktopVolume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                            .frame(width: 36, height: 44)
                     }
+                    .accessibilityLabel("Volume")
+                    .help(selectedNetworkTV == nil ? "Volume" : "Controle o volume pelo controle da TV")
+                    .disabled(selectedNetworkTV != nil)
+                    .popover(isPresented: $showsDesktopVolume) {
+                        HStack {
+                            Button {
+                                desktopMuted.toggle()
+                                player.isMuted = desktopMuted
+                            } label: {
+                                Image(systemName: desktopMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                            }
+                            .accessibilityLabel(desktopMuted ? "Ativar som" : "Silenciar")
+                            Slider(value: Binding(get: { desktopVolume }, set: { value in
+                                desktopVolume = value
+                                desktopMuted = false
+                                player.isMuted = false
+                                player.volume = Float(value)
+                            }), in: 0...1)
+                            .frame(width: 120)
+                            .accessibilityLabel("Volume")
+                        }
+                        .padding()
+                    }
+                    Text("\(timeLabel(playbackPosition)) / \(timeLabel(playbackDuration))")
+                        .font(.caption.monospacedDigit())
+                        .fixedSize()
+                    Spacer(minLength: 0)
+                    audioTracksButton(player).disabled(selectedNetworkTV != nil)
+                    subtitlesButton(player, item).disabled(selectedNetworkTV != nil)
+                    Menu {
+                        Menu("Velocidade de reprodução") {
+                            ForEach([0.5, 1, 1.25, 1.5, 2, 3, 4], id: \.self) { rate in
+                                Button {
+                                    setSpeed(rate, player)
+                                } label: {
+                                    if rate == speed { Label("\(rate, specifier: "%.2g")×", systemImage: "checkmark") }
+                                    else { Text("\(rate, specifier: "%.2g")×") }
+                                }
+                                .disabled(rate > maximumPlaybackSpeed)
+                            }
+                            Divider()
+                            Button("Personalizada…") { showsSpeedPicker = true }
+                        }
+                    } label: {
+                        Image(systemName: "gearshape").frame(width: 36, height: 44)
+                    }
+                    .accessibilityLabel("Configurações de reprodução")
+                    .help("Configurações de reprodução")
+                    .disabled(selectedNetworkTV != nil)
+                    castButton()
+                    Button { isDesktopVideoExpanded.toggle() } label: {
+                        Image(systemName: isDesktopVideoExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                            .frame(width: 36, height: 44)
+                    }
+                    .help(isDesktopVideoExpanded ? "Sair do vídeo maximizado" : "Maximizar vídeo")
+                    .accessibilityLabel(isDesktopVideoExpanded ? "Sair do vídeo maximizado" : "Maximizar vídeo")
                 }
                 .buttonStyle(.plain)
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 10)
-            .background(.black.opacity(0.7))
+            .padding(.horizontal, 8)
+            .background(.black.opacity(0.85))
             .foregroundStyle(.white)
             .environment(\.colorScheme, .dark)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            .opacity(showsDesktopControls ? 1 : 0)
-            .allowsHitTesting(showsDesktopControls)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: showsDesktopControls)
-        .onAppear { showDesktopControls() }
-        .onContinuousHover { phase in
-            if case .active = phase { showDesktopControls() }
-        }
-        .focusable()
-        .onKeyPress { _ in showDesktopControls(); return .ignored }
-        .onChange(of: isPlaying) { _, _ in showDesktopControls() }
-        .onChange(of: showsSpeedPicker) { _, open in if !open { showDesktopControls() } }
-        .onExitCommand { desktopControlsTask?.cancel(); isDesktopVideoExpanded = false }
-        .onDisappear { desktopControlsTask?.cancel() }
+        .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 
-    private func showDesktopControls() {
-        desktopControlsTask?.cancel()
-        showsDesktopControls = true
-        desktopControlsTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(3))
-            guard !Task.isCancelled, isPlaying, !isScrubbing, !showsSpeedPicker else { return }
-            showsDesktopControls = false
+    private func closeVideo() {
+        savePosition()
+        playbackRequest = UUID()
+        requestedPlaybackID = nil
+        airPlaySpeedTask?.cancel()
+        airPlayFileServer.stop()
+        if let selectedNetworkTV, let item = playingItem {
+            Task {
+                do { try await cache.commandTV("stop", device: selectedNetworkTV.id, item: item) }
+                catch { playbackError = "Não foi possível confirmar a parada na TV. Use o controle da TV." }
+            }
         }
+        if let player {
+            player.pause()
+            player.currentItem?.cancelPendingSeeks()
+            if let timeObserver { player.removeTimeObserver(timeObserver) }
+            player.replaceCurrentItem(with: nil)
+        }
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        timeObserver = nil; endObserver = nil; stateObserver = nil; itemObserver = nil; externalPlaybackObserver = nil
+        player = nil; playingItem = nil; playbackSource = nil; pendingSeek = nil
+        preloadedItem = nil; preloadedID = nil
+        selectedNetworkTV = nil; networkTVPlaying = nil
+        isBuffering = false; preparingAirPlay = false; preparingSpeed = false; airPlayRouteActive = false
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        isDesktopVideoExpanded = false
+        selectedTab = 0
     }
 
     private var desktopQueue: some View {
@@ -1838,6 +1928,13 @@ struct ContentView: View {
     }
 
     private func seek(_ player: AVPlayer, at seconds: Double) {
+        if let device = selectedNetworkTV, let item = playingItem {
+            Task {
+                do { try await cache.commandTV("seek", device: device.id, item: item, position: seconds) }
+                catch { playbackError = error.localizedDescription }
+            }
+            return
+        }
         playbackPosition = seconds
         pendingSeek = seconds
         airPlayFileServer.update(position: seconds)
@@ -2229,6 +2326,11 @@ struct ContentView: View {
     }
 
     private func playOrStream(_ item: MediaItem) async {
+        if let device = selectedNetworkTV, let previous = playingItem, previous.id != item.id {
+            do { try await cache.commandTV("stop", device: device.id, item: previous) }
+            catch { playbackError = error.localizedDescription; return }
+            selectedNetworkTV = nil
+        }
         guard item.isReady || cache.localURL(for: item) != nil else { cache.status = "Arquivo ainda não está pronto para iPhone"; return }
         if cache.localURL(for: item) == nil { await stream(item) }
         else { await play(item) }
@@ -2283,6 +2385,16 @@ struct ContentView: View {
 
     private func togglePlayback() {
         guard let player else { return }
+        if let device = selectedNetworkTV, let item = playingItem {
+            guard let playing = networkTVPlaying, !networkTVCommandPending else { return }
+            networkTVCommandPending = true
+            Task {
+                defer { networkTVCommandPending = false }
+                do { try await cache.commandTV(playing ? "pause" : "play", device: device.id, item: item); networkTVPlaying = !playing }
+                catch { playbackError = error.localizedDescription }
+            }
+            return
+        }
         if player.timeControlStatus != .paused { player.pause(); savePosition() }
         else { player.defaultRate = Float(airPlayRouteActive ? 1 : speed); player.play() }
         playbackPresentation.refresh(player)
@@ -2439,7 +2551,11 @@ struct ContentView: View {
             routing.preferredParticipantForExternalPlayback = !resetPlayer && item.content_type.hasPrefix("video/") ? player : nil
         }
         #endif
+        #if os(macOS)
+        player.isMuted = desktopMuted; player.volume = Float(desktopVolume)
+        #else
         player.isMuted = false; player.volume = 1
+        #endif
         player.defaultRate = Float(usingAirPlay ? 1 : speed)
         cache.markPlayed(item)
         self.player = player; playingItem = item; playbackSource = url; loadedLocalRevision = url.isFileURL ? cache.localRevision(for: item) : nil; playbackPosition = position; pendingSeek = position; playbackDuration = 0; lastSavedPosition = position; isBuffering = true
@@ -2503,7 +2619,7 @@ struct ContentView: View {
             }
         }
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [cache] time in
-            guard player.currentItem === itemToPlay else { return }
+            guard player.currentItem === itemToPlay, selectedNetworkTV == nil else { return }
             let seconds = time.seconds * timeScale
             let duration = (player.currentItem?.duration.seconds ?? 0) * timeScale
             guard seconds.isFinite else { return }
@@ -2621,5 +2737,125 @@ struct ContentView: View {
         if duration.isFinite, duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
         if elapsed.isFinite, elapsed >= 0 { info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+}
+
+private struct NetworkTVView: View {
+    @ObservedObject var cache: MediaCache
+    let item: MediaItem
+    let player: AVPlayer
+    @Environment(\.dismiss) private var dismiss
+    @State private var devices: [MediaCache.NetworkTV] = []
+    @Binding var selected: MediaCache.NetworkTV?
+    let position: () -> Double
+    let prepareAirPlay: () -> Void
+    @State private var loading = false
+    @State private var preparingPlayback = false
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Transmitir").font(.headline)
+                Spacer()
+                Button { search() } label: {
+                    Image(systemName: "arrow.clockwise").frame(width: 32, height: 32)
+                }
+                .disabled(loading)
+                .help("Buscar aparelhos novamente")
+                .accessibilityLabel("Buscar aparelhos novamente")
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark").frame(width: 32, height: 32)
+                }
+                .help("Fechar")
+                .accessibilityLabel("Fechar")
+                .keyboardShortcut(.cancelAction)
+            }
+            .buttonStyle(.plain)
+            .padding(.bottom, 12)
+
+            HStack(spacing: 12) {
+                Text("AirPlay")
+                Spacer()
+                AirPlayPicker(player: player, video: item.content_type.hasPrefix("video/"), prepare: prepareAirPlay)
+                    .frame(width: 32, height: 32)
+                    .accessibilityLabel("Escolher aparelho AirPlay")
+            }
+            .frame(minHeight: 44)
+
+            Divider().padding(.vertical, 4)
+
+            if loading {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(preparingPlayback ? "Preparando vídeo para a TV…" : "Buscando TVs na rede…").foregroundStyle(.secondary)
+                }
+                .frame(minHeight: 44, alignment: .leading)
+            } else if devices.isEmpty && error == nil {
+                Text("Nenhuma TV encontrada. Tente buscar novamente.")
+                    .foregroundStyle(.secondary)
+                    .frame(minHeight: 44, alignment: .leading)
+            }
+
+            if !devices.isEmpty {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(devices) { device in
+                            Button { send("start", to: device) } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "tv").foregroundStyle(.secondary)
+                                        .frame(width: 20)
+                                    Text(device.name).lineLimit(2).multilineTextAlignment(.leading)
+                                    Spacer(minLength: 8)
+                                    if selected?.id == device.id {
+                                        Image(systemName: "checkmark").foregroundStyle(BjornDesign.accent)
+                                    } else {
+                                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(loading)
+                        }
+                    }
+                }
+                .frame(height: CGFloat(min(devices.count, 4)) * 44)
+            }
+
+            if let error {
+                Text(error).font(.callout).foregroundStyle(.secondary).padding(.top, 8)
+            }
+        }
+        .padding(16)
+        #if os(macOS)
+        .frame(width: 340)
+        #else
+        .frame(maxWidth: .infinity, alignment: .leading)
+        #endif
+        .task { search() }
+    }
+
+    private func search() {
+        loading = true; error = nil
+        Task {
+            do { devices = try await cache.networkTVs(for: item) }
+            catch { self.error = "Não foi possível buscar TVs: \(error.localizedDescription)" }
+            loading = false
+        }
+    }
+
+    private func send(_ action: String, to device: MediaCache.NetworkTV) {
+        loading = true; preparingPlayback = action == "start"; error = nil
+        Task {
+            do {
+                let current = position()
+                try await cache.commandTV(action, device: device.id, item: item, position: action == "start" && current.isFinite ? max(0, current) : 0)
+                if action == "start" { player.pause(); selected = device; dismiss() }
+                if action == "stop" { selected = nil }
+            } catch { self.error = error.localizedDescription }
+            loading = false; preparingPlayback = false
+        }
     }
 }

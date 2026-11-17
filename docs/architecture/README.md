@@ -40,7 +40,7 @@ flowchart TB
 | Bjorn Fire TV | Cliente Android com controle remoto | [Fire TV](fire-tv.md) |
 | Extensão Chrome | Envio de links para importação | [Chrome](chrome-extension.md) |
 | Legendas | Busca, transcrição, tradução e apresentação visual | [Legendas](subtitles.md) |
-| Distribuição | Releases assinadas em segundo plano, instaladores e atualizações | [Distribuição](distribution.md) |
+| Distribuição | Releases assinadas sob demanda, instaladores e atualizações | [Distribuição](distribution.md) |
 
 ## Descoberta e comunicação
 
@@ -65,3 +65,5 @@ O filtro de servidores em Configurações controla a apresentação da bibliotec
 - Código compilado, upload aceito, build disponível e atualização instalada são estados distintos. Esta documentação não certifica versões instaladas.
 
 As páginas descrevem o código atual. Os guias operacionais existentes continuam responsáveis pelos passos de instalação e configuração. A regra de manutenção está em [AGENTS.md](../../AGENTS.md).
+
+Para TVs DLNA, os clientes Apple solicitam ao servidor a descoberta na rede e os comandos de reprodução; detalhes em [Servidor](server.md) e [clientes Apple](apple-clients.md).

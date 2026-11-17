@@ -351,9 +351,10 @@ def install_agent():
     path = os.environ.get('PATH', '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin')
     value = {'Label': LABEL, 'ProgramArguments': ['/usr/bin/python3', str(ROOT / 'distribution/auto-release.py'), 'run'],
              'WorkingDirectory': str(ROOT), 'EnvironmentVariables': {'PATH': path, 'DEVELOPER_DIR': '/Applications/Xcode.app/Contents/Developer'},
-             'RunAtLoad': True, 'StartInterval': 60, 'ProcessType': 'Background', 'StandardOutPath': str(LOG), 'StandardErrorPath': str(LOG)}
+             'ProcessType': 'Background', 'StandardOutPath': str(LOG), 'StandardErrorPath': str(LOG)}
     AGENT.write_bytes(plistlib.dumps(value)); domain = f'gui/{os.getuid()}'
     run('launchctl', 'bootout', domain, AGENT, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    run('launchctl', 'enable', f'{domain}/{LABEL}')
     run('launchctl', 'bootstrap', domain, AGENT)
     print('Serviço instalado:', AGENT)
     print('Estado:', STATE, '| Log:', LOG)

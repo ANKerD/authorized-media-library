@@ -1065,22 +1065,32 @@ struct ContentView: View {
                 ForEach(visibleLibraryItems) { visible in
                     let item = visible.item
                     HStack(spacing: 10) {
-                        if item.isFolder {
-                            Button {
-                                if model.expandedFolders.contains(item.path) {
-                                    model.expandedFolders.remove(item.path)
-                                    selectedItemPaths = Set(selectedItemPaths.filter { !$0.hasPrefix(item.path + "/") })
+                        Group {
+                            if item.isFolder {
+                                Button {
+                                    if model.expandedFolders.contains(item.path) {
+                                        model.expandedFolders.remove(item.path)
+                                        selectedItemPaths = Set(selectedItemPaths.filter { !$0.hasPrefix(item.path + "/") })
+                                    }
+                                    else { model.expandedFolders.insert(item.path); Task { await model.refreshFolder(item.path) } }
+                                } label: {
+                                    Image(systemName: model.expandedFolders.contains(item.path) ? "chevron.down" : "chevron.right")
+                                        .frame(width: 20, height: 28)
+                                        .contentShape(Rectangle())
                                 }
-                                else { model.expandedFolders.insert(item.path); Task { await model.refreshFolder(item.path) } }
-                            } label: { Image(systemName: model.expandedFolders.contains(item.path) ? "chevron.down" : "chevron.right") }
                                 .buttonStyle(.borderless)
                                 .accessibilityLabel("\(model.expandedFolders.contains(item.path) ? "Recolher" : "Expandir") \(item.name)")
-                        } else { Color.clear.frame(width: 12, height: 1) }
+                            } else { Color.clear.accessibilityHidden(true) }
+                        }
+                        .frame(width: 20, height: 28)
                         Toggle("Selecionar \(item.name)", isOn: Binding(get: { selectedItemPaths.contains(item.path) }, set: { selected in
                             if selected { selectedItemPaths.insert(item.path) } else { selectedItemPaths.remove(item.path) }
-                        })).toggleStyle(.checkbox).labelsHidden()
+                        }))
+                        .toggleStyle(.checkbox).labelsHidden()
+                        .frame(width: 20)
                         Image(systemName: item.isFolder ? "folder.fill" : "doc")
                             .foregroundStyle(.secondary)
+                            .frame(width: 20)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(item.name)
                             if model.expandedFolders.contains(item.path), let error = model.folderErrors[item.path] {

@@ -4,7 +4,7 @@ import Combine
 import Network
 import CryptoKit
 
-struct MediaItem: Codable, Identifiable {
+struct MediaItem: Codable, Identifiable, Equatable {
     let id: String
     let server_id: String
     let title: String
@@ -23,7 +23,7 @@ struct MediaItem: Codable, Identifiable {
     var isReady: Bool { processing_state == nil || processing_state == "ready" }
 }
 
-struct Folder: Codable, Identifiable { let id: String; let name: String; let parent_id: String?; let media_kind: String?; var server_id: String? = nil }
+struct Folder: Codable, Identifiable, Equatable { let id: String; let name: String; let parent_id: String?; let media_kind: String?; var server_id: String? = nil }
 enum LibraryConnection: Equatable { case unknown, offline, local, web }
 struct DownloadStatus: Equatable {
     enum State: Equatable { case notDownloaded, queued, downloading, downloaded, failed }
@@ -266,8 +266,8 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     func load(base: String, privateURLs: String, quotaMB: Int, syncOnWiFi: Bool, syncOnCellular: Bool) async -> Bool {
         let loadID = UUID()
         libraryLoadID = loadID
-        isLoading = true
-        defer { if libraryLoadID == loadID { isLoading = false } }
+        if items.isEmpty && !isLoading { isLoading = true }
+        defer { if libraryLoadID == loadID && isLoading { isLoading = false } }
         apiBase = base.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         quotaBytes = quotaMB > 0 ? Int64(quotaMB) * 1_024 * 1_024 : nil
         do {
@@ -308,20 +308,22 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             }
             guard !Task.isCancelled, libraryLoadID == loadID else { return false }
             guard !catalogues.isEmpty else { throw URLError(.cannotFindHost) }
-            connectedServerIDs = Set(nextRoutes.keys)
+            let connected = Set(nextRoutes.keys)
+            if connectedServerIDs != connected { connectedServerIDs = connected }
             routes = nextRoutes
             homeBase = nextRoutes.values.first?.base ?? ""; usingPrivateServer = nextRoutes.values.allSatisfy(\.isRemote)
             let library = LibraryResponse(server_id: "", media: catalogues.flatMap(\.media), folders: catalogues.flatMap(\.folders))
-            mergeServerLibrary(library, connectedServerIDs: Set(nextRoutes.keys))
-            saveLibrary()
+            if mergeServerLibrary(library, connectedServerIDs: connected) { saveLibrary() }
             Task {
                 for item in items where localURL(for: item) != nil {
                     for language in item.visual_languages ?? [] { _ = await visualSubtitles(for: item, language: language) }
                 }
             }
             syncSubtitleUpdates(allowsCellular: syncOnCellular)
-            connection = usingPrivateServer ? .web : .local
-            status = "\(library.media.count) itens disponíveis"
+            let nextConnection: LibraryConnection = usingPrivateServer ? .web : .local
+            if connection != nextConnection { connection = nextConnection }
+            let nextStatus = "\(library.media.count) itens disponíveis"
+            if status != nextStatus { status = nextStatus }
             #if os(iOS)
             do {
                 let previousEndpoint = try SharedImports.server()
@@ -463,6 +465,39 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         return try streamingURL(for: item)
     }
     func playbackURL(for item: MediaItem) -> URL? { localURL(for: item) ?? (try? streamingURL(for: item)) }
+
+    struct NetworkTV: Decodable, Identifiable { let id: String; let name: String }
+
+    func networkTVs(for item: MediaItem) async throws -> [NetworkTV] {
+        guard let url = endpointURL("/api/tv", serverID: item.server_id) else { throw URLError(.notConnectedToInternet) }
+        let (data, response) = try await URLSession.shared.data(from: url)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        return try JSONDecoder().decode([NetworkTV].self, from: data)
+    }
+
+    struct NetworkTVStatus: Decodable { let state: String; let position: Double?; let duration: Double?; let resume_from_stop: Bool? }
+
+    func networkTVStatus(_ device: String, item: MediaItem) async throws -> NetworkTVStatus {
+        guard let url = endpointURL("/api/tv/status", serverID: item.server_id),
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { throw URLError(.notConnectedToInternet) }
+        components.queryItems = [URLQueryItem(name: "device_id", value: device)]
+        let (data, response) = try await URLSession.shared.data(for: URLRequest(url: components.url!, timeoutInterval: 5))
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        return try JSONDecoder().decode(NetworkTVStatus.self, from: data)
+    }
+
+    func commandTV(_ action: String, device: String, item: MediaItem, position: Double = 0) async throws {
+        guard let url = endpointURL("/api/tv", serverID: item.server_id) else { throw URLError(.notConnectedToInternet) }
+        var request = URLRequest(url: url, timeoutInterval: action == "stop" ? 3 : action == "start" || action == "play" ? 240 : 30)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["device_id": device, "action": action, "media_id": item.id, "position": position])
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            let detail = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["detail"] as? String
+            throw NSError(domain: "Bjorn", code: 1, userInfo: [NSLocalizedDescriptionKey: detail ?? "A TV não confirmou o comando."])
+        }
+    }
 
     func requestSubtitles(for item: MediaItem, target: String, source: String, mode: String) async throws {
         guard let url = endpointURL("/api/media/\(item.id)/subtitles", serverID: item.server_id) else { throw URLError(.notConnectedToInternet) }
@@ -729,7 +764,10 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         startNextDownloads()
     }
 
-    private func refreshQueuedDownloads() { queuedDownloads = downloadQueue.reversed().map(\.item) }
+    private func refreshQueuedDownloads() {
+        let next = downloadQueue.reversed().map(\.item)
+        if queuedDownloads != next { queuedDownloads = next }
+    }
 
     private func startNextDownloads() {
         guard connection != .offline, connection != .unknown else { return }
@@ -777,8 +815,11 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             library.folders = library.folders.map { folder in
                 var folder = folder; folder.server_id = library.server_id; return folder
             }
-            serverNames[library.server_id] = library.library_name ?? serverNames[library.server_id] ?? library.server_id
-            UserDefaults.standard.set(serverNames, forKey: "bjorn-server-names")
+            let name = library.library_name ?? serverNames[library.server_id] ?? library.server_id
+            if serverNames[library.server_id] != name {
+                serverNames[library.server_id] = name
+                UserDefaults.standard.set(serverNames, forKey: "bjorn-server-names")
+            }
             #if DEBUG
             print("Bjorn discovery: connected \(library.server_id); items=\(library.media.count)")
             #endif
@@ -918,7 +959,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         }
     }
 
-    private func mergeServerLibrary(_ library: LibraryResponse, connectedServerIDs: Set<String>) {
+    private func mergeServerLibrary(_ library: LibraryResponse, connectedServerIDs: Set<String>) -> Bool {
         let availableIDs = Set(library.media.map(\.id))
         var available = library.media
         for index in available.indices { available[index].isAvailable = true; available[index].missingFromServer = false }
@@ -935,8 +976,12 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             if let parent = folders.first(where: { $0.id == id })?.parent_id,
                offlineFolderIDs.insert(parent).inserted { pending.append(parent) }
         }
-        items = available + unavailable
-        folders = library.folders + folders.filter { offlineFolderIDs.contains($0.id) && !folderIDs.contains($0.id) }
+        let nextItems = available + unavailable
+        let nextFolders = library.folders + folders.filter { offlineFolderIDs.contains($0.id) && !folderIDs.contains($0.id) }
+        let changed = items != nextItems || folders != nextFolders
+        if items != nextItems { items = nextItems }
+        if folders != nextFolders { folders = nextFolders }
+        return changed
     }
     private func removeCachedFile(_ id: String) {
         if let file = files.first(where: { $0.id == id }) { try? fm.removeItem(atPath: file.path) }

@@ -21,7 +21,7 @@ if [ ! -x "$BUNDLED_PYTHON" ] && { [ ! -x "$PYTHON" ] || ! "$PYTHON" -c 'import 
   rm -rf "$SERVER_DIR/.venv"
   "$BOOTSTRAP_PYTHON" -m venv "$SERVER_DIR/.venv"
 fi
-if [ ! -x "$BUNDLED_PYTHON" ] && ! "$PYTHON" -c 'import fastapi, uvicorn, yt_dlp, yt_dlp_ejs, zeroconf, send2trash, faster_whisper, pysubs2, srt; from importlib.metadata import version; assert version("yt-dlp") == "2026.10.26"' >/dev/null 2>&1; then
+if [ ! -x "$BUNDLED_PYTHON" ] && ! "$PYTHON" -c 'import fastapi, uvicorn, yt_dlp, yt_dlp_ejs, zeroconf, send2trash, faster_whisper, pysubs2, srt, async_upnp_client; from importlib.metadata import version; assert version("yt-dlp") == "2026.10.26"' >/dev/null 2>&1; then
   "$PYTHON" -m pip install -r "$SERVER_DIR/requirements.txt" -r "$SERVER_DIR/requirements-subtitles.txt"
 fi
 cat > "$PLIST" <<EOF
