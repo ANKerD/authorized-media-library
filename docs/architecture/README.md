@@ -50,7 +50,7 @@ Por padrão, a API de mídia usa TCP `8081`; a administração usa `127.0.0.1:80
 
 ## Persistência e offline
 
-Os arquivos do servidor definem o conteúdo da biblioteca. SQLite guarda identidades, progresso, downloads desejados por dispositivo, importações e trabalhos de legenda. Cada cliente preserva seu catálogo e os arquivos baixados. O servidor limita o cache de AirPlay sem apagar os originais; os detalhes e a janela de proteção estão em [Servidor](server.md).
+Os arquivos do servidor definem o conteúdo da biblioteca. SQLite guarda identidades, progresso, downloads desejados por dispositivo, importações e trabalhos de legenda. Cada cliente preserva seu catálogo e os arquivos baixados. O cliente da POC também guarda localmente a duração e a posição para oferecer a retomada de vídeos; o servidor sincroniza a posição. O servidor limita o cache de AirPlay sem apagar os originais; os detalhes e a janela de proteção estão em [Servidor](server.md).
 
 O servidor gera miniaturas de vídeo sob demanda; os clientes Apple extraem quadros localmente para downloads. O cliente reproduz o arquivo local quando disponível ou usa streaming sem iniciar um download; ele sincroniza progresso pendente ao reconectar. O Desktop também acessa o servidor no mesmo Mac via loopback sem rede externa. O progresso do servidor é compartilhado por mídia, sem perfis independentes de pessoas. As listas de downloads usam identificação por dispositivo. Nos clientes Apple e na fila de playlists do servidor, downloads em lote podem aguardar uma rede não tarifada, com liberação individual para baixar imediatamente.
 

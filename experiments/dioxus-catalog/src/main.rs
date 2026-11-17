@@ -29,7 +29,7 @@ struct Folder {
     name: String,
     parent_id: Option<String>,
 }
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
 struct Media {
     id: String,
     title: String,
@@ -601,6 +601,8 @@ async fn run_requested_download(
 #[derive(Clone, Serialize, Deserialize)]
 struct Progress {
     seconds: f64,
+    #[serde(default)]
+    duration: Option<f64>,
     pending: bool,
 }
 
@@ -656,28 +658,42 @@ async fn resume(item: &Media) -> f64 {
     local.map_or(0.0, |v| v.seconds)
 }
 
-async fn save_position(item: Media, syncing: Signal<bool>, mut notice: Signal<String>) {
+async fn save_position(
+    item: Media,
+    syncing: Signal<bool>,
+    mut notice: Signal<String>,
+    mut progress_version: Signal<u64>,
+) {
     if progress_path(&item).is_none() {
         return;
     }
-    let script = format!("const p = document.getElementById('bjorn-player'); return p?.dataset.mediaId === '{}' ? p.currentTime : null", item.id);
+    let script = format!("const p = document.getElementById('bjorn-player'); return p?.dataset.mediaId === '{}' ? {{seconds: p.currentTime, duration: Number.isFinite(p.duration) ? p.duration : null}} : null", item.id);
     let position = document::eval(&script).await;
     let Ok(value) = position else {
         return;
     };
-    let Some(seconds) = value.as_f64().filter(|s| s.is_finite() && *s >= 0.0) else {
+    let Some(seconds) = value
+        .get("seconds")
+        .and_then(|v| v.as_f64())
+        .filter(|s| s.is_finite() && *s >= 0.0)
+    else {
         return;
     };
     if let Err(e) = write_progress(
         &item,
         &Progress {
             seconds,
+            duration: value
+                .get("duration")
+                .and_then(|v| v.as_f64())
+                .filter(|v| v.is_finite() && *v > 0.0),
             pending: true,
         },
     ) {
         notice.set(format!("Não foi possível guardar o progresso: {e}"));
         return;
     }
+    progress_version += 1;
     spawn(async move {
         flush_progress(vec![item], syncing, notice).await;
     });
@@ -708,6 +724,7 @@ async fn flush_progress(items: Vec<Media>, mut syncing: Signal<bool>, mut notice
                         &item,
                         &Progress {
                             seconds: current.seconds,
+                            duration: current.duration,
                             pending: false,
                         },
                     ) {
@@ -770,6 +787,7 @@ fn App() -> Element {
     let mut downloading = use_signal(|| None::<String>);
     let registry = use_signal(download_sync::load);
     let mut downloads_version = use_signal(|| 0u64);
+    let progress_version = use_signal(|| 0u64);
     let mut client_notice = use_signal(String::new);
     let mut draft = use_signal(|| {
         draft_path()
@@ -1000,6 +1018,32 @@ fn App() -> Element {
                 Err(e) => server_error.set(format!("Não foi possível listar os arquivos: {e}")),
             }
         }
+    });
+    let continuing = use_memo(move || {
+        let _ = progress_version();
+        library()
+            .unwrap_or_default()
+            .media
+            .into_iter()
+            .filter(|item| item.content_type.starts_with("video/"))
+            .filter_map(|item| {
+                let saved = read_progress(&item)?;
+                let duration = saved.duration?;
+                if saved.seconds > 0.0
+                    && saved.seconds / duration < 0.9
+                    && (item
+                        .processing_state
+                        .as_deref()
+                        .is_none_or(|state| state == "ready")
+                        || media_path(&item).is_some_and(|path| path.is_file()))
+                {
+                    Some((item, saved.seconds / duration))
+                } else {
+                    None
+                }
+            })
+            .take(12)
+            .collect::<Vec<_>>()
     });
     let _ = downloads_version();
     let data = library().unwrap_or_default();
@@ -1309,19 +1353,32 @@ fn App() -> Element {
                         button { onclick: move |_| { folder.set(None); path.write().clear(); visible_items.set(30); }, "Biblioteca" }
                         for (index, (id, name)) in path().into_iter().enumerate() { button { onclick: move |_| { folder.set(Some(id.clone())); path.write().truncate(index + 1); visible_items.set(30); }, "{name}" } }
                     }
+                    if folder().is_none() && search().is_empty() && (filter() == "Todos" || filter() == "Vídeos") && !continuing().is_empty() {
+                        section { aria_label: "Continuar assistindo", h3 { "Continuar assistindo" }
+                            for (item, fraction) in continuing() {
+                                button { aria_label: "Continuar assistindo {item.title}", onclick: move |_| {
+                                    visual_language.set(String::new());
+                                    match offline_url(&item) {
+                                        Ok(source) => { player_epoch += 1; player.set(Some((item.clone(), source.unwrap_or_else(|| format!("{}/api/media/{}", media_base(), item.id))))) },
+                                        Err(e) => client_notice.set(format!("Não foi possível acessar o arquivo local: {e}")),
+                                    }
+                                }, "{item.title} · {(fraction * 100.0).round()}%" }
+                            }
+                        }
+                    }
                     if let Some((item, source)) = player() {
-                        div { class: "player", h3 { "{item.title}" } button { onclick: { let item = item.clone(); move |_| { let item = item.clone(); let epoch = player_epoch(); spawn(async move { save_position(item, syncing, client_notice).await; if player_epoch() == epoch { player.set(None); } }); } }, "Fechar reprodução" }
+                        div { class: "player", h3 { "{item.title}" } button { onclick: { let item = item.clone(); move |_| { let item = item.clone(); let epoch = player_epoch(); spawn(async move { save_position(item, syncing, client_notice, progress_version).await; if player_epoch() == epoch { player.set(None); } }); } }, "Fechar reprodução" }
                             if item.content_type.starts_with("audio/") { audio { id: "bjorn-player", "data-media-id": "{item.id}", controls: true, autoplay: true, src: "{source}",
                                 onloadedmetadata: { let item = item.clone(); move |_| { let item = item.clone(); spawn(async move { let seconds = resume(&item).await; if seconds > 0.0 { let _ = document::eval(&format!("const p = document.getElementById('bjorn-player'); if (p && p.dataset.mediaId === '{}' && p.currentTime < 2 && (!Number.isFinite(p.duration) || {seconds} < p.duration - 1)) p.currentTime = {seconds};", item.id)).await; } }); } },
-                                ontimeupdate: { let item = item.clone(); move |_| { if last_position().elapsed().as_secs() >= 5 { last_position.set(std::time::Instant::now()); let item = item.clone(); spawn(async move { save_position(item, syncing, client_notice).await; }); } } },
+                                ontimeupdate: { let item = item.clone(); move |_| { if last_position().elapsed().as_secs() >= 5 { last_position.set(std::time::Instant::now()); let item = item.clone(); spawn(async move { save_position(item, syncing, client_notice, progress_version).await; }); } } },
                                 onerror: move |_| client_notice.set("Não foi possível reproduzir esta mídia. Verifique o formato e a conexão.".into()),
-                                onpause: { let item = item.clone(); move |_| { let item = item.clone(); spawn(async move { save_position(item, syncing, client_notice).await; }); } }
+                                onpause: { let item = item.clone(); move |_| { let item = item.clone(); spawn(async move { save_position(item, syncing, client_notice, progress_version).await; }); } }
                             } }
                             else { div { class: "video-stage", video { id: "bjorn-player", "data-media-id": "{item.id}", controls: true, autoplay: true, src: "{source}",
                                 onloadedmetadata: { let item = item.clone(); move |_| { let item = item.clone(); spawn(async move { let seconds = resume(&item).await; if seconds > 0.0 { let _ = document::eval(&format!("const p = document.getElementById('bjorn-player'); if (p && p.dataset.mediaId === '{}' && p.currentTime < 2 && (!Number.isFinite(p.duration) || {seconds} < p.duration - 1)) p.currentTime = {seconds};", item.id)).await; } }); } },
-                                ontimeupdate: { let item = item.clone(); move |_| { if last_position().elapsed().as_secs() >= 5 { last_position.set(std::time::Instant::now()); let item = item.clone(); spawn(async move { save_position(item, syncing, client_notice).await; }); } } },
+                                ontimeupdate: { let item = item.clone(); move |_| { if last_position().elapsed().as_secs() >= 5 { last_position.set(std::time::Instant::now()); let item = item.clone(); spawn(async move { save_position(item, syncing, client_notice, progress_version).await; }); } } },
                                 onerror: move |_| client_notice.set("Não foi possível reproduzir esta mídia. Verifique o formato e a conexão.".into()),
-                                onpause: { let item = item.clone(); move |_| { let item = item.clone(); spawn(async move { save_position(item, syncing, client_notice).await; }); } }
+                                onpause: { let item = item.clone(); move |_| { let item = item.clone(); spawn(async move { save_position(item, syncing, client_notice, progress_version).await; }); } }
                             }
                             if let Some(track) = visual_track().filter(|track| track.media_id == item.id && track.language == visual_language()) {
                                 if let Some(html) = visual_html() {
