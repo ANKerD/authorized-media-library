@@ -40,7 +40,7 @@ flowchart TB
 | Bjorn Fire TV | Cliente Android com controle remoto | [Fire TV](fire-tv.md) |
 | Extensão Chrome | Envio de links para importação | [Chrome](chrome-extension.md) |
 | Legendas | Busca, transcrição, tradução e apresentação visual | [Legendas](subtitles.md) |
-| Distribuição | Releases assinadas em segundo plano, instaladores e atualizações | [Distribuição](distribution.md) |
+| Distribuição | Releases assinadas sob demanda, instaladores e atualizações | [Distribuição](distribution.md) |
 
 ## Descoberta e comunicação
 

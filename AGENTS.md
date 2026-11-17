@@ -1,5 +1,9 @@
 # Documentação da arquitetura
 
+## Releases do Bjorn
+
+- Faça deploy, publicação e instalação somente quando Anderson solicitar uma release. Use a skill `bjorn-release`; tarefas cotidianas e pushes não iniciam releases. Ao fazer uma release, verifique a instalação do Desktop e Server neste Mac e do app no iPhone; informe impedimentos.
+
 A documentação mantida do Bjorn começa em [docs/architecture/README.md](docs/architecture/README.md).
 
 - Ao alterar responsabilidades, comunicação, persistência, segurança ou distribuição, atualize a visão geral e as páginas dos componentes afetados no mesmo commit.
