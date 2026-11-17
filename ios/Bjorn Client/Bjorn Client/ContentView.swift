@@ -2693,39 +2693,96 @@ private struct NetworkTVView: View {
     @State private var error: String?
 
     var body: some View {
-        NavigationStack {
-            List {
-                HStack {
-                    Label("AirPlay", systemImage: "airplay.video")
-                    Spacer()
-                    AirPlayPicker(player: player, video: item.content_type.hasPrefix("video/"), prepare: prepareAirPlay)
-                        .frame(width: 44, height: 44)
-                        .accessibilityLabel("Escolher aparelho AirPlay")
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Transmitir").font(.headline)
+                Spacer()
+                Button { search() } label: {
+                    Image(systemName: "arrow.clockwise").frame(width: 32, height: 32)
                 }
-                if loading { ProgressView("Buscando TVs na rede") }
-                if !loading && devices.isEmpty && error == nil { Text("Nenhuma TV encontrada. Verifique a rede e tente novamente.").foregroundStyle(.secondary) }
-                ForEach(devices) { device in
-                    Button(device.name) { send("start", to: device) }.disabled(loading)
+                .disabled(loading)
+                .help("Buscar aparelhos novamente")
+                .accessibilityLabel("Buscar aparelhos novamente")
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark").frame(width: 32, height: 32)
                 }
-                if let selected {
-                    Section("Comandos para \(selected.name)") {
-                        Button("Reproduzir") { send("play", to: selected) }
-                        Button("Pausar") { send("pause", to: selected) }
-                        Button("Parar") { send("stop", to: selected) }
-                    }.disabled(loading)
-                }
-                if let error { Text(error).foregroundStyle(.secondary) }
+                .help("Fechar")
+                .accessibilityLabel("Fechar")
+                .keyboardShortcut(.cancelAction)
             }
-            .navigationTitle("Transmitir")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } }
-                ToolbarItem(placement: .primaryAction) { Button("Buscar") { search() }.disabled(loading) }
+            .buttonStyle(.plain)
+            .padding(.bottom, 12)
+
+            HStack(spacing: 12) {
+                Text("AirPlay")
+                Spacer()
+                AirPlayPicker(player: player, video: item.content_type.hasPrefix("video/"), prepare: prepareAirPlay)
+                    .frame(width: 32, height: 32)
+                    .accessibilityLabel("Escolher aparelho AirPlay")
             }
-            .task { search() }
+            .frame(minHeight: 44)
+
+            Divider().padding(.vertical, 4)
+
+            if loading {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Buscando TVs na rede…").foregroundStyle(.secondary)
+                }
+                .frame(minHeight: 44, alignment: .leading)
+            } else if devices.isEmpty && error == nil {
+                Text("Nenhuma TV encontrada. Tente buscar novamente.")
+                    .foregroundStyle(.secondary)
+                    .frame(minHeight: 44, alignment: .leading)
+            }
+
+            if !devices.isEmpty {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(devices) { device in
+                            Button { send("start", to: device) } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "tv").foregroundStyle(.secondary)
+                                        .frame(width: 20)
+                                    Text(device.name).lineLimit(2).multilineTextAlignment(.leading)
+                                    Spacer(minLength: 8)
+                                    if selected?.id == device.id {
+                                        Image(systemName: "checkmark").foregroundStyle(BjornDesign.accent)
+                                    } else {
+                                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(loading)
+                        }
+                    }
+                }
+                .frame(height: CGFloat(min(devices.count, 4)) * 44)
+            }
+
+            if selected != nil {
+                Divider().padding(.vertical, 8)
+                HStack(spacing: 8) {
+                    Button("Reproduzir") { if let selected { send("play", to: selected) } }
+                    Button("Pausar") { if let selected { send("pause", to: selected) } }
+                    Button("Parar") { if let selected { send("stop", to: selected) } }
+                }
+                .disabled(loading)
+            }
+            if let error {
+                Text(error).font(.callout).foregroundStyle(.secondary).padding(.top, 8)
+            }
         }
+        .padding(16)
         #if os(macOS)
-        .frame(minWidth: 420, minHeight: 320)
+        .frame(width: 340)
+        #else
+        .frame(maxWidth: .infinity, alignment: .leading)
         #endif
+        .task { search() }
     }
 
     private func search() {
