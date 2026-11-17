@@ -2270,7 +2270,6 @@ fn App() -> Element {
                 m.search_title.contains(&query) || m.search_sort_key.contains(&query)
             }) && (selected_filter == "Todos" || matching_media.contains(m.id.as_str()))
         })
-        .cloned()
         .collect();
     let total_items = folders.len() + media.len();
     let mut order_groups = std::collections::HashMap::<&str, Vec<&str>>::new();
@@ -2828,7 +2827,7 @@ fn App() -> Element {
                                 }
                             }
                         }
-                        for item in media.into_iter().take(media_limit) {
+                        for item in media.into_iter().take(media_limit).cloned() {
                             div { key: "{item.id}", class: "media-row",
                                 button { class: "entry", disabled: item.processing_state.as_deref().is_some_and(|state| state != "ready") && local_media(&item).is_none(), onclick: { let item = item.clone(); move |_| {
                                     let content_type = local_media(&item).unwrap_or(&item).content_type.clone();
