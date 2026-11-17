@@ -91,3 +91,20 @@ Foram realizadas cinco buscas distintas por cliente, alternando a ordem dentro d
 Para calibrar o custo da ferramenta, repetir o texto já presente e ler a árvore levou 608 e 1.289 ms no SwiftUI e 1.395 e 915 ms no Dioxus. Essa repetição não é uma medida pura da ferramenta: ela ainda pode disparar trabalho nos clientes. Uma amostragem de 15 segundos realizada separadamente durante buscas mostrou chamadas de acessibilidade nos dois processos e, no Dioxus, cópias de objetos da biblioteca e normalização de texto. Ela não mede a participação precisa de cada etapa no intervalo acima. A carga média de um minuto passou de 5,52 a 7,05 em dez núcleos, com outros trabalhos ativos.
 
 **Resultado: inconclusivo.** A diferença entre medianas é menor do que a variação observada na própria calibração, e a medição inclui a automação e a leitura da árvore, sem medir o momento em que o quadro é apresentado na tela. Os clientes ainda diferem em funcionalidades e renderização. Os dados não sustentam uma afirmação de maior velocidade de nenhuma das implementações.
+
+## Diagnóstico com callbacks de desenho
+
+Para reduzir o custo da automação dentro da medição, foram preparadas cópias Release instrumentadas do SwiftUI 0.2.25 e da POC no commit `994bd87`. A fixture continuou servindo o catálogo sintético de 5.000 mídias pela porta 18081. As cópias tinham dados independentes dos aplicativos instalados. Houve uma busca inicial de calibração; ela não integra a tabela.
+
+No SwiftUI, o relógio iniciou no setter do campo de busca e terminou no método `draw` de uma `NSViewRepresentable` colocada como fundo da linha cujo título correspondia à consulta. Na POC, iniciou no evento `input` da WebView e terminou em um callback de `requestAnimationFrame` que encontrou, no DOM da lista, um botão com o título consultado. A verificação pela árvore de acessibilidade ocorreu fora desses intervalos. Esse procedimento não inclui o tempo da automação, mas os dois pontos finais são callbacks de frameworks distintos: nenhum comprova quando o compositor apresentou o quadro ao usuário.
+
+Foram 20 buscas distintas por cliente, alternadas; a ordem inicial foi invertida na segunda metade. Cada cliente registrou exatamente um callback por consulta e a árvore de acessibilidade confirmou todos os 40 resultados. As amostras estão em [search-callbacks.tsv](benchmarks/search-callbacks.tsv).
+
+| Cliente | Mediana | Faixa | Amostras |
+| --- | ---: | ---: | ---: |
+| SwiftUI: setter até `draw` da view auxiliar | 52,4 ms | 38,3–82,8 ms | 20 |
+| Dioxus: evento `input` até callback com resultado no DOM | 34,5 ms | 23–54 ms | 20 |
+
+Nos pares com o mesmo título, o callback da POC ocorreu em menos tempo em 19 de 20 observações; a mediana das diferenças pareadas foi de 17,3 ms. A carga média de um minuto variou aproximadamente de 5 a 8 em dez núcleos, com outros trabalhos ativos. Uma amostragem separada durante buscas mostrou trabalho de acessibilidade nos dois processos e cópia de objetos e normalização de texto no Dioxus, mas não estabeleceu o custo preciso de cada etapa.
+
+**Resultado limitado ao diagnóstico:** esses registros indicam tempos diferentes até os callbacks instrumentados nesta fixture. Eles não provam uma diferença equivalente na apresentação visual, nem que a POC completa seja mais rápida: os pontos de início e fim não são idênticos, a tela e as funcionalidades diferem, e não foram medidos rolagem, reprodução ou energia. Uma decisão de migração ainda depende dessas medições e da equivalência funcional.
