@@ -53,25 +53,39 @@ pub fn wanted(state: &Result<Registry, String>, item: &Media) -> bool {
 }
 
 pub fn change(
-    mut state: Signal<Result<Registry, String>>,
+    state: Signal<Result<Registry, String>>,
     item: &Media,
     add: bool,
 ) -> Result<(), String> {
+    change_many(state, std::slice::from_ref(item), add)
+}
+
+pub fn change_many(
+    mut state: Signal<Result<Registry, String>>,
+    items: &[Media],
+    add: bool,
+) -> Result<(), String> {
     let mut next = state().map_err(|e| format!("Não foi possível guardar o download: {e}"))?;
-    if item.server_id.is_empty() {
-        return Err("Servidor da mídia não identificado.".into());
+    let mut changed = false;
+    for item in items {
+        if item.server_id.is_empty() {
+            return Err("Servidor da mídia não identificado.".into());
+        }
+        let ids = next.owners.entry(item.server_id.clone()).or_default();
+        let removed = next.removed.entry(item.server_id.clone()).or_default();
+        let updated = if add {
+            let inserted = ids.insert(item.id.clone());
+            removed.remove(&item.id) || inserted
+        } else {
+            let erased = ids.remove(&item.id);
+            removed.insert(item.id.clone()) || erased
+        };
+        if updated {
+            next.pending.insert(item.server_id.clone());
+            changed = true;
+        }
     }
-    let ids = next.owners.entry(item.server_id.clone()).or_default();
-    let removed = next.removed.entry(item.server_id.clone()).or_default();
-    let changed = if add {
-        let inserted = ids.insert(item.id.clone());
-        removed.remove(&item.id) || inserted
-    } else {
-        let erased = ids.remove(&item.id);
-        removed.insert(item.id.clone()) || erased
-    };
     if changed {
-        next.pending.insert(item.server_id.clone());
         save(&next)?;
         state.set(Ok(next));
     }

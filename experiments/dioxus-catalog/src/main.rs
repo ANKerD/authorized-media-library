@@ -566,10 +566,11 @@ async fn run_requested_download(
     mut downloading: Signal<Option<String>>,
     mut downloads_version: Signal<u64>,
     mut notice: Signal<String>,
-) {
+) -> bool {
     notice.set(format!("Baixando {}…", item.title));
     let result = download(&item, registry).await;
     let still_wanted = download_sync::wanted(&registry(), &item);
+    let completed = still_wanted && result.is_ok();
     if !still_wanted {
         notice.set("Download cancelado.".into());
         if result.is_ok() {
@@ -594,6 +595,7 @@ async fn run_requested_download(
         }
     }
     downloading.set(None);
+    completed
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -901,14 +903,17 @@ fn App() -> Element {
                 if let Some(item) = candidates.get(index).cloned() {
                     last_attempted = Some(item.id.clone());
                     downloading.set(Some(item.id.clone()));
-                    run_requested_download(
+                    if run_requested_download(
                         item,
                         registry,
                         downloading,
                         downloads_version,
                         client_notice,
                     )
-                    .await;
+                    .await
+                    {
+                        continue;
+                    }
                 }
             }
             tokio::time::sleep(std::time::Duration::from_secs(15)).await;
@@ -1388,7 +1393,17 @@ fn App() -> Element {
                         }
                     }
                     section { aria_label: "Itens da biblioteca",
-                        for (item, ancestry) in folders.into_iter().take(folder_limit) { button { key: "{item.id}", class: "entry", onclick: move |_| { folder.set(Some(item.id.clone())); path.set(ancestry.clone()); search.set(String::new()); visible_items.set(30); }, "▸  {item.name}" } }
+                        for (item, ancestry) in folders.into_iter().take(folder_limit) {
+                            div { key: "{item.id}", class: "media-row",
+                                button { class: "entry", onclick: { let item = item.clone(); move |_| { folder.set(Some(item.id.clone())); path.set(ancestry.clone()); search.set(String::new()); visible_items.set(30); } }, "▸  {item.name}" }
+                                button { aria_label: "Baixar {item.name} e subpastas", onclick: { let id = item.id.clone(); move |_| {
+                                    let data = library().unwrap_or_default();
+                                    let ids: std::collections::HashSet<_> = data.folders.iter().filter(|entry| folder_path(&data.folders, entry).iter().any(|(ancestor, _)| ancestor == &id)).map(|entry| entry.id.clone()).collect();
+                                    let items: Vec<_> = data.media.into_iter().filter(|entry| entry.folder_id.as_ref().is_some_and(|folder_id| ids.contains(folder_id))).collect();
+                                    client_notice.set(if items.is_empty() { "Nenhuma mídia nesta pasta ou nas subpastas.".into() } else { match download_sync::change_many(registry, &items, true) { Ok(()) => format!("{} itens adicionados aos downloads.", items.len()), Err(e) => e } });
+                                } }, "Baixar pasta" }
+                            }
+                        }
                         for item in media.into_iter().take(media_limit) {
                             div { key: "{item.id}", class: "media-row",
                                 button { class: "entry", disabled: item.processing_state.as_deref().is_some_and(|state| state != "ready") && !media_path(&item).is_some_and(|p| p.is_file()), onclick: { let item = item.clone(); move |_| {
