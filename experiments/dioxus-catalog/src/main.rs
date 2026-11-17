@@ -1,8 +1,10 @@
+mod download_queue;
 mod download_sync;
 mod subtitle_patch;
 mod tv;
 
 use dioxus::prelude::*;
+use download_queue::{begin_download, DownloadEvent};
 use lucide_dioxus::{
     ArrowDown, ArrowUp, Download, FileMusic, FilePlay, FileText, Folder as FolderIcon, ListPlus,
     RefreshCw, Trash,
@@ -10,7 +12,6 @@ use lucide_dioxus::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::Write;
-use tokio::io::AsyncWriteExt;
 use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
 
 fn media_base() -> String {
@@ -1450,6 +1451,7 @@ fn cleanup_media_partials() -> Result<(), String> {
 struct Transfer {
     received: u64,
     total: Option<u64>,
+    started: bool,
 }
 
 type Transfers = std::collections::HashMap<(String, String), Transfer>;
@@ -1458,102 +1460,32 @@ fn transfer_key(item: &Media) -> (String, String) {
     (item.server_id.clone(), item.id.clone())
 }
 
-async fn download(
+async fn monitor_download(
     item: &Media,
-    registry: Signal<Result<download_sync::Registry, String>>,
+    mut receiver: tokio::sync::watch::Receiver<Option<DownloadEvent>>,
     mut downloading: Signal<Transfers>,
+    mut notice: Signal<String>,
 ) -> Result<(), String> {
-    let target = media_path(item).ok_or("Identificador de mídia inválido")?;
-    tokio::fs::create_dir_all(target.parent().ok_or("Diretório inválido")?)
-        .await
-        .map_err(|e| e.to_string())?;
-    let mut partial = None;
-    let result = async {
-        let client = reqwest::Client::builder()
-            .connect_timeout(std::time::Duration::from_secs(10))
-            .read_timeout(std::time::Duration::from_secs(30))
-            .build()
-            .map_err(|e| e.to_string())?;
-        let base = media_base_for(&item.server_id)?;
-        let url = format!("{base}/api/media/{}", item.id);
-        let mut response = client
-            .get(&url)
-            .send()
-            .await
-            .map_err(|e| e.to_string())?
-            .error_for_status()
-            .map_err(|e| e.to_string())?;
-        if !download_sync::wanted(&registry.peek(), item) {
-            return Err("Download cancelado.".into());
-        }
-        let revision_headers = response.headers().get("x-bjorn-revision").and_then(|v| v.to_str().ok()).zip(response.headers().get("x-bjorn-server-id").and_then(|v| v.to_str().ok()));
-        if revision_headers.is_some_and(|(revision, owner)| Some(revision) != item.revision.as_deref() || owner != item.server_id) {
-            return Err("A mídia mudou no servidor; atualize a biblioteca e tente novamente.".into());
-        }
-        let supports_revision = revision_headers.is_some();
-        let expected = response.content_length();
-        let total = expected.or(item.size);
-        downloading
-            .write()
-            .insert(transfer_key(item), Transfer { received: 0, total });
-        let mut last_update = std::time::Instant::now();
-        let (path, file) = create_media_partial(&target)?;
-        partial = Some(path.clone());
-        let mut file = tokio::fs::File::from_std(file);
-        let mut bytes = 0;
-        while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
-            if !download_sync::wanted(&registry.peek(), item) {
-                return Err("Download cancelado.".into());
+    while receiver.changed().await.is_ok() {
+        let event = receiver.borrow_and_update().clone();
+        match event {
+            Some(DownloadEvent::Progress(progress)) => {
+                downloading.write().insert(transfer_key(item), progress);
             }
-            file.write_all(&chunk).await.map_err(|e| e.to_string())?;
-            bytes += chunk.len() as u64;
-            if bytes == chunk.len() as u64
-                || last_update.elapsed() >= std::time::Duration::from_millis(500)
-                || total == Some(bytes)
-            {
-                downloading.write().insert(
-                    transfer_key(item),
-                    Transfer {
-                        received: bytes,
-                        total,
-                    },
-                );
-                last_update = std::time::Instant::now();
+            Some(DownloadEvent::Retry(error)) => {
+                if let Some(transfer) = downloading.write().get_mut(&transfer_key(item)) {
+                    transfer.started = false;
+                }
+                notice.set(format!(
+                    "Não foi possível baixar {}; nova tentativa pendente: {error}",
+                    item.title
+                ));
             }
-        }
-        if expected.is_some_and(|size| size != bytes) || item.size.is_some_and(|size| size != bytes)
-        {
-            return Err("O tamanho recebido não corresponde ao arquivo do servidor.".to_owned());
-        }
-        file.sync_all().await.map_err(|e| e.to_string())?;
-        if supports_revision {
-            let head = client.head(&url).timeout(std::time::Duration::from_secs(5)).send().await.map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?;
-            let revision = head.headers().get("x-bjorn-revision").and_then(|v| v.to_str().ok());
-            let owner = head.headers().get("x-bjorn-server-id").and_then(|v| v.to_str().ok());
-            if revision != item.revision.as_deref() || owner != Some(item.server_id.as_str()) {
-                return Err("A mídia mudou no servidor; atualize a biblioteca e tente novamente.".into());
-            }
-        } else {
-            let catalog: Library = fetch(format!("{base}/api/library")).await?;
-            if catalog.server_id != item.server_id || !catalog.media.iter().any(|entry| entry.id == item.id && entry.revision == item.revision) {
-                return Err("Não foi possível confirmar a revisão da mídia no servidor.".into());
-            }
-        }
-        if !download_sync::wanted(&registry.peek(), item) {
-            return Err("Download cancelado.".into());
-        }
-        tokio::fs::rename(&path, &target)
-            .await
-            .map_err(|e| e.to_string())?;
-        Ok(())
-    }
-    .await;
-    if result.is_err() {
-        if let Some(path) = partial {
-            let _ = tokio::fs::remove_file(path).await;
+            Some(DownloadEvent::Finished(result)) => return result,
+            None => (),
         }
     }
-    result
+    Err("A transferência terminou sem confirmação.".into())
 }
 
 async fn run_requested_download(
@@ -1562,29 +1494,42 @@ async fn run_requested_download(
     mut downloading: Signal<Transfers>,
     mut downloads_version: Signal<u64>,
     mut notice: Signal<String>,
+    full_update: bool,
+    receiver: Result<tokio::sync::watch::Receiver<Option<DownloadEvent>>, String>,
 ) -> bool {
     notice.set(format!("Baixando {}…", item.title));
-    let result = download(&item, registry, downloading).await;
+    let result = match receiver {
+        Ok(receiver) => monitor_download(&item, receiver, downloading, notice).await,
+        Err(error) => Err(error),
+    };
     let still_wanted = download_sync::wanted(&registry(), &item);
-    let retry = still_wanted && result.is_err();
-    if !still_wanted {
+    let cancelled =
+        !still_wanted || (full_update && !download_sync::wants_full_update(&registry(), &item));
+    let retry = !cancelled && result.is_err();
+    if cancelled {
         notice.set("Download cancelado.".into());
         if result.is_ok() {
             if let Some(path) = media_path(&item) {
                 if let Err(e) = tokio::fs::remove_file(path).await {
-                    notice.set(format!(
-                        "Não foi possível remover o download cancelado: {e}"
-                    ));
+                    if e.kind() != std::io::ErrorKind::NotFound {
+                        notice.set(format!(
+                            "Não foi possível remover o download cancelado: {e}"
+                        ));
+                    }
                 }
             }
         }
     } else {
         match result {
             Ok(()) => {
-                notice.set(match download_sync::set_full_update(registry, &item, false) {
-                    Ok(()) => format!("Download concluído: {}", item.title),
-                    Err(e) => format!("Download concluído, mas não foi possível atualizar o registro: {e}"),
-                });
+                notice.set(
+                    match download_sync::set_full_update(registry, &item, false) {
+                        Ok(()) => format!("Download concluído: {}", item.title),
+                        Err(e) => format!(
+                            "Download concluído, mas não foi possível atualizar o registro: {e}"
+                        ),
+                    },
+                );
                 downloads_version += 1;
                 let item = item.clone();
                 spawn(async move {
@@ -2425,8 +2370,14 @@ fn App() -> Element {
                         .unwrap_or_default();
                     download_sync::flush(registry, &items).await;
                     for item in &items {
-                        if download_sync::full_update_matches(&registry.peek(), item) && media_path(item).is_some_and(|path| path.is_file()) {
-                            if let Err(e) = download_sync::set_full_update(registry, item, false) { client_notice.set(format!("Não foi possível atualizar o registro: {e}")); }
+                        if !downloading.peek().contains_key(&transfer_key(item))
+                            && download_sync::full_update_matches(&registry.peek(), item)
+                            && media_path(item).is_some_and(|path| path.is_file())
+                        {
+                            if let Err(e) = download_sync::set_full_update(registry, item, false) {
+                                client_notice
+                                    .set(format!("Não foi possível atualizar o registro: {e}"));
+                            }
                         }
                     }
                     {
@@ -2439,7 +2390,8 @@ fn App() -> Element {
                                     && media_base_for(&item.server_id).is_ok()
                                     && !downloading.peek().contains_key(&transfer_key(item))
                                     && !media_path(item).is_some_and(|p| p.is_file())
-                                    && (local_media(item).is_none() || download_sync::wants_full_update(&desired, item))
+                                    && (local_media(item).is_none()
+                                        || download_sync::wants_full_update(&desired, item))
                                     && item
                                         .processing_state
                                         .as_deref()
@@ -2457,8 +2409,7 @@ fn App() -> Element {
                             .cloned()
                             .collect();
                         candidates.sort_by_key(|item| !download_sync::is_priority(&desired, item));
-                        let slots = 6usize.saturating_sub(downloading.peek().len());
-                        for item in candidates.into_iter().take(slots) {
+                        for item in candidates {
                             let key = (
                                 item.server_id.clone(),
                                 item.id.clone(),
@@ -2469,10 +2420,13 @@ fn App() -> Element {
                                 Transfer {
                                     received: 0,
                                     total: item.size,
+                                    started: false,
                                 },
                             );
                             let wakeup = wakeup.clone();
                             let attempted = attempted.clone();
+                            let full_update = download_sync::wants_full_update(&desired, &item);
+                            let receiver = begin_download(&item, full_update);
                             spawn(async move {
                                 let retry = run_requested_download(
                                     item.clone(),
@@ -2480,6 +2434,8 @@ fn App() -> Element {
                                     downloading,
                                     downloads_version,
                                     client_notice,
+                                    full_update,
+                                    receiver,
                                 )
                                 .await;
                                 if retry {
@@ -2538,6 +2494,7 @@ fn App() -> Element {
                                     Transfer {
                                         received: 0,
                                         total: None,
+                                        started: true,
                                     },
                                 );
                                 client_notice
@@ -2912,7 +2869,10 @@ fn App() -> Element {
                 "Vídeos" => effective.content_type.starts_with("video/"),
                 "Áudios" => audio,
                 "Músicas" => audio && media_kind(effective, &by_id) == "music",
-                "Podcasts" => (audio || effective.content_type.starts_with("video/")) && media_kind(effective, &by_id) == "podcast",
+                "Podcasts" => {
+                    (audio || effective.content_type.starts_with("video/"))
+                        && media_kind(effective, &by_id) == "podcast"
+                }
                 "Downloads" => local_media(item).is_some(),
                 _ => false,
             };
@@ -3496,6 +3456,7 @@ fn App() -> Element {
                                     span { class: "entry", "{item.title}" if server_names.len() > 1 { if let Some(name) = server_names.get(&item.server_id) { small { class: "media-status", "{name}" } } } }
                                     if let Some(transfer) = downloading().get(&transfer_key(&item)).cloned() {
                                         if !download_sync::wanted(&registry(), &item) { span { "Cancelamento solicitado" } }
+                                        else if !transfer.started { span { "Na fila" } }
                                         else if let Some(total) = transfer.total.filter(|total| *total > 0) {
                                             progress { max: "100", value: "{((transfer.received as u128 * 100) / total as u128).min(100)}", aria_label: "Download de {item.title}" }
                                             span { "{((transfer.received as u128 * 100) / total as u128).min(100)}%" }
@@ -3505,7 +3466,7 @@ fn App() -> Element {
                                     else if item.processing_state.as_deref() == Some("processing") { span { "Em preparo" } }
                                     else if item.processing_state.as_deref().is_some_and(|state| state != "ready") { span { "Aguardando preparo" } }
                                     else { span { "Aguardando download" } }
-                                    if !downloading().contains_key(&transfer_key(&item)) && download_sync::wanted(&registry(), &item) {
+                                    if downloading().get(&transfer_key(&item)).is_none_or(|transfer| !transfer.started) && download_sync::wanted(&registry(), &item) {
                                         if download_sync::is_priority(&registry(), &item) { span { "Prioridade solicitada" } }
                                         else { button { aria_label: action_label("Priorizar download de", &item.title, &item.server_id, &server_names), onclick: { let item = item.clone(); let wakeup = download_wakeup.clone(); move |_| {
                                             client_notice.set(match download_sync::prioritize(registry, &item) { Ok(()) => { wakeup.notify_one(); "Prioridade solicitada; os downloads ativos continuarão.".into() }, Err(e) => e });
@@ -3893,7 +3854,8 @@ fn App() -> Element {
                                     }
                                 }
                                 if let Some(transfer) = downloading().get(&transfer_key(&item)).cloned() {
-                                    if let Some(total) = transfer.total.filter(|total| *total > 0) {
+                                    if !transfer.started { span { class: "transfer-progress", "Na fila" } }
+                                    else if let Some(total) = transfer.total.filter(|total| *total > 0) {
                                         div { class: "transfer-progress",
                                             span { "Recebendo {((transfer.received as u128 * 100) / total as u128).min(100)}%" }
                                             progress { max: "100", value: "{((transfer.received as u128 * 100) / total as u128).min(100)}", aria_label: "Download de {item.title}" }
@@ -3907,10 +3869,8 @@ fn App() -> Element {
                                 }
                                 if local_media(&item).is_some() {
                                     if download_sync::wants_full_update(&registry(), &item) {
-                                        button { disabled: downloading().contains_key(&transfer_key(&item)), onclick: { let item = item.clone(); move |_| {
-                                            if !downloading.peek().contains_key(&transfer_key(&item)) {
-                                                client_notice.set(match download_sync::set_full_update(registry, &item, false) { Ok(()) => "Atualização cancelada; a cópia anterior foi mantida.".into(), Err(e) => format!("Não foi possível cancelar a atualização: {e}") });
-                                            }
+                                        button { onclick: { let item = item.clone(); move |_| {
+                                            client_notice.set(match download_sync::set_full_update(registry, &item, false) { Ok(()) => "Cancelamento solicitado; a cópia anterior permanece disponível.".into(), Err(e) => format!("Não foi possível cancelar a atualização: {e}") });
                                         } }, "Cancelar atualização" }
                                     } else if !item.missing_from_server && local_media(&item).is_some_and(|local| local.revision != item.revision) {
                                         button { disabled: !downloading().is_empty() || item.processing_state.as_deref().is_some_and(|state| state != "ready"), onclick: { let item = item.clone(); let wakeup = download_wakeup.clone(); move |_| {

@@ -15,7 +15,27 @@ pub struct Registry {
     #[serde(default)]
     priority: Option<(String, String)>,
     #[serde(default)]
+    priority_generation: u64,
+    #[serde(default)]
     full_updates: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+fn registry_gate() -> &'static std::sync::Mutex<()> {
+    static GATE: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+    GATE.get_or_init(Default::default)
+}
+
+pub fn commit_transfer(
+    item: &Media,
+    full_update: bool,
+    partial: &std::path::Path,
+    target: &std::path::Path,
+) -> Result<(), String> {
+    let _guard = registry_gate().lock().map_err(|e| e.to_string())?;
+    if !transfer_requested(item, full_update)? {
+        return Err("Download cancelado.".into());
+    }
+    std::fs::rename(partial, target).map_err(|e| e.to_string())
 }
 
 fn save(value: &Registry) -> Result<(), String> {
@@ -23,7 +43,12 @@ fn save(value: &Registry) -> Result<(), String> {
         .ok_or("Pasta de dados indisponível")?
         .join("download-registry.json");
     let bytes = serde_json::to_vec(value).map_err(|e| e.to_string())?;
-    write_private(&path, &bytes)
+    {
+        let _guard = registry_gate().lock().map_err(|e| e.to_string())?;
+        write_private(&path, &bytes)?;
+    }
+    crate::download_queue::changed();
+    Ok(())
 }
 
 pub fn load() -> Result<Registry, String> {
@@ -41,6 +66,7 @@ pub fn load() -> Result<Registry, String> {
                 initialized: BTreeSet::new(),
                 removed: BTreeMap::new(),
                 priority: None,
+                priority_generation: 0,
                 full_updates: BTreeMap::new(),
             };
             save(&value)?;
@@ -48,6 +74,27 @@ pub fn load() -> Result<Registry, String> {
         }
         Err(e) => Err(e.to_string()),
     }
+}
+
+pub fn read_existing() -> Result<Registry, String> {
+    let path = data_dir()
+        .ok_or("Pasta de dados indisponível")?
+        .join("download-registry.json");
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    serde_json::from_slice(&bytes).map_err(|e| e.to_string())
+}
+
+pub fn transfer_requested(item: &Media, full_update: bool) -> Result<bool, String> {
+    let state = read_existing()?;
+    Ok(state
+        .owners
+        .get(&item.server_id)
+        .is_some_and(|ids| ids.contains(&item.id))
+        && (!full_update
+            || state
+                .full_updates
+                .get(&item.server_id)
+                .is_some_and(|updates| updates.contains_key(&item.id))))
 }
 
 pub fn wanted(state: &Result<Registry, String>, item: &Media) -> bool {
@@ -85,12 +132,16 @@ pub fn set_full_update(
         return Err("O download não está mais registrado.".into());
     }
     let changed = if requested {
-        let revision = item.revision.as_ref().ok_or("Revisão da mídia indisponível.")?;
+        let revision = item
+            .revision
+            .as_ref()
+            .ok_or("Revisão da mídia indisponível.")?;
         next.full_updates
             .entry(item.server_id.clone())
             .or_default()
             .insert(item.id.clone(), revision.clone())
-            .as_ref() != Some(revision)
+            .as_ref()
+            != Some(revision)
     } else {
         next.full_updates
             .get_mut(&item.server_id)
@@ -111,12 +162,19 @@ pub fn is_priority(state: &Result<Registry, String>, item: &Media) -> bool {
         .is_some_and(|(owner, id)| owner == &item.server_id && id == &item.id)
 }
 
+pub fn priority_request(state: &Result<Registry, String>) -> Option<(&str, &str, u64)> {
+    let state = state.as_ref().ok()?;
+    let (owner, id) = state.priority.as_ref()?;
+    Some((owner, id, state.priority_generation))
+}
+
 pub fn prioritize(mut state: Signal<Result<Registry, String>>, item: &Media) -> Result<(), String> {
     let mut next = state()?;
     if !wanted(&Ok(next.clone()), item) {
         return Err("O download não está mais pendente.".into());
     }
     next.priority = Some((item.server_id.clone(), item.id.clone()));
+    next.priority_generation = next.priority_generation.wrapping_add(1);
     save(&next)?;
     state.set(Ok(next));
     Ok(())
