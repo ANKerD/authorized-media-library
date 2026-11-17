@@ -416,6 +416,24 @@ fn draft_path() -> Option<std::path::PathBuf> {
     data_dir().map(|path| path.join("download-draft"))
 }
 
+fn media_extension(content_type: &str) -> &'static str {
+    match content_type {
+        "video/mp4" => "mp4",
+        "audio/mpeg" => "mp3",
+        "audio/mp4" | "audio/x-m4a" => "m4a",
+        "audio/wav" | "audio/x-wav" => "wav",
+        "video/quicktime" => "mov",
+        "video/x-matroska" => "mkv",
+        "application/pdf" => "pdf",
+        "application/epub+zip" => "epub",
+        "application/vnd.comicbook+zip" => "cbz",
+        "application/x-cbr" => "cbr",
+        "text/plain" => "txt",
+        "application/x-subrip" => "srt",
+        _ => "media",
+    }
+}
+
 fn media_path(item: &Media) -> Option<std::path::PathBuf> {
     if !item.id.chars().all(|c| c.is_ascii_hexdigit()) || item.id.is_empty() {
         return None;
@@ -425,21 +443,17 @@ fn media_path(item: &Media) -> Option<std::path::PathBuf> {
         return None;
     }
     let revision = revision.replace(':', "-");
-    let ext = match item.content_type.as_str() {
-        "video/mp4" => "mp4",
-        "audio/mpeg" => "mp3",
-        "audio/mp4" => "m4a",
-        "audio/x-m4a" => "m4a",
-        "audio/wav" | "audio/x-wav" => "wav",
-        "video/quicktime" => "mov",
-        "video/x-matroska" => "mkv",
-        "application/pdf" => "pdf",
-        "application/x-subrip" => "srt",
-        _ => "media",
-    };
+    let ext = media_extension(&item.content_type);
     data_dir().map(|path| {
-        path.join("downloads")
-            .join(format!("{}-{revision}.{ext}", item.id))
+        let target = path
+            .join("downloads")
+            .join(format!("{}-{revision}.{ext}", item.id));
+        let legacy = target.with_extension("media");
+        if ext != "media" && !target.is_file() && legacy.is_file() {
+            legacy
+        } else {
+            target
+        }
     })
 }
 
@@ -1276,7 +1290,17 @@ fn App() -> Element {
                                 button { class: "entry", disabled: item.processing_state.as_deref().is_some_and(|state| state != "ready") && !media_path(&item).is_some_and(|p| p.is_file()), onclick: { let item = item.clone(); move |_| {
                                     if item.content_type.starts_with("video/") || item.content_type.starts_with("audio/") { visual_language.set(String::new()); match offline_url(&item) { Ok(source) => player.set(Some((item.clone(), source.unwrap_or_else(|| format!("{}/api/media/{}", media_base(), item.id))))), Err(e) => client_notice.set(format!("Não foi possível acessar o arquivo local: {e}")) } }
                                     else {
-                                        let target = media_path(&item).filter(|path| path.is_file()).map(|path| path.into_os_string()).unwrap_or_else(|| format!("{}/api/media/{}", media_base(), item.id).into());
+                                        let local = media_path(&item).filter(|path| path.is_file());
+                                        let target = if let Some(path) = local {
+                                            let ext = media_extension(&item.content_type);
+                                            if path.extension().is_some_and(|value| value == "media") && ext != "media" {
+                                                let target = path.with_extension(ext);
+                                                match std::fs::hard_link(&path, &target) {
+                                                    Ok(()) => { let _ = std::fs::remove_file(path); target.into_os_string() }
+                                                    Err(e) => { client_notice.set(format!("Não foi possível preparar o documento local: {e}")); return; }
+                                                }
+                                            } else { path.into_os_string() }
+                                        } else { format!("{}/api/media/{}", media_base(), item.id).into() };
                                         if let Err(e) = std::process::Command::new("open").arg(target).spawn() { client_notice.set(format!("Não foi possível abrir o arquivo: {e}")); }
                                     }
                                 } }, "▶  {item.title}" }
