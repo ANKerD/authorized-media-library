@@ -1669,6 +1669,7 @@ fn App() -> Element {
     });
     let mut trash_selection = use_signal(|| None::<AdminItem>);
     let mut failed_import_removal = use_signal(|| None::<uuid::Uuid>);
+    let mut clear_failed_imports = use_signal(|| false);
     let mut folder_download_removal = use_signal(|| None::<String>);
     let mut server_items = use_signal(Vec::<AdminItem>::new);
     let mut server_error = use_signal(String::new);
@@ -2421,6 +2422,25 @@ fn App() -> Element {
                                         }
                                     }
                                 }
+                            }
+                        }
+                        if state.imports.iter().any(|job| job.state == "dlq") {
+                            if clear_failed_imports() {
+                                div { class: "queue-job", role: "alert",
+                                    p { "Remover todos os links com falha? Os arquivos e os downloads em andamento serão mantidos." }
+                                    button { disabled: sending(), onclick: move |_| { sending.set(true); spawn(async move {
+                                        let result = reqwest::Client::new().delete(format!("{}/api/admin/imports/dlq", admin_base())).timeout(std::time::Duration::from_secs(5)).send().await;
+                                        match result {
+                                            Ok(response) if response.status().is_success() => { clear_failed_imports.set(false); failed_import_removal.set(None); notice.set("Links com falha removidos da fila.".into()); refresh += 1; }
+                                            Ok(response) => notice.set(format!("Servidor recusou a operação: {}", response.status())),
+                                            Err(e) => notice.set(format!("Não foi possível confirmar a operação: {e}")),
+                                        }
+                                        sending.set(false);
+                                    }); }, "Confirmar remoção das falhas" }
+                                    button { disabled: sending(), onclick: move |_| clear_failed_imports.set(false), "Cancelar" }
+                                }
+                            } else {
+                                button { disabled: sending(), onclick: move |_| clear_failed_imports.set(true), "Limpar falhas" }
                             }
                         }
                         for job in state.imports {
