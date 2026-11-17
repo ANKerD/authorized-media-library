@@ -1405,6 +1405,7 @@ fn start_playback(
     let previous = player().map(|(item, _)| item);
     epoch += 1;
     let request = epoch();
+    let source = format!("{source}?playback={}", uuid::Uuid::new_v4());
     if let Some(previous) = previous {
         spawn(async move {
             save_position(previous, syncing, notice, progress_version).await;
@@ -2503,6 +2504,7 @@ fn App() -> Element {
                                 onloadedmetadata: { let item = item.clone(); move |_| { let item = item.clone(); spawn(async move { let seconds = resume(&item).await; if seconds > 0.0 { let _ = document::eval(&format!("const p = document.getElementById('bjorn-player'); if (p && p.dataset.mediaId === '{}' && p.currentTime < 2 && (!Number.isFinite(p.duration) || {seconds} < p.duration - 1)) p.currentTime = {seconds};", item.id)).await; } }); } },
                                 ontimeupdate: { let item = item.clone(); move |_| { if last_position().elapsed().as_secs() >= 5 { last_position.set(std::time::Instant::now()); let item = item.clone(); spawn(async move { save_position(item, syncing, client_notice, progress_version).await; }); } } },
                                 onerror: move |_| client_notice.set("Não foi possível reproduzir esta mídia. Verifique o formato e a conexão.".into()),
+                                onplaying: move |_| { if client_notice() == "Não foi possível reproduzir esta mídia. Verifique o formato e a conexão." { client_notice.set(String::new()); } },
                                 onpause: { let item = item.clone(); move |_| { let item = item.clone(); spawn(async move { save_position(item, syncing, client_notice, progress_version).await; }); } },
                                 onended: { let item = item.clone(); let next = next_item.clone(); let epoch = active_player_epoch(); move |_| finish_playback(item.clone(), next.clone(), player, player_epoch, active_player_epoch, epoch, visual_language, syncing, client_notice, progress_version) }
                             } }
@@ -2510,6 +2512,7 @@ fn App() -> Element {
                                 onloadedmetadata: { let item = item.clone(); move |_| { let item = item.clone(); spawn(async move { let seconds = resume(&item).await; if seconds > 0.0 { let _ = document::eval(&format!("const p = document.getElementById('bjorn-player'); if (p && p.dataset.mediaId === '{}' && p.currentTime < 2 && (!Number.isFinite(p.duration) || {seconds} < p.duration - 1)) p.currentTime = {seconds};", item.id)).await; } }); } },
                                 ontimeupdate: { let item = item.clone(); move |_| { if last_position().elapsed().as_secs() >= 5 { last_position.set(std::time::Instant::now()); let item = item.clone(); spawn(async move { save_position(item, syncing, client_notice, progress_version).await; }); } } },
                                 onerror: move |_| client_notice.set("Não foi possível reproduzir esta mídia. Verifique o formato e a conexão.".into()),
+                                onplaying: move |_| { if client_notice() == "Não foi possível reproduzir esta mídia. Verifique o formato e a conexão." { client_notice.set(String::new()); } },
                                 onpause: { let item = item.clone(); move |_| { let item = item.clone(); spawn(async move { save_position(item, syncing, client_notice, progress_version).await; }); } },
                                 onended: { let item = item.clone(); let next = next_item.clone(); let epoch = active_player_epoch(); move |_| finish_playback(item.clone(), next.clone(), player, player_epoch, active_player_epoch, epoch, visual_language, syncing, client_notice, progress_version) }
                             }
