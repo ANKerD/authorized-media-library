@@ -248,6 +248,8 @@ struct ContentView: View {
     @State private var showsSpeedPicker = false
     @State private var showsPlaylist = false
     #if os(macOS)
+    @State private var desktopVolume = 1.0
+    @State private var desktopMuted = false
     @State private var isDesktopVideoExpanded = false
     @State private var showsDesktopQueue = true
     #endif
@@ -1588,6 +1590,23 @@ struct ContentView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(isPlaying ? "Pausar" : "Reproduzir")
+                Button {
+                    desktopMuted.toggle()
+                    player.isMuted = desktopMuted
+                } label: {
+                    Image(systemName: desktopMuted || desktopVolume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(desktopMuted ? "Ativar som" : "Silenciar")
+                Slider(value: Binding(get: { desktopVolume }, set: { value in
+                    desktopVolume = value
+                    desktopMuted = false
+                    player.isMuted = false
+                    player.volume = Float(value)
+                }), in: 0...1)
+                .frame(width: 64)
+                .accessibilityLabel("Volume")
                 Text(timeLabel(playbackPosition)).font(.caption.monospacedDigit())
                 if playbackDuration > 0 { playbackTimeline(player) }
                 else { ProgressView().frame(maxWidth: .infinity) }
@@ -2446,7 +2465,11 @@ struct ContentView: View {
             routing.preferredParticipantForExternalPlayback = !resetPlayer && item.content_type.hasPrefix("video/") ? player : nil
         }
         #endif
+        #if os(macOS)
+        player.isMuted = desktopMuted; player.volume = Float(desktopVolume)
+        #else
         player.isMuted = false; player.volume = 1
+        #endif
         player.defaultRate = Float(usingAirPlay ? 1 : speed)
         cache.markPlayed(item)
         self.player = player; playingItem = item; playbackSource = url; loadedLocalRevision = url.isFileURL ? cache.localRevision(for: item) : nil; playbackPosition = position; pendingSeek = position; playbackDuration = 0; lastSavedPosition = position; isBuffering = true
