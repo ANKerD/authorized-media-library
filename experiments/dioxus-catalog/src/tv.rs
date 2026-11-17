@@ -1,0 +1,216 @@
+use crate::{flush_progress, media_base_for, write_progress, Media, Progress};
+use dioxus::prelude::*;
+use serde::Deserialize;
+use std::time::Duration;
+
+#[derive(Clone, PartialEq, Deserialize)]
+struct Device {
+    id: String,
+    name: String,
+}
+
+#[derive(Clone, PartialEq)]
+struct Session {
+    device: Device,
+    item: Media,
+    base: String,
+}
+
+#[derive(Clone, Deserialize)]
+struct Status {
+    state: String,
+    position: Option<f64>,
+    duration: Option<f64>,
+}
+
+async fn response<T: serde::de::DeserializeOwned>(
+    request: reqwest::RequestBuilder,
+) -> Result<T, String> {
+    let result = request
+        .send()
+        .await
+        .map_err(|e| format!("Comunicação com o servidor: {e}"))?;
+    let status = result.status();
+    if !status.is_success() {
+        let detail = result
+            .json::<serde_json::Value>()
+            .await
+            .ok()
+            .and_then(|body| {
+                body.get("detail")
+                    .and_then(|value| value.as_str())
+                    .map(str::to_owned)
+            });
+        return Err(detail.unwrap_or_else(|| format!("Servidor respondeu {status}.")));
+    }
+    result
+        .json()
+        .await
+        .map_err(|e| format!("Resposta inválida do servidor: {e}"))
+}
+
+async fn command(session: &Session, action: &str, position: f64) -> Result<(), String> {
+    let _: serde_json::Value = response(reqwest::Client::new()
+        .post(format!("{}/api/tv", session.base))
+        .timeout(Duration::from_secs(200))
+        .json(&serde_json::json!({"device_id":session.device.id,"media_id":session.item.id,"action":action,"position":position}))).await?;
+    Ok(())
+}
+
+#[component]
+pub fn TvControls(
+    item: Option<Media>,
+    syncing: Signal<bool>,
+    notice: Signal<String>,
+    mut progress_version: Signal<u64>,
+) -> Element {
+    let mut devices = use_signal(Vec::<Device>::new);
+    let mut session = use_signal(|| None::<Session>);
+    let mut status = use_signal(|| None::<Status>);
+    let mut searching = use_signal(|| false);
+    let mut busy = use_signal(|| false);
+    let mut message = use_signal(String::new);
+    let mut sought = use_signal(String::new);
+    let mut seek = use_signal(String::new);
+
+    use_future(move || async move {
+        loop {
+            if let Some(current) = session() {
+                if !busy() {
+                    let result: Result<Status, String> = response(
+                        reqwest::Client::new()
+                            .get(format!("{}/api/tv/status", current.base))
+                            .query(&[("device_id", &current.device.id)])
+                            .timeout(Duration::from_secs(5)),
+                    )
+                    .await;
+                    if session().as_ref() == Some(&current) && !busy() {
+                        match result {
+                            Ok(value) => {
+                                if matches!(value.state.as_str(), "PLAYING" | "PAUSED_PLAYBACK") {
+                                    if let Some(seconds) =
+                                        value.position.filter(|v| v.is_finite() && *v >= 0.0)
+                                    {
+                                        let progress = Progress {
+                                            seconds,
+                                            duration: value
+                                                .duration
+                                                .filter(|v| v.is_finite() && *v > 0.0),
+                                            pending: true,
+                                        };
+                                        match write_progress(&current.item, &progress) {
+                                            Ok(()) => {
+                                                progress_version += 1;
+                                                spawn(flush_progress(
+                                                    vec![current.item.clone()],
+                                                    syncing,
+                                                    notice,
+                                                ));
+                                            }
+                                            Err(e) => message.set(format!(
+                                                "Não foi possível guardar o progresso da TV: {e}"
+                                            )),
+                                        }
+                                    }
+                                }
+                                status.set(Some(value));
+                                if message().starts_with("Não foi possível consultar a TV:") {
+                                    message.set(String::new());
+                                }
+                            }
+                            Err(e) => {
+                                status.set(None);
+                                message.set(format!("Não foi possível consultar a TV: {e}"));
+                            }
+                        }
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        }
+    });
+
+    rsx! {
+        if item.is_some() || session().is_some() {
+            details { summary { "Reproduzir em TV de rede" }
+                if let Some(current) = session() {
+                    p { "TV: {current.device.name} · {current.item.title}" }
+                    if let Some(value) = status() {
+                        p { "Estado informado pela TV: " {match value.state.as_str() { "PLAYING" => "reproduzindo", "PAUSED_PLAYBACK" => "pausada", "STOPPED" => "parada", _ => "não reconhecido" }}
+                            if let Some(position) = value.position { " · {position:.0} s" }
+                            if let Some(duration) = value.duration { " / {duration:.0} s" }
+                        }
+                    } else { p { "Estado da TV não confirmado." } }
+                    div { class: "playback-controls",
+                        for (label, action) in [("Reproduzir", "play"), ("Pausar", "pause"), ("Parar TV", "stop")] {
+                            button { disabled: busy(), onclick: { let current = current.clone(); move |_| {
+                                let current = current.clone(); busy.set(true); message.set(String::new());
+                                spawn(async move {
+                                    let result = command(&current, action, 0.0).await;
+                                    match result {
+                                        Ok(()) if action == "stop" => { session.set(None); status.set(None); message.set("Pedido para parar aceito pela TV.".into()); }
+                                        Ok(()) => { status.set(None); message.set("Comando aceito; aguardando estado da TV.".into()); }
+                                        Err(e) => { status.set(None); message.set(e); }
+                                    }
+                                    busy.set(false);
+                                });
+                            } }, "{label}" }
+                        }
+                    }
+                    label { "Posição em segundos"
+                        input { r#type: "number", min: "0", step: "1", value: "{seek}", oninput: move |event| seek.set(event.value()) }
+                    }
+                    button { disabled: busy(), onclick: { let current = current.clone(); move |_| {
+                        let Ok(position) = seek().parse::<f64>() else { message.set("Informe a posição em segundos.".into()); return; };
+                        if !position.is_finite() || position < 0.0 { message.set("Informe uma posição válida.".into()); return; }
+                        let current = current.clone(); busy.set(true); message.set(String::new());
+                        spawn(async move { match command(&current, "seek", position).await { Ok(()) => { status.set(None); message.set("Posição solicitada; aguardando estado da TV.".into()); }, Err(e) => message.set(e) } busy.set(false); });
+                    } }, "Ir para posição" }
+                    p { "Pare a TV antes de escolher outra mídia ou fechar a POC." }
+                } else if let Some(item) = item.clone() {
+                    button { disabled: searching() || busy(), onclick: { let item = item.clone(); move |_| {
+                        let item = item.clone(); searching.set(true); message.set(String::new()); devices.write().clear(); sought.set(String::new());
+                        spawn(async move {
+                            let result = match media_base_for(&item.server_id) {
+                                Ok(base) => response::<Vec<Device>>(reqwest::Client::new().get(format!("{base}/api/tv")).timeout(Duration::from_secs(15))).await,
+                                Err(e) => Err(e),
+                            };
+                            match result { Ok(found) => { if found.is_empty() { message.set("Nenhuma TV encontrada nesta busca.".into()); } devices.set(found); sought.set(format!("{}:{}", item.server_id, item.id)); }, Err(e) => message.set(e) }
+                            searching.set(false);
+                        });
+                    } }, if searching() { "Buscando TVs…" } else { "Buscar TVs" } }
+                    if sought() == format!("{}:{}", item.server_id, item.id) {
+                        for device in devices() {
+                            button { disabled: busy(), onclick: { let item = item.clone(); let device = device.clone(); move |_| {
+                                let item = item.clone(); let device = device.clone(); busy.set(true); message.set("Solicitando reprodução; aguarde a confirmação da TV.".into());
+                                spawn(async move {
+                                    let base = match media_base_for(&item.server_id) { Ok(value) => value, Err(e) => { message.set(e); busy.set(false); return; } };
+                                    let current = Session { device, item: item.clone(), base };
+                                    let eval = document::eval("const p = document.getElementById('bjorn-player'); return p && p.dataset.mediaId === (await dioxus.recv()) && Number.isFinite(p.currentTime) ? p.currentTime : 0;");
+                                    let _ = eval.send(item.id.clone());
+                                    let position = eval.await.ok().and_then(|v| v.as_f64()).filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(0.0);
+                                    match command(&current, "start", position).await {
+                                        Ok(()) => {
+                                            let pause = document::eval("const id = await dioxus.recv(); const p = document.getElementById('bjorn-player'); if (!p || p.dataset.mediaId !== id) return false; p.pause(); return true;");
+                                            let _ = pause.send(item.id);
+                                            let matched = matches!(pause.await, Ok(serde_json::Value::Bool(true)));
+                                            if !matched {
+                                                match command(&current, "stop", 0.0).await {
+                                                    Ok(()) => message.set("A mídia mudou; foi solicitado parar a TV.".into()),
+                                                    Err(e) => { session.set(Some(current)); message.set(format!("A mídia mudou e não foi possível confirmar a parada da TV: {e}")); }
+                                                }
+                                            } else { session.set(Some(current)); status.set(None); message.set("Reprodução confirmada pela TV; aguarde o estado atualizado.".into()); }
+                                        }
+                                        Err(e) => { session.set(Some(current)); status.set(None); message.set(format!("A reprodução não foi confirmada: {e}. Verifique a TV ou solicite a parada.")); },
+                                    }
+                                    busy.set(false);
+                                });
+                            } }, "{device.name}" }
+                        }
+                    }
+                }
+                if !message().is_empty() { p { "{message}" } }
+            }
+        }
+    }
+}

@@ -1,5 +1,6 @@
 mod download_sync;
 mod subtitle_patch;
+mod tv;
 
 use dioxus::prelude::*;
 use lucide_dioxus::{
@@ -2596,6 +2597,7 @@ fn App() -> Element {
                 button { class: if page() { "nav selected" } else { "nav" }, onclick: move |_| page.set(true), "Servidor" }
             }
             main {
+                tv::TvControls { item: player().map(|(item, _)| item), syncing, notice: client_notice, progress_version }
                 if page() {
                     h2 { "Servidor" }
                     if !admin_error().is_empty() { p { class: "error", "{admin_error}" } }
