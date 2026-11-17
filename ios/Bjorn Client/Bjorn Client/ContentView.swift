@@ -438,7 +438,7 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $showsNetworkTV) {
-            if let item = playingItem, let player { NetworkTVView(cache: cache, item: item, player: player, selected: $selectedNetworkTV, prepareAirPlay: { prepareAirPlay(player) }) }
+            if let item = playingItem, let player { NetworkTVView(cache: cache, item: item, player: player, selected: $selectedNetworkTV, position: { pendingSeek ?? player.currentTime().seconds * playbackTimeScale }, prepareAirPlay: { prepareAirPlay(player) }) }
         }
         .sheet(isPresented: $showsQuotaPicker) { quotaPicker }
         .sheet(isPresented: $showsDownloadQueue) { downloadQueue }
@@ -2736,8 +2736,10 @@ private struct NetworkTVView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var devices: [MediaCache.NetworkTV] = []
     @Binding var selected: MediaCache.NetworkTV?
+    let position: () -> Double
     let prepareAirPlay: () -> Void
     @State private var loading = false
+    @State private var preparingPlayback = false
     @State private var error: String?
 
     var body: some View {
@@ -2775,7 +2777,7 @@ private struct NetworkTVView: View {
             if loading {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("Buscando TVs na rede…").foregroundStyle(.secondary)
+                    Text(preparingPlayback ? "Preparando vídeo para a TV…" : "Buscando TVs na rede…").foregroundStyle(.secondary)
                 }
                 .frame(minHeight: 44, alignment: .leading)
             } else if devices.isEmpty && error == nil {
@@ -2834,15 +2836,15 @@ private struct NetworkTVView: View {
     }
 
     private func send(_ action: String, to device: MediaCache.NetworkTV) {
-        loading = true; error = nil
+        loading = true; preparingPlayback = action == "start"; error = nil
         Task {
             do {
-                let current = player.currentTime().seconds
+                let current = position()
                 try await cache.commandTV(action, device: device.id, item: item, position: action == "start" && current.isFinite ? max(0, current) : 0)
                 if action == "start" { player.pause(); selected = device; dismiss() }
                 if action == "stop" { selected = nil }
             } catch { self.error = error.localizedDescription }
-            loading = false
+            loading = false; preparingPlayback = false
         }
     }
 }

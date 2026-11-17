@@ -12,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+import tempfile
 import sqlite3
 import unicodedata
 from uuid import UUID, uuid4
@@ -306,6 +307,9 @@ def create_app(settings: Settings) -> FastAPI:
     node_id = settings.server_id or sha256(str(settings.root).encode()).hexdigest()
     airplay_tasks = {}
     tv_devices = {}
+    tv_clips = {}
+    tv_active_clips = {}
+    tv_clip_dir = tempfile.TemporaryDirectory(prefix="bjorn-tv-")
 
     def owner(owner_id):
         if owner_id != node_id: raise HTTPException(403, "owner does not match this server")
@@ -621,6 +625,7 @@ def create_app(settings: Settings) -> FastAPI:
             await asyncio.gather(cleanup, return_exceptions=True)
         for task in airplay_tasks.values(): task.cancel()
         await asyncio.gather(*airplay_tasks.values(), return_exceptions=True)
+        tv_clip_dir.cleanup()
         if register_task := getattr(app.state, "register_task", None):
             register_task.cancel()
             await asyncio.gather(register_task, return_exceptions=True)
@@ -793,8 +798,16 @@ def create_app(settings: Settings) -> FastAPI:
             def seconds(value):
                 match = re.fullmatch(r"(\d+):(\d+):(\d+(?:\.\d+)?)", value or "")
                 return int(match[1]) * 3600 + int(match[2]) * 60 + float(match[3]) if match else None
-            return {"state": state["CurrentTransportState"], "position": seconds(position.get("RelTime")), "duration": seconds(position.get("TrackDuration"))}
+            offset = tv_active_clips.get(device_id, (None, 0))[1]
+            current, duration = seconds(position.get("RelTime")), seconds(position.get("TrackDuration"))
+            return {"state": state["CurrentTransportState"], "position": current + offset if current is not None else None, "duration": duration + offset if duration is not None and duration > 0 else None}
         except Exception as error: raise HTTPException(502, "Não foi possível consultar a reprodução na TV.") from error
+
+    @app.api_route("/api/tv/clip/{token}", methods=["GET", "HEAD"])
+    def tv_clip(token: str):
+        clip = tv_clips.get(token)
+        if not clip or not clip.is_file(): raise HTTPException(404, "Vídeo temporário não encontrado.")
+        return FileResponse(clip, media_type="video/mp4")
 
     @app.post("/api/tv")
     async def control_tv(command: TVCommand):
@@ -808,8 +821,52 @@ def create_app(settings: Settings) -> FastAPI:
                 if not item or not base: raise HTTPException(404, "Mídia ou endereço local não encontrado.")
                 if item["processing_state"] != "ready": raise HTTPException(409, "A mídia ainda está em processamento.")
                 url = f"{base}/api/media/{item['id']}"
-                metadata = await device.construct_play_media_metadata(url, item["title"], override_mime_type=item["content_type"], override_dlna_features="*")
-                await device.async_set_transport_uri(url, item["title"], metadata)
+                token = None
+                if command.position >= 1 and item["content_type"].startswith("video/"):
+                    ffmpeg = shutil.which("ffmpeg") or next((p for p in ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg") if Path(p).is_file()), None)
+                    if not ffmpeg: raise HTTPException(503, "Não foi possível preparar a posição do vídeo para a TV.")
+                    ffprobe = str(Path(ffmpeg).with_name("ffprobe"))
+                    probe = await asyncio.create_subprocess_exec(ffprobe, "-v", "error", "-select_streams", "v:0", "-skip_frame", "nokey", "-read_intervals", f"{max(0, command.position - 30)}%+60", "-show_entries", "frame=best_effort_timestamp_time", "-of", "csv=p=0", str(item["path"]), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+                    try:
+                        data, _ = await asyncio.wait_for(probe.communicate(), timeout=30)
+                    except BaseException:
+                        if probe.returncode is None:
+                            probe.kill()
+                            await probe.wait()
+                        raise
+                    keyframes = []
+                    for line in data.decode(errors="replace").splitlines():
+                        try:
+                            value = float(line.split(",")[0])
+                            if math.isfinite(value) and value >= 0: keyframes.append(value)
+                        except ValueError: continue
+                    if probe.returncode or not keyframes:
+                        raise HTTPException(503, "Não foi possível localizar a posição do vídeo para a TV.")
+                    offset = min(keyframes, key=lambda value: abs(value - command.position))
+                    token = uuid4().hex
+                    clip = Path(tv_clip_dir.name) / f"{token}.mp4"
+                    process = await asyncio.create_subprocess_exec(ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", str(offset), "-i", str(item["path"]), "-map", "0", "-c", "copy", "-movflags", "+faststart", "-y", str(clip), stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+                    try:
+                        _, error = await asyncio.wait_for(process.communicate(), timeout=180)
+                        if process.returncode or not clip.is_file() or clip.stat().st_size == 0:
+                            raise HTTPException(503, "Não foi possível preparar o vídeo a partir da posição atual.")
+                    except BaseException:
+                        if process.returncode is None:
+                            process.kill()
+                            await process.wait()
+                        clip.unlink(missing_ok=True)
+                        raise
+                    tv_clips[token] = clip
+                    url = f"{base}/api/tv/clip/{token}"
+                try:
+                    metadata = await device.construct_play_media_metadata(url, item["title"], override_mime_type=item["content_type"], override_dlna_features="*")
+                    await device.async_set_transport_uri(url, item["title"], metadata)
+                except BaseException:
+                    if token: tv_clips.pop(token).unlink(missing_ok=True)
+                    raise
+                previous, _ = tv_active_clips.pop(command.device_id, (None, 0))
+                if previous: tv_clips.pop(previous).unlink(missing_ok=True)
+                if token: tv_active_clips[command.device_id] = (token, offset)
                 try: await device.async_play()
                 except Exception: pass  # Some TVs start when the URI is set and reject a second Play.
                 service = device.profile_device.service("urn:schemas-upnp-org:service:AVTransport:1")
@@ -818,13 +875,15 @@ def create_app(settings: Settings) -> FastAPI:
                     if state.get("CurrentTransportState") == "PLAYING": break
                     await asyncio.sleep(1)
                 else: raise HTTPException(504, "A TV recebeu o pedido, mas ainda não confirmou a reprodução. Verifique se há uma solicitação na TV.")
-                if command.position >= 1:
+                if command.position >= 1 and token is None:
                     from datetime import timedelta
-                    try: await device.async_seek_rel_time(timedelta(seconds=command.position))
-                    except Exception: pass
+                    await device.async_seek_rel_time(timedelta(seconds=command.position))
             elif command.action == "play": await device.async_play()
             elif command.action == "pause": await device.async_pause()
-            elif command.action == "stop": await device.async_stop()
+            elif command.action == "stop":
+                await device.async_stop()
+                previous, _ = tv_active_clips.pop(command.device_id, (None, 0))
+                if previous: tv_clips.pop(previous).unlink(missing_ok=True)
             elif command.action == "seek":
                 from datetime import timedelta
                 await device.async_seek_rel_time(timedelta(seconds=command.position))
