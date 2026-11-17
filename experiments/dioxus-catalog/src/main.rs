@@ -912,7 +912,7 @@ fn App() -> Element {
         div { class: "shell",
             aside {
                 h1 { "Bjorn" }
-                button { class: if !page() { "nav selected" } else { "nav" }, onclick: move |_| page.set(false), "Biblioteca" }
+                button { class: if !page() { "nav selected" } else { "nav" }, onclick: move |_| { if page() { refresh += 1; } page.set(false); }, "Biblioteca" }
                 button { class: if page() { "nav selected" } else { "nav" }, onclick: move |_| page.set(true), "Servidor" }
             }
             main {
