@@ -731,7 +731,10 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         startNextDownloads()
     }
 
-    private func refreshQueuedDownloads() { queuedDownloads = downloadQueue.reversed().map(\.item) }
+    private func refreshQueuedDownloads() {
+        let next = downloadQueue.reversed().map(\.item)
+        if queuedDownloads != next { queuedDownloads = next }
+    }
 
     private func startNextDownloads() {
         guard connection != .offline, connection != .unknown else { return }
@@ -779,8 +782,11 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             library.folders = library.folders.map { folder in
                 var folder = folder; folder.server_id = library.server_id; return folder
             }
-            serverNames[library.server_id] = library.library_name ?? serverNames[library.server_id] ?? library.server_id
-            UserDefaults.standard.set(serverNames, forKey: "bjorn-server-names")
+            let name = library.library_name ?? serverNames[library.server_id] ?? library.server_id
+            if serverNames[library.server_id] != name {
+                serverNames[library.server_id] = name
+                UserDefaults.standard.set(serverNames, forKey: "bjorn-server-names")
+            }
             #if DEBUG
             print("Bjorn discovery: connected \(library.server_id); items=\(library.media.count)")
             #endif
