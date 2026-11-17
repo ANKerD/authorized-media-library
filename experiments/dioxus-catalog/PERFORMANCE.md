@@ -43,3 +43,21 @@ Após limitar a lista inicial da POC, foram feitas cinco aberturas válidas de c
 Uma tentativa adicional da POC foi descartada porque a ferramenta reportou falha de captura antes de terminar a medição; a tentativa seguinte foi incluída acima. Não houve falha de resultado nas cinco observações válidas por cliente. Uma calibração com a janela já aberta levou 152 ms na POC e 870 ms no SwiftUI; são observações individuais, não um custo constante que se possa subtrair. No fim, a carga média era 3,76 em dez núcleos, com outros aplicativos ativos.
 
 **Resultado: inconclusivo.** A chamada usada para iniciar e inspecionar as aplicações também faz trabalho de automação diferente em cada cliente, e a calibração mostra que esse custo não é desprezível. Além disso, uma leitura da árvore confirma que um item está presente, mas não mede de forma equivalente o primeiro quadro visível, nem prova que todas as operações iniciais terminaram. Os clientes ainda diferem em funcionalidades e quantidade de linhas renderizadas. Esses tempos não demonstram que uma implementação abre mais rápido; uma comparação precisa instrumentar pontos de início e apresentação equivalentes e medir também interação e recursos sob cargas representativas.
+
+## Diagnóstico de atualização da busca na versão 0.2.25
+
+Foi preparada uma cópia Release do Bjorn Desktop 0.2.25 a partir do commit `1e9b4eb`, com identificador, sessões e diretório de downloads próprios; a descoberta foi desligada e a API apontada para o servidor de teste em `127.0.0.1:18081`. A POC foi compilada em Release a partir do código após `0d49a19`. Ambas usaram o catálogo sintético da mesma instância e mantiveram os aplicativos abertos durante cinco buscas alternadas. Em cada busca, a árvore de acessibilidade confirmou o resultado pedido.
+
+As cópias foram instrumentadas apenas para o diagnóstico. No SwiftUI, o relógio começou no setter do campo de busca e terminou na atualização de uma `NSViewRepresentable` adicionada ao resultado correspondente. Na POC, começou no evento `input` da WebView e terminou quando um `MutationObserver` encontrou o título esperado na seção de resultados. O relógio não inclui o tempo da automação de entrada ou de leitura da árvore de acessibilidade.
+
+| Busca | SwiftUI: setter até atualização da view | Dioxus: evento até alteração do DOM |
+| --- | ---: | ---: |
+| 0020 | 110,8 ms | 294 ms |
+| 0021 | 19,2 ms | 6 ms |
+| 0022 | 21,7 ms | 31 ms |
+| 0023 | 25,7 ms | 82 ms |
+| 0024 | 17,6 ms | 4 ms |
+
+A carga média no início era 16,01 em dez núcleos, com outros trabalhos ativos. Houve uma busca preliminar em cada cliente para verificar a instrumentação; ela não está na tabela. Os resultados da tabela foram confirmados para as cinco buscas em cada cliente.
+
+**Resultado: inconclusivo.** A dispersão é grande e os pontos finais não são equivalentes: atualizar uma view AppKit e observar uma mutação do DOM não comprovam a apresentação do quadro ao usuário, e os pontos de entrada também pertencem a camadas diferentes. Uma tentativa de usar `requestAnimationFrame` na WebView não chamou o callback nessa condição de execução, embora o DOM tenha sido atualizado; não foi descartada seletivamente nenhuma amostra da tabela. Esta medição não justifica afirmar que uma interface é mais rápida, nem substitui uma medição com pontos de apresentação equivalentes, cargas representativas e repetição em condições menos ruidosas.
