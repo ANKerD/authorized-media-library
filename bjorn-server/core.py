@@ -753,6 +753,23 @@ def create_app(settings: Settings) -> FastAPI:
                 if device.service("urn:schemas-upnp-org:service:AVTransport:1"):
                     return device
             except Exception: return None
+        if sys.platform == "darwin":
+            # Samsung DMR can stop answering SSDP while its media service remains reachable.
+            def neighbors():
+                try:
+                    output = subprocess.run(["/usr/sbin/arp", "-an"], capture_output=True, text=True, timeout=3, check=True).stdout
+                    return [ip for ip in re.findall(r"\((\d+\.\d+\.\d+\.\d+)\) at (?!\(incomplete\))", output)
+                            if ipaddress.ip_address(ip).is_private and direct_peer(ip)]
+                except (OSError, subprocess.SubprocessError, ValueError): return []
+            async def samsung(host):
+                try:
+                    _, writer = await asyncio.wait_for(asyncio.open_connection(host, 9197), timeout=0.5)
+                    writer.close()
+                    await writer.wait_closed()
+                    return f"http://{host}:9197/dmr"
+                except (OSError, asyncio.TimeoutError): return None
+            hosts = await asyncio.to_thread(neighbors)
+            locations.update(location for location in await asyncio.gather(*(samsung(host) for host in hosts)) if location)
         devices = await asyncio.gather(*(load(location) for location in locations))
         tv_devices.clear()
         for device in devices:

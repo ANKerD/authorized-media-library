@@ -2712,6 +2712,9 @@ private struct NetworkTVView: View {
             }
             .task { search() }
         }
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 320)
+        #endif
     }
 
     private func search() {
