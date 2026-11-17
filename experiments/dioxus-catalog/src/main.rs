@@ -667,6 +667,7 @@ fn App() -> Element {
     let mut path = use_signal(Vec::<(String, String)>::new);
     let mut search = use_signal(String::new);
     let mut filter = use_signal(|| "Todos");
+    let mut visible_items = use_signal(|| 30usize);
     let mut player = use_signal(|| None::<(Media, String)>);
     let mut visual_language = use_signal(String::new);
     let mut visual_track = use_signal(|| None::<VisualTrack>);
@@ -903,6 +904,9 @@ fn App() -> Element {
                 || (selected_filter == "Downloads" && media_path(m).is_some_and(|p| p.is_file())))
         })
         .collect();
+    let total_items = folders.len() + media.len();
+    let folder_limit = folders.len().min(visible_items());
+    let media_limit = visible_items().saturating_sub(folder_limit);
     rsx! {
         style { {include_str!("style.css")} }
         div { class: "shell",
@@ -1162,11 +1166,11 @@ fn App() -> Element {
                     if !error().is_empty() { p { class: "error", "{error}" } }
                     if !client_notice().is_empty() { p { "{client_notice}" } }
                     button { onclick: move |_| refresh += 1, "Atualizar biblioteca" }
-                    input { r#type: "search", placeholder: "Buscar na biblioteca", value: "{search}", oninput: move |event| search.set(event.value()) }
-                    div { class: "filters", for choice in ["Todos", "Vídeos", "Áudios", "Downloads"] { button { class: if filter() == choice { "active" } else { "" }, onclick: move |_| filter.set(choice), "{choice}" } } }
+                    input { r#type: "search", placeholder: "Buscar na biblioteca", value: "{search}", oninput: move |event| { search.set(event.value()); visible_items.set(30); } }
+                    div { class: "filters", for choice in ["Todos", "Vídeos", "Áudios", "Downloads"] { button { class: if filter() == choice { "active" } else { "" }, onclick: move |_| { filter.set(choice); visible_items.set(30); }, "{choice}" } } }
                     div { class: "breadcrumbs",
-                        button { onclick: move |_| { folder.set(None); path.write().clear(); }, "Biblioteca" }
-                        for (index, (id, name)) in path().into_iter().enumerate() { button { onclick: move |_| { folder.set(Some(id.clone())); path.write().truncate(index + 1); }, "{name}" } }
+                        button { onclick: move |_| { folder.set(None); path.write().clear(); visible_items.set(30); }, "Biblioteca" }
+                        for (index, (id, name)) in path().into_iter().enumerate() { button { onclick: move |_| { folder.set(Some(id.clone())); path.write().truncate(index + 1); visible_items.set(30); }, "{name}" } }
                     }
                     if let Some((item, source)) = player() {
                         div { class: "player", h3 { "{item.title}" } button { onclick: { let item = item.clone(); move |_| { let item = item.clone(); spawn(async move { save_position(item, syncing, client_notice).await; player.set(None); }); } }, "Fechar reprodução" }
@@ -1264,9 +1268,9 @@ fn App() -> Element {
                         }
                     }
                     section { aria_label: "Itens da biblioteca",
-                        for (item, ancestry) in folders { button { class: "entry", onclick: move |_| { folder.set(Some(item.id.clone())); path.set(ancestry.clone()); search.set(String::new()); }, "▸  {item.name}" } }
-                        for item in media {
-                            div { class: "media-row",
+                        for (item, ancestry) in folders.into_iter().take(folder_limit) { button { key: "{item.id}", class: "entry", onclick: move |_| { folder.set(Some(item.id.clone())); path.set(ancestry.clone()); search.set(String::new()); visible_items.set(30); }, "▸  {item.name}" } }
+                        for item in media.into_iter().take(media_limit) {
+                            div { key: "{item.id}", class: "media-row",
                                 button { class: "entry", disabled: item.processing_state.as_deref().is_some_and(|state| state != "ready") && !media_path(&item).is_some_and(|p| p.is_file()), onclick: { let item = item.clone(); move |_| {
                                     if item.content_type.starts_with("video/") || item.content_type.starts_with("audio/") { visual_language.set(String::new()); match offline_url(&item) { Ok(source) => player.set(Some((item.clone(), source.unwrap_or_else(|| format!("{}/api/media/{}", media_base(), item.id))))), Err(e) => client_notice.set(format!("Não foi possível acessar o arquivo local: {e}")) } }
                                     else {
@@ -1282,6 +1286,9 @@ fn App() -> Element {
                                     button { aria_label: "Baixar {item.title}", disabled: downloading().is_some() || item.processing_state.as_deref().is_some_and(|state| state != "ready"), onclick: { let item = item.clone(); move |_| { let item = item.clone(); downloading.set(Some(item.id.clone())); client_notice.set(format!("Baixando {}…", item.title)); spawn(async move { match download(&item).await { Ok(()) => { client_notice.set(format!("Download concluído: {}", item.title)); downloads_version += 1; }, Err(e) => client_notice.set(format!("Não foi possível baixar {}: {e}", item.title)) }; downloading.set(None); }); } }, "Baixar" }
                                 }
                             }
+                        }
+                        if total_items > visible_items() {
+                            button { onclick: move |_| visible_items += 30, "Mostrar mais ({total_items} itens no total)" }
                         }
                     }
                 }
