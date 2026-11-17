@@ -17,6 +17,8 @@ O mesmo [amostrador de CPU](benchmarks/sample_cpu.py) leu os processos a cada ap
 
 Os três processos WebKit contabilizados apareceram com a POC e encerraram depois dela. Os registros agregados da sessão, incluindo aquecimento e tentativas interrompidas, registraram 35 respostas `206` para a mídia e sete respostas `404` para tradução visual ausente; não foram separados por rodada. A carga média de um minuto era cerca de 3,4 antes e 3,2 depois, com outros aplicativos ativos.
 
+Nas cinco rodadas principais da POC, o processo GPU do WebKit acumulou entre 0,53 e 0,64 segundo de CPU durante cada intervalo de aproximadamente oito segundos; os demais processos somados acumularam entre 0,12 e 0,14 segundo. O nome do processo não mede utilização da GPU. Em uma execução separada, `sample` coletou pilhas por três segundos em cada processo, sequencialmente; predominaram pilhas de espera e o perfil não identificou uma função responsável pelo consumo de CPU. A amostragem curta incluiu threads bloqueadas e não permite quantificar um gargalo.
+
 As faixas se sobrepõem, o limitador não foi identificado e as instrumentações e comportamentos em segundo plano diferem. A leitura não inclui GPU, decodificadores ou serviços compartilhados, nem mede energia, apresentação visual ou interação. Portanto, ela não demonstra que um cliente completo seja mais rápido ou mais econômico; a comparação de interface visível continua pendente.
 
 ## Download de lote com rede simulada
