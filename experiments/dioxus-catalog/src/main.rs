@@ -15,6 +15,48 @@ fn media_base() -> String {
         .trim_end_matches('/')
         .into()
 }
+fn parse_media_servers(text: &str) -> Result<Vec<String>, String> {
+    let mut result = Vec::new();
+    for (line, value) in text.lines().enumerate() {
+        let value = value.trim();
+        if value.is_empty() {
+            continue;
+        }
+        let url = reqwest::Url::parse(value)
+            .map_err(|_| format!("Endereço inválido na linha {}.", line + 1))?;
+        if !["http", "https"].contains(&url.scheme())
+            || url.host().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.path() != "/"
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return Err(format!("Use apenas o endereço HTTP ou HTTPS do servidor na linha {}, sem caminho ou credenciais.", line + 1));
+        }
+        let base = url.as_str().trim_end_matches('/').to_owned();
+        if !result.contains(&base) {
+            result.push(base);
+        }
+    }
+    Ok(result)
+}
+
+fn read_server_addresses(name: &str) -> Option<String> {
+    data_dir().and_then(|dir| std::fs::read_to_string(dir.join(name)).ok())
+}
+
+fn remove_server_draft() -> Result<(), String> {
+    let path = data_dir()
+        .ok_or("Pasta de dados indisponível")?
+        .join("media-servers-draft");
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 fn media_bases() -> Vec<String> {
     let mut bases = vec![media_base()];
     if let Ok(extra) = std::env::var("BJORN_POC_MEDIA_SERVERS") {
@@ -26,6 +68,15 @@ fn media_bases() -> Vec<String> {
             let base = base.trim_end_matches('/').to_owned();
             if !bases.contains(&base) {
                 bases.push(base);
+            }
+        }
+    }
+    if let Some(saved) = read_server_addresses("media-servers") {
+        if let Ok(extra) = parse_media_servers(&saved) {
+            for base in extra {
+                if !bases.contains(&base) {
+                    bases.push(base);
+                }
             }
         }
     }
@@ -1085,6 +1136,12 @@ fn App() -> Element {
     let mut downloads_version = use_signal(|| 0u64);
     let progress_version = use_signal(|| 0u64);
     let mut client_notice = use_signal(String::new);
+    let mut server_addresses = use_signal(|| {
+        read_server_addresses("media-servers-draft")
+            .or_else(|| read_server_addresses("media-servers"))
+            .unwrap_or_default()
+    });
+    let mut addresses_notice = use_signal(String::new);
     let mut draft = use_signal(|| {
         draft_path()
             .and_then(|p| std::fs::read_to_string(p).ok())
@@ -1793,6 +1850,37 @@ fn App() -> Element {
                     div { class: "page-heading", h2 { "Biblioteca" }
                         button { class: "icon-button", aria_label: "Atualizar biblioteca", title: "Atualizar biblioteca", onclick: move |_| refresh += 1,
                             span { aria_hidden: "true", RefreshCw { size: 18 } }
+                        }
+                    }
+                    details { class: "server-settings",
+                        summary { "Servidores adicionais" }
+                        p { "Informe um endereço HTTP ou HTTPS por linha. O servidor local da POC é incluído automaticamente." }
+                        label { "Endereços dos servidores"
+                            textarea { rows: "3", value: "{server_addresses}", oninput: move |event| {
+                                let value = event.value(); server_addresses.set(value.clone());
+                                addresses_notice.set(match data_dir().ok_or("Pasta de dados indisponível".to_owned()).and_then(|dir| write_private(&dir.join("media-servers-draft"), value.as_bytes())) {
+                                    Ok(()) => String::new(), Err(e) => format!("Não foi possível guardar o rascunho: {e}"),
+                                });
+                            } }
+                        }
+                        if !addresses_notice().is_empty() { p { role: "status", "{addresses_notice}" } }
+                        div { class: "filters",
+                            button { onclick: move |_| {
+                                let value = server_addresses();
+                                let saved = parse_media_servers(&value).and_then(|servers| {
+                                    let text = servers.join("\n");
+                                    data_dir().ok_or("Pasta de dados indisponível".to_owned()).and_then(|dir| write_private(&dir.join("media-servers"), text.as_bytes()))?;
+                                    Ok(text)
+                                });
+                                match saved {
+                                    Ok(text) => { server_addresses.set(text); refresh += 1; addresses_notice.set(match remove_server_draft() { Ok(()) => "Endereços salvos. Atualizando bibliotecas.".into(), Err(e) => format!("Endereços salvos, mas não foi possível remover o rascunho: {e}") }); }
+                                    Err(e) => addresses_notice.set(e),
+                                }
+                            }, "Salvar endereços" }
+                            button { onclick: move |_| { match remove_server_draft() {
+                                Ok(()) => { server_addresses.set(read_server_addresses("media-servers").unwrap_or_default()); addresses_notice.set("Edição descartada.".into()); }
+                                Err(e) => addresses_notice.set(format!("Não foi possível descartar o rascunho: {e}")),
+                            } }, "Descartar edição" }
                         }
                     }
                     if !error().is_empty() { p { class: "error", "{error}" } }
