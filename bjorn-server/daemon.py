@@ -912,6 +912,23 @@ class BjornDaemon:
             is_folder = source_path.is_dir()
             source_relative, target_relative = source_path.relative_to(root), target.relative_to(root)
             moved, original_kinds, moved_visual = False, None, []
+            visual_revisions, rebased = {}, []
+            if source_path.stat().st_dev != destination_path.stat().st_dev:
+                if is_folder:
+                    videos = set()
+                    for folder in source_path.rglob('.bjorn-visual'):
+                        if folder.is_symlink() or not folder.is_dir(): continue
+                        for visual in folder.glob('*.json'):
+                            match = re.fullmatch(r'(.+)\.[a-z]{2,3}\.json', visual.name)
+                            if match and visual.is_file() and not visual.is_symlink(): videos.add(folder.parent / match[1])
+                else:
+                    videos = [source_path] if subtitles.visual_languages(source_path) else []
+                for video in videos:
+                    if not video.is_file() or video.is_symlink(): continue
+                    revision = subtitles.file_revision(video)
+                    if any(json.loads(subtitles.visual_path(video, language).read_text()).get('source_revision') == revision for language in subtitles.visual_languages(video)):
+                        digest = subtitles.file_digest(video)
+                        if subtitles.file_revision(video) == revision: visual_revisions[video] = (revision, digest)
             try:
                 with sync_database(root) as db:
                     jobs = db.execute("SELECT path,state FROM subtitle_jobs").fetchall()
@@ -941,6 +958,12 @@ class BjornDaemon:
                             new.parent.mkdir(parents=True, exist_ok=True)
                             shutil.move(str(old), str(new)); moved_visual.append((old, new))
                         if state == "ready": media_processing(root, target, "ready")
+                    for old_video, (old_revision, digest) in visual_revisions.items():
+                        new_video = target / old_video.relative_to(source_path) if is_folder else target
+                        new_revision = subtitles.file_revision(new_video)
+                        if old_revision != new_revision and old_revision.split(':', 1)[1] == new_revision.split(':', 1)[1] and subtitles.file_digest(new_video) == digest and subtitles.file_revision(new_video) == new_revision:
+                            rebased.append((old_video, old_revision, new_revision, digest))
+                            subtitles.refresh_visual_revisions(new_video, old_revision, new_revision)
                     db.execute("BEGIN IMMEDIATE")
                     db.executemany("UPDATE subtitle_jobs SET path=? WHERE path=?", [(new, old) for old, new in updates])
                     prefix = str(source_relative) + "/"
@@ -954,6 +977,11 @@ class BjornDaemon:
                 if moved:
                     for old, new in reversed(moved_visual): shutil.move(str(new), str(old))
                     shutil.move(str(target), str(source_path))
+                    for video, old_revision, new_revision, digest in rebased:
+                        restored = subtitles.file_revision(video)
+                        if old_revision.split(':', 1)[1] == restored.split(':', 1)[1] and subtitles.file_digest(video) == digest and subtitles.file_revision(video) == restored:
+                            subtitles.refresh_visual_revisions(video, new_revision, restored)
+                            subtitles.refresh_visual_revisions(video, old_revision, restored)
                     if original_kinds is not None:
                         with edit_folder_media_kinds(root) as kinds:
                             kinds.clear(); kinds.update(original_kinds)

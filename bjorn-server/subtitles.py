@@ -351,12 +351,17 @@ def embed(video, additions, labels, staging, original, info, ffmpeg, stopped, up
     if not backup.exists(): os.link(video, backup)
     elif not backup.samefile(video): raise ValueError('Backup anterior conflitante; original preservado.')
     output.replace(video)
+    refresh_visual_revisions(video, f'{original.st_ino}:{original.st_size}:{original.st_mtime_ns}')
+
+
+def refresh_visual_revisions(video, original_revision, target_revision=None):
+    target_revision = target_revision or file_revision(video)
     for language in visual_languages(video):
         visual = visual_path(video, language)
         if not visual.is_file(): continue
         data = json.loads(visual.read_text())
-        if data.get('source_revision') != f'{original.st_ino}:{original.st_size}:{original.st_mtime_ns}': continue
-        data['source_revision'] = file_revision(video)
+        if data.get('source_revision') != original_revision: continue
+        data['source_revision'] = target_revision
         with tempfile.NamedTemporaryFile(dir=visual.parent, delete=False) as stream:
             stream.write(json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode())
             temporary = Path(stream.name)
