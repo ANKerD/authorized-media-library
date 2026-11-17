@@ -4,6 +4,7 @@ use dioxus::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use tokio::io::AsyncWriteExt;
+use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
 
 fn media_base() -> String {
     std::env::var("BJORN_POC_MEDIA")
@@ -34,6 +35,8 @@ struct Media {
     id: String,
     title: String,
     #[serde(default)]
+    sort_key: String,
+    #[serde(default)]
     server_id: String,
     folder_id: Option<String>,
     content_type: String,
@@ -45,6 +48,14 @@ struct Media {
     #[serde(default)]
     visual_languages: Vec<String>,
 }
+fn search_key(value: &str) -> String {
+    value
+        .nfd()
+        .filter(|c| !is_combining_mark(*c))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 fn folder_path(folders: &[Folder], selected: &Folder) -> Vec<(String, String)> {
     let mut path = Vec::new();
     let mut current = Some(selected);
@@ -1047,7 +1058,7 @@ fn App() -> Element {
     });
     let _ = downloads_version();
     let data = library().unwrap_or_default();
-    let query = search().to_lowercase();
+    let query = search_key(search().trim());
     let current_folder = folder();
     let selected_filter = filter();
     let folders: Vec<_> = data
@@ -1060,7 +1071,7 @@ fn App() -> Element {
             if query.is_empty() {
                 f.parent_id == current_folder
             } else {
-                f.name.to_lowercase().contains(&query)
+                search_key(&f.name).contains(&query)
             }
         })
         .map(|item| (item.clone(), folder_path(&data.folders, item)))
@@ -1070,11 +1081,13 @@ fn App() -> Element {
         .into_iter()
         .filter(|m| {
             (if selected_filter == "Downloads" {
-                query.is_empty() || m.title.to_lowercase().contains(&query)
+                query.is_empty()
+                    || search_key(&m.title).contains(&query)
+                    || search_key(&m.sort_key).contains(&query)
             } else if query.is_empty() {
                 m.folder_id == current_folder
             } else {
-                m.title.to_lowercase().contains(&query)
+                search_key(&m.title).contains(&query) || search_key(&m.sort_key).contains(&query)
             }) && (selected_filter == "Todos"
                 || (selected_filter == "Vídeos" && m.content_type.starts_with("video/"))
                 || (selected_filter == "Áudios" && m.content_type.starts_with("audio/"))
@@ -1353,7 +1366,7 @@ fn App() -> Element {
                         button { onclick: move |_| { folder.set(None); path.write().clear(); visible_items.set(30); }, "Biblioteca" }
                         for (index, (id, name)) in path().into_iter().enumerate() { button { onclick: move |_| { folder.set(Some(id.clone())); path.write().truncate(index + 1); visible_items.set(30); }, "{name}" } }
                     }
-                    if folder().is_none() && search().is_empty() && (filter() == "Todos" || filter() == "Vídeos") && !continuing().is_empty() {
+                    if folder().is_none() && query.is_empty() && (filter() == "Todos" || filter() == "Vídeos") && !continuing().is_empty() {
                         section { aria_label: "Continuar assistindo", h3 { "Continuar assistindo" }
                             for (item, fraction) in continuing() {
                                 button { aria_label: "Continuar assistindo {item.title}", onclick: move |_| {
@@ -1462,6 +1475,14 @@ fn App() -> Element {
                         }
                     }
                     section { aria_label: "Itens da biblioteca",
+                        if total_items == 0 {
+                            if library().is_none() {
+                                if error().is_empty() { p { "Carregando biblioteca…" } }
+                                else { p { "Nenhuma biblioteca salva neste dispositivo." } }
+                            } else if !query.is_empty() { p { "Nenhum resultado para esta busca." } }
+                            else if selected_filter == "Downloads" { p { "Nenhum download neste dispositivo." } }
+                            else { p { "Nenhum item nesta pasta." } }
+                        }
                         for (item, ancestry) in folders.into_iter().take(folder_limit) {
                             div { key: "{item.id}", class: "media-row",
                                 button { class: "entry", onclick: { let item = item.clone(); move |_| { folder.set(Some(item.id.clone())); path.set(ancestry.clone()); search.set(String::new()); visible_items.set(30); } }, "▸  {item.name}" }
