@@ -759,6 +759,8 @@ struct ImportOptions {
     url: String,
     kind: String,
     height: Option<u32>,
+    #[serde(default)]
+    include_video: bool,
 }
 
 impl Default for ImportOptions {
@@ -767,6 +769,7 @@ impl Default for ImportOptions {
             url: String::new(),
             kind: "video".into(),
             height: None,
+            include_video: false,
         }
     }
 }
@@ -2885,7 +2888,7 @@ fn App() -> Element {
                 "Vídeos" => effective.content_type.starts_with("video/"),
                 "Áudios" => audio,
                 "Músicas" => audio && media_kind(effective, &by_id) == "music",
-                "Podcasts" => audio && media_kind(effective, &by_id) == "podcast",
+                "Podcasts" => (audio || effective.content_type.starts_with("video/")) && media_kind(effective, &by_id) == "podcast",
                 "Downloads" => local_media(item).is_some(),
                 _ => false,
             };
@@ -3188,6 +3191,13 @@ fn App() -> Element {
                         if let Err(e) = save_import_options(&options) { notice.set(format!("Não foi possível guardar as opções: {e}")); }
                         import_options.set(options); preview.set(None); preview_epoch += 1; preview_loading.set(false);
                     }, "{label}" } } }
+                    if import_options().kind == "podcast" {
+                        div { class: "filters", for (label, value) in [("Só áudio", false), ("Com vídeo", true)] { button { class: if import_options().include_video == value { "active" } else { "" }, onclick: move |_| {
+                            let mut options = import_options(); options.include_video = value;
+                            if let Err(e) = save_import_options(&options) { notice.set(format!("Não foi possível guardar as opções: {e}")); }
+                            import_options.set(options);
+                        }, "{label}" } } }
+                    }
                     if import_options().kind == "video" && reqwest::Url::parse(draft().trim()).ok().is_some_and(|url| ["http", "https"].contains(&url.scheme()) && !url.path().to_ascii_lowercase().ends_with(".torrent")) {
                         button { disabled: preview_loading(), onclick: move |_| {
                             let url = draft(); preview_epoch += 1; let epoch = preview_epoch(); preview_loading.set(true); preview.set(None); notice.set(String::new());
@@ -3235,7 +3245,7 @@ fn App() -> Element {
                             let trimmed = url.trim();
                             let torrent = reqwest::Url::parse(trimmed).ok().is_some_and(|parsed| parsed.scheme() == "magnet" || parsed.path().to_ascii_lowercase().ends_with(".torrent"));
                             let endpoint = if media_kind == "document" || torrent { "download" } else { "playlist-queue" };
-                            let result = reqwest::Client::new().post(format!("{}/api/admin/{endpoint}", admin_base())).json(&serde_json::json!({"url": trimmed, "media_kind": media_kind, "max_height": height})).timeout(std::time::Duration::from_secs(30)).send().await;
+                            let result = reqwest::Client::new().post(format!("{}/api/admin/{endpoint}", admin_base())).json(&serde_json::json!({"url": trimmed, "media_kind": media_kind, "max_height": height, "include_video": media_kind == "podcast" && options.include_video})).timeout(std::time::Duration::from_secs(30)).send().await;
                             match result {
                                 Ok(response) if response.status().is_success() => { notice.set("Pedido enviado ao servidor.".into()); if draft() == url && import_options() == options { draft.set(String::new()); preview.set(None); if let Some(file) = draft_path() { let _ = std::fs::remove_file(file); } let mut options = import_options(); options.url.clear(); options.height = None; if let Err(e) = save_import_options(&options) { notice.set(format!("Pedido enviado, mas não foi possível limpar as opções: {e}")); } import_options.set(options); } refresh += 1; },
                                 Ok(response) => notice.set(format!("Servidor recusou o pedido: {}", response.status())),

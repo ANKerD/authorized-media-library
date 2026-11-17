@@ -466,15 +466,16 @@ class BjornDaemon:
         parsed = urlparse(url)
         if parsed.scheme not in {'http', 'https'} or not parsed.hostname or payload.media_kind not in {'video', 'music', 'podcast'}:
             raise ValueError('Informe um link HTTP ou HTTPS de áudio ou vídeo.')
+        include_video = payload.media_kind == 'podcast' and payload.include_video
         with self.lock, sync_database(self.root_path()) as db:
-            existing = db.execute("SELECT id FROM playlist_jobs WHERE url=? AND media_kind=? AND max_height IS ? AND state IN ('listing','ready','paused')", (url, payload.media_kind, payload.max_height)).fetchone()
+            existing = db.execute("SELECT id FROM playlist_jobs WHERE url=? AND media_kind=? AND max_height IS ? AND include_video=? AND state IN ('listing','ready','paused')", (url, payload.media_kind, payload.max_height, int(include_video))).fetchone()
             if existing:
                 if payload.allow_metered_metadata:
                     db.execute("UPDATE playlist_jobs SET approved=1 WHERE id=? AND state='listing'", (existing[0],))
                     if self.playlist_current == (existing[0], 0): self.playlist_allow_current = True
                 return existing[0]
             job_id = str(uuid4())
-            db.execute('INSERT INTO playlist_jobs(id,url,media_kind,max_height,approved) VALUES (?,?,?,?,?)', (job_id, url, payload.media_kind, payload.max_height, int(payload.allow_metered_metadata)))
+            db.execute('INSERT INTO playlist_jobs(id,url,media_kind,max_height,approved,include_video) VALUES (?,?,?,?,?,?)', (job_id, url, payload.media_kind, payload.max_height, int(payload.allow_metered_metadata), int(include_video)))
         return job_id
 
     def playlist_queue(self):
@@ -544,14 +545,14 @@ class BjornDaemon:
                 raise ValueError('Esta fila não está pausada.')
 
     def list_playlist(self, root, job, stop):
-        job_id, url, kind, height = job
+        job_id, url, kind, height, include_video = job
         with self.lock, sync_database(root) as db:
             self.playlist_current = (job_id, 0)
             self.playlist_allow_current = bool(db.execute('SELECT approved FROM playlist_jobs WHERE id=?', (job_id,)).fetchone()[0])
             self.playlist_preempt.clear()
         cancelled = lambda: stop.is_set() or self.playlist_preempt.is_set()
         try:
-            command = self.yt_dlp_command(self.settings().get('chrome_profile', ''), kind != 'video')
+            command = self.yt_dlp_command(self.settings().get('chrome_profile', ''), kind != 'video' and not include_video)
             with network_process(command + ['--flat-playlist', '--skip-download', '--dump-single-json', '--no-progress', url], allow_metered=lambda: self.playlist_allow_current, cancelled=cancelled, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
                 self.playlist_process = process
                 try: output, error = process.communicate(timeout=180)
@@ -593,7 +594,7 @@ class BjornDaemon:
                 self.playlist_allow_current = False
 
     def download_playlist_item(self, root, row, stop):
-        job_id, index, title, url, folder, kind, height, approved = row
+        job_id, index, title, url, folder, kind, height, approved, include_video = row
         with self.lock, sync_database(root) as db:
             self.playlist_current = (job_id, index)
             self.playlist_allow_current = bool(db.execute('SELECT approved FROM playlist_items WHERE job_id=? AND idx=?', (job_id, index)).fetchone()[0])
@@ -604,7 +605,7 @@ class BjornDaemon:
             if not destination.is_relative_to(root.resolve()): raise ValueError('Pasta da playlist inválida.')
             destination.mkdir(parents=True, exist_ok=True)
             if folder: self.set_folder_media_kind(root, destination, kind)
-            command = self.yt_dlp_command(self.settings().get('chrome_profile', ''), kind != 'video')
+            command = self.yt_dlp_command(self.settings().get('chrome_profile', ''), kind != 'video' and not include_video)
             command.remove('--force-overwrites')
             if height and kind == 'video':
                 command += ['--format', f'bestvideo[ext=mp4][height<={int(height)}]+bestaudio[ext=m4a]/best[ext=mp4][height<={int(height)}]/best[height<=?{int(height)}]']
@@ -646,8 +647,8 @@ class BjornDaemon:
                 self.playlist_active = True
             try:
                 with sync_database(root) as db:
-                    listing = db.execute("SELECT id,url,media_kind,max_height FROM playlist_jobs WHERE state='listing' AND (?=0 OR approved=1) ORDER BY rowid LIMIT 1", (int(network_blocked()),)).fetchone()
-                    item = None if listing else db.execute("SELECT i.job_id,i.idx,i.title,i.url,j.folder,j.media_kind,j.max_height,i.approved FROM playlist_items i JOIN playlist_jobs j ON j.id=i.job_id WHERE i.state='queued' AND (j.state='ready' OR (j.state='paused' AND i.approved=1)) AND (?=0 OR i.approved=1) ORDER BY i.approved DESC,j.rowid,i.idx LIMIT 1", (int(network_blocked()),)).fetchone()
+                    listing = db.execute("SELECT id,url,media_kind,max_height,include_video FROM playlist_jobs WHERE state='listing' AND (?=0 OR approved=1) ORDER BY rowid LIMIT 1", (int(network_blocked()),)).fetchone()
+                    item = None if listing else db.execute("SELECT i.job_id,i.idx,i.title,i.url,j.folder,j.media_kind,j.max_height,i.approved,j.include_video FROM playlist_items i JOIN playlist_jobs j ON j.id=i.job_id WHERE i.state='queued' AND (j.state='ready' OR (j.state='paused' AND i.approved=1)) AND (?=0 OR i.approved=1) ORDER BY i.approved DESC,j.rowid,i.idx LIMIT 1", (int(network_blocked()),)).fetchone()
                 if listing: self.list_playlist(root, listing, stop)
                 elif item: self.download_playlist_item(root, item, stop)
             except Exception as error:
