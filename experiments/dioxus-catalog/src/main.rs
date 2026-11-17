@@ -678,7 +678,9 @@ async fn save_position(item: Media, syncing: Signal<bool>, mut notice: Signal<St
         notice.set(format!("Não foi possível guardar o progresso: {e}"));
         return;
     }
-    flush_progress(vec![item], syncing, notice).await;
+    spawn(async move {
+        flush_progress(vec![item], syncing, notice).await;
+    });
 }
 
 async fn flush_progress(items: Vec<Media>, mut syncing: Signal<bool>, mut notice: Signal<String>) {
@@ -748,6 +750,7 @@ fn App() -> Element {
     let mut filter = use_signal(|| "Todos");
     let mut visible_items = use_signal(|| 30usize);
     let mut player = use_signal(|| None::<(Media, String)>);
+    let mut player_epoch = use_signal(|| 0u64);
     let mut visual_language = use_signal(String::new);
     let mut visual_track = use_signal(|| None::<VisualTrack>);
     let mut visual_error = use_signal(String::new);
@@ -1307,7 +1310,7 @@ fn App() -> Element {
                         for (index, (id, name)) in path().into_iter().enumerate() { button { onclick: move |_| { folder.set(Some(id.clone())); path.write().truncate(index + 1); visible_items.set(30); }, "{name}" } }
                     }
                     if let Some((item, source)) = player() {
-                        div { class: "player", h3 { "{item.title}" } button { onclick: { let item = item.clone(); move |_| { let item = item.clone(); spawn(async move { save_position(item, syncing, client_notice).await; player.set(None); }); } }, "Fechar reprodução" }
+                        div { class: "player", h3 { "{item.title}" } button { onclick: { let item = item.clone(); move |_| { let item = item.clone(); let epoch = player_epoch(); spawn(async move { save_position(item, syncing, client_notice).await; if player_epoch() == epoch { player.set(None); } }); } }, "Fechar reprodução" }
                             if item.content_type.starts_with("audio/") { audio { id: "bjorn-player", "data-media-id": "{item.id}", controls: true, autoplay: true, src: "{source}",
                                 onloadedmetadata: { let item = item.clone(); move |_| { let item = item.clone(); spawn(async move { let seconds = resume(&item).await; if seconds > 0.0 { let _ = document::eval(&format!("const p = document.getElementById('bjorn-player'); if (p && p.dataset.mediaId === '{}' && p.currentTime < 2 && (!Number.isFinite(p.duration) || {seconds} < p.duration - 1)) p.currentTime = {seconds};", item.id)).await; } }); } },
                                 ontimeupdate: { let item = item.clone(); move |_| { if last_position().elapsed().as_secs() >= 5 { last_position.set(std::time::Instant::now()); let item = item.clone(); spawn(async move { save_position(item, syncing, client_notice).await; }); } } },
@@ -1416,7 +1419,7 @@ fn App() -> Element {
                         for item in media.into_iter().take(media_limit) {
                             div { key: "{item.id}", class: "media-row",
                                 button { class: "entry", disabled: item.processing_state.as_deref().is_some_and(|state| state != "ready") && !media_path(&item).is_some_and(|p| p.is_file()), onclick: { let item = item.clone(); move |_| {
-                                    if item.content_type.starts_with("video/") || item.content_type.starts_with("audio/") { visual_language.set(String::new()); match offline_url(&item) { Ok(source) => player.set(Some((item.clone(), source.unwrap_or_else(|| format!("{}/api/media/{}", media_base(), item.id))))), Err(e) => client_notice.set(format!("Não foi possível acessar o arquivo local: {e}")) } }
+                                    if item.content_type.starts_with("video/") || item.content_type.starts_with("audio/") { visual_language.set(String::new()); match offline_url(&item) { Ok(source) => { player_epoch += 1; player.set(Some((item.clone(), source.unwrap_or_else(|| format!("{}/api/media/{}", media_base(), item.id))))) }, Err(e) => client_notice.set(format!("Não foi possível acessar o arquivo local: {e}")) } }
                                     else {
                                         let local = media_path(&item).filter(|path| path.is_file());
                                         let target = if let Some(path) = local {
