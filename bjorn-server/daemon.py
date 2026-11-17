@@ -1352,10 +1352,17 @@ def supervise_network_monitor(binary, state):
     while not network_monitor_stop.is_set():
         try:
             process = subprocess.Popen([binary, state, str(os.getpid())])
-            while process.poll() is None and not network_monitor_stop.wait(1): pass
+            deadline = time.monotonic() + 6
+            while process.poll() is None and not network_monitor_stop.wait(1):
+                if time.monotonic() < deadline: continue
+                try:
+                    value = json.loads(Path(state).read_text())
+                    if isinstance(value['blocked'], bool) and 0 <= time.time() - value['updated'] < 5: continue
+                except (OSError, ValueError, KeyError, TypeError): pass
+                break
             if process.poll() is None:
                 process.terminate()
-                try: process.wait(timeout=5)
+                try: process.wait(timeout=2)
                 except subprocess.TimeoutExpired: process.kill(); process.wait()
         except OSError as error:
             print(f'Monitor de rede da POC: {error}', flush=True)
