@@ -32,6 +32,8 @@ A [fixture HTTP](benchmarks/batch_fixture.py) escutou somente em `127.0.0.1:1808
 | SwiftUI | 3.366,46 ms | 3.322,58–3.391,39 ms | 5 |
 | Dioxus | 3.335,51 ms | 3.328,85–3.365,46 ms | 5 |
 
+A verificação de revisão adicionada posteriormente à POC não estava presente nessa medição. Para um novo ensaio, `BJORN_FIXTURE_REVISION_HEADERS=1` habilita na fixture os cabeçalhos de revisão e as respostas `HEAD`; `/head-result` registra essas requisições. O registro do `HEAD` não comprova que o arquivo foi persistido: a próxima comparação também precisa observar os arquivos finais de ambos os clientes. O padrão da fixture continua representando um servidor sem os cabeçalhos.
+
 Cada rodada teve oito requisições distintas, 8.388.608 bytes enviados e pico de seis requisições simultâneas; os oito arquivos finais de cada rodada tinham o tamanho esperado e conteúdo uniforme. A correspondência exata entre nome e conteúdo foi verificada nos cinco lotes Dioxus e no último lote Swift; os arquivos Swift das rodadas anteriores foram removidos ao preparar as rodadas seguintes. Os registros resumidos estão em [batch-download.tsv](benchmarks/batch-download.tsv). A fixture não registra erros dos endpoints auxiliares; a POC não tinha servidor administrativo nesse ensaio.
 
 O atraso configurado impõe ao menos 1,55 s por arquivo e aproximadamente 3,10 s para duas ondas, antes do trabalho de rede e da fila. As faixas das medições se sobrepõem, e o limitador observado é a própria fonte simulada. A carga média de um minuto foi 4,04 antes e 2,46 depois, com outros aplicativos ativos. O ensaio não mede uma rede real, CPU, energia nem latência da interface; também não substitui a verificação das diferenças funcionais entre os clientes.
