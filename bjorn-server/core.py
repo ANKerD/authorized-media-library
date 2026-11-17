@@ -22,6 +22,7 @@ from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, Response
@@ -341,6 +342,7 @@ def create_app(settings: Settings) -> FastAPI:
     tv_devices = {}
     tv_clips = {}
     tv_active_clips = {}
+    tv_media_urls = {}
     tv_paused = {}
     tv_clip_dir = tempfile.TemporaryDirectory(prefix="bjorn-tv-")
 
@@ -830,13 +832,24 @@ def create_app(settings: Settings) -> FastAPI:
             def seconds(value):
                 match = re.fullmatch(r"(\d+):(\d+):(\d+(?:\.\d+)?)", value or "")
                 return int(match[1]) * 3600 + int(match[2]) * 60 + float(match[3]) if match else None
-            offset = tv_active_clips.get(device_id, (None, 0))[1]
             current, duration = seconds(position.get("RelTime")), seconds(position.get("TrackDuration"))
             paused = tv_paused.get(device_id)
             if paused and state["CurrentTransportState"] == "STOPPED":
-                return {"state": "STOPPED", "position": paused["position"], "duration": paused["duration"], "resume_from_stop": True}
+                return {"state": "STOPPED", "position": paused["position"], "duration": paused["duration"], "resume_from_stop": True, "media_id": paused["media_id"]}
             if paused and state["CurrentTransportState"] == "PLAYING": tv_paused.pop(device_id, None)
-            return {"state": state["CurrentTransportState"], "position": current + offset if current is not None else None, "duration": duration + offset if duration is not None and duration > 0 else None, "resume_from_stop": False}
+            uri = position.get("TrackURI") or ""
+            previous_uri, media_id = tv_media_urls.get(device_id, (None, None))
+            offset = tv_active_clips.get(device_id, (None, 0))[1] if previous_uri and uri == previous_uri else 0
+            if uri != previous_uri:
+                media_id = None
+                base = airplay_base()
+                if base:
+                    try:
+                        track, expected = urlsplit(uri), urlsplit(base)
+                        match = re.fullmatch(r"/api/media/([0-9a-f]{64})", track.path)
+                        if match and (track.scheme, track.hostname, track.port) == (expected.scheme, expected.hostname, expected.port): media_id = match[1]
+                    except ValueError: pass
+            return {"state": state["CurrentTransportState"], "position": current + offset if current is not None else None, "duration": duration + offset if duration is not None and duration > 0 else None, "resume_from_stop": False, "media_id": media_id}
         except Exception as error: raise HTTPException(502, "Não foi possível consultar a reprodução na TV.") from error
 
     @app.api_route("/api/tv/clip/{token}", methods=["GET", "HEAD"])
@@ -903,6 +916,7 @@ def create_app(settings: Settings) -> FastAPI:
                 previous, _ = tv_active_clips.pop(command.device_id, (None, 0))
                 if previous: tv_clips.pop(previous).unlink(missing_ok=True)
                 if token: tv_active_clips[command.device_id] = (token, offset)
+                tv_media_urls[command.device_id] = (url, item["id"])
                 try: await device.async_play()
                 except Exception: pass  # Some TVs start when the URI is set and reject a second Play.
                 service = device.profile_device.service("urn:schemas-upnp-org:service:AVTransport:1")
@@ -936,6 +950,7 @@ def create_app(settings: Settings) -> FastAPI:
             elif command.action == "stop":
                 if command.device_id not in tv_paused: await device.async_stop()
                 tv_paused.pop(command.device_id, None)
+                tv_media_urls.pop(command.device_id, None)
                 previous, _ = tv_active_clips.pop(command.device_id, (None, 0))
                 if previous: tv_clips.pop(previous).unlink(missing_ok=True)
             elif command.action == "seek":

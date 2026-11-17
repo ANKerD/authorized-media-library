@@ -63,6 +63,8 @@ struct Status {
     state: String,
     position: Option<f64>,
     duration: Option<f64>,
+    #[serde(default)]
+    media_id: Option<String>,
 }
 
 async fn response<T: serde::de::DeserializeOwned>(
@@ -132,7 +134,9 @@ pub fn TvControls(
                     {
                         match result {
                             Ok(value) => {
-                                if matches!(value.state.as_str(), "PLAYING" | "PAUSED_PLAYBACK") {
+                                if value.media_id.as_deref() == Some(&current.item.id)
+                                    && matches!(value.state.as_str(), "PLAYING" | "PAUSED_PLAYBACK")
+                                {
                                     if let Some(seconds) =
                                         value.position.filter(|v| v.is_finite() && *v >= 0.0)
                                     {
@@ -187,6 +191,7 @@ pub fn TvControls(
                 } else if let Some(current) = session().ok().flatten() {
                     p { "TV: {current.device.name} · {current.item.title}" }
                     if let Some(value) = status() {
+                        if value.media_id.as_deref() != Some(&current.item.id) { p { "A TV não confirmou que está reproduzindo esta mídia; o progresso não será salvo para ela." } }
                         p { "Estado informado pela TV: " {match value.state.as_str() { "PLAYING" => "reproduzindo", "PAUSED_PLAYBACK" => "pausada", "STOPPED" => "parada", _ => "não reconhecido" }}
                             if let Some(position) = value.position { " · {position:.0} s" }
                             if let Some(duration) = value.duration { " / {duration:.0} s" }
@@ -220,6 +225,18 @@ pub fn TvControls(
                         let current = current.clone(); busy.set(true); message.set(String::new());
                         spawn(async move { match command(&current, "seek", position).await { Ok(()) => { status.set(None); message.set("Posição solicitada; aguardando estado da TV.".into()); }, Err(e) => message.set(e) } busy.set(false); });
                     } }, "Ir para posição" }
+                    button { disabled: busy(), onclick: { let current = current.clone(); move |_| {
+                        let current = current.clone(); busy.set(true); status.set(None); message.set("Buscando a mesma TV novamente…".into());
+                        spawn(async move {
+                            let result = response::<Vec<Device>>(reqwest::Client::new().get(format!("{}/api/tv", current.base)).timeout(Duration::from_secs(15))).await;
+                            match result {
+                                Ok(found) if found.iter().any(|device| device.id == current.device.id) => message.set("TV encontrada; aguardando estado e identificação da mídia.".into()),
+                                Ok(_) => message.set("TV não encontrada nesta busca; o estado da reprodução não foi confirmado.".into()),
+                                Err(e) => message.set(format!("Não foi possível buscar a TV: {e}")),
+                            }
+                            busy.set(false);
+                        });
+                    } }, "Buscar esta TV novamente" }
                     button { disabled: busy(), onclick: move |_| {
                         match remove_session() {
                             Ok(()) => { session.set(Ok(None)); remote_playback.set(false); status.set(None); message.set("Controle desconectado. A parada da TV não foi confirmada; use o controle da TV se necessário.".into()); }
