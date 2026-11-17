@@ -1,4 +1,5 @@
 mod download_sync;
+mod subtitle_patch;
 
 use dioxus::prelude::*;
 use lucide_dioxus::{
@@ -1820,6 +1821,9 @@ fn App() -> Element {
     });
     use_future(move || async move {
         let mut last_attempted = None::<String>;
+        let mut patch_attempted =
+            std::collections::HashMap::<(String, String, Option<String>), std::time::Instant>::new(
+            );
         loop {
             let items = library()
                 .map(|value| value.media.clone())
@@ -1828,7 +1832,8 @@ fn App() -> Element {
             if downloading().is_none() {
                 let desired = registry();
                 let candidates: Vec<_> = items
-                    .into_iter()
+                    .iter()
+                    .cloned()
                     .filter(|item| {
                         download_sync::wanted(&desired, item)
                             && !item.missing_from_server
@@ -1862,6 +1867,63 @@ fn App() -> Element {
                     .await
                     {
                         continue;
+                    }
+                }
+                if downloading().is_none() {
+                    if let Some(item) = items.into_iter().find(|item| {
+                        let key = (
+                            item.server_id.clone(),
+                            item.id.clone(),
+                            item.revision.clone(),
+                        );
+                        download_sync::wanted(&desired, item)
+                            && !item.missing_from_server
+                            && media_base_for(&item.server_id).is_ok()
+                            && item
+                                .processing_state
+                                .as_deref()
+                                .is_none_or(|state| state == "ready")
+                            && ["mp4", "m4v", "mov"].contains(
+                                &std::path::Path::new(&item.sort_key)
+                                    .extension()
+                                    .and_then(|s| s.to_str())
+                                    .unwrap_or_default()
+                                    .to_ascii_lowercase()
+                                    .as_str(),
+                            )
+                            && local_media(item)
+                                .is_some_and(|local| local.revision != item.revision)
+                            && patch_attempted
+                                .get(&key)
+                                .is_none_or(|time| time.elapsed().as_secs() >= 60)
+                    }) {
+                        patch_attempted.insert(
+                            (
+                                item.server_id.clone(),
+                                item.id.clone(),
+                                item.revision.clone(),
+                            ),
+                            std::time::Instant::now(),
+                        );
+                        downloading.set(Some(Transfer {
+                            id: item.id.clone(),
+                            received: 0,
+                            total: None,
+                        }));
+                        client_notice.set(format!("Atualizando legendas de {}…", item.title));
+                        match subtitle_patch::prepare(&item).await {
+                            Ok(partial) => {
+                                let current = library().is_some_and(|data| data.media.iter().any(|current| current.id == item.id && current.server_id == item.server_id && current.revision == item.revision));
+                                if current && download_sync::wanted(&registry(), &item) && local_media(&item).is_some() {
+                                    match tokio::fs::rename(&partial, media_path(&item).unwrap()).await {
+                                        Ok(()) => { downloads_version += 1; client_notice.set(format!("Legendas de {} atualizadas.", item.title)); }
+                                        Err(e) => { let _ = tokio::fs::remove_file(&partial).await; client_notice.set(format!("Não foi possível salvar as legendas: {e}")); }
+                                    }
+                                } else { let _ = tokio::fs::remove_file(&partial).await; }
+                            }
+                            Err(e) => client_notice.set(format!("Não foi possível atualizar as legendas de {}; cópia anterior preservada: {e}", item.title)),
+                        }
+                        downloading.set(None);
                     }
                 }
             }
@@ -2527,7 +2589,7 @@ fn App() -> Element {
                             button { onclick: { let item = item.clone(); move |_| { let item = item.clone(); player_epoch += 1; let epoch = player_epoch(); spawn(async move { save_position(item, syncing, client_notice, progress_version).await; if player_epoch() == epoch { player.set(None); } }); } }, "Fechar reprodução" }
                             if let Some(updated) = data.media.iter().find(|updated| updated.id == item.id && updated.server_id == item.server_id && updated.revision != item.revision) {
                                 if updated.local_copy.is_some() && local_media(updated).is_some_and(|local| local.revision != updated.revision) {
-                                    p { "Há uma nova versão. A cópia anterior continua disponível; baixe o arquivo completo para atualizar." }
+                                    p { "Há uma nova versão; a cópia anterior continua disponível." }
                                 } else if updated.processing_state.as_deref().is_some_and(|state| state != "ready") {
                                     p { "Nova versão em preparo no servidor." }
                                 } else {
@@ -2706,7 +2768,8 @@ fn App() -> Element {
                                             span { "Recebendo {((transfer.received as u128 * 100) / total as u128).min(100)}%" }
                                             progress { max: "100", value: "{((transfer.received as u128 * 100) / total as u128).min(100)}", aria_label: "Download de {item.title}" }
                                         }
-                                    } else { span { class: "transfer-progress", "{transfer.received} bytes recebidos" } }
+                                    } else if item.local_copy.is_some() { span { class: "transfer-progress", "Atualizando legendas…" } }
+                                    else { span { class: "transfer-progress", "{transfer.received} bytes recebidos" } }
                                 } else if !item.missing_from_server && download_sync::wanted(&registry(), &item) && local_media(&item).is_none() {
                                     span { class: "transfer-progress", "Na fila" }
                                 }

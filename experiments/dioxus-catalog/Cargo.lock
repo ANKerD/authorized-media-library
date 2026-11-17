@@ -261,7 +261,9 @@ name = "bjorn-dioxus-poc"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "dioxus",
+ "flate2",
  "lucide-dioxus",
  "mdns-sd",
  "reqwest",

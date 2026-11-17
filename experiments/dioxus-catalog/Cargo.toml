@@ -16,3 +16,5 @@ unicode-normalization = "0.1.26"
 lucide-dioxus = { version = "3.63.0", features = ["files", "arrows"] }
 mdns-sd = "0.22.0"
 sha2 = "0.10"
+base64 = "0.22"
+flate2 = "1"
