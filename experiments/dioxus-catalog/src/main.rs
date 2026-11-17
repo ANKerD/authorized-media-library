@@ -1017,6 +1017,35 @@ struct SubtitleDraft {
     source: String,
     mode: String,
 }
+
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
+struct AdminSubtitleDraft {
+    path: String,
+    server_id: String,
+    source: String,
+    target: String,
+}
+
+fn save_admin_subtitle_draft(value: &AdminSubtitleDraft) -> Result<(), String> {
+    let path = data_dir()
+        .ok_or("Pasta de dados indisponível")?
+        .join("admin-subtitle-draft.json");
+    write_private(
+        &path,
+        &serde_json::to_vec(value).map_err(|e| e.to_string())?,
+    )
+}
+
+fn clear_admin_subtitle_draft() -> Result<(), String> {
+    let path = data_dir()
+        .ok_or("Pasta de dados indisponível")?
+        .join("admin-subtitle-draft.json");
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}
 impl Default for SubtitleDraft {
     fn default() -> Self {
         Self {
@@ -1901,6 +1930,11 @@ fn App() -> Element {
         data_dir()
             .and_then(|p| std::fs::read(p.join("move-draft.json")).ok())
             .and_then(|bytes| serde_json::from_slice::<MoveDraft>(&bytes).ok())
+    });
+    let mut admin_subtitle = use_signal(|| {
+        data_dir()
+            .and_then(|p| std::fs::read(p.join("admin-subtitle-draft.json")).ok())
+            .and_then(|bytes| serde_json::from_slice::<AdminSubtitleDraft>(&bytes).ok())
     });
     let mut trash_selection = use_signal(|| None::<Vec<AdminItem>>);
     let mut selected_server_items = use_signal(std::collections::BTreeSet::<String>::new);
@@ -2994,6 +3028,51 @@ fn App() -> Element {
                     }, "Enviar download" }
                     if !notice().is_empty() { p { "{notice}" } }
                     h3 { "Arquivos do servidor" }
+                    if let Some(value) = admin_subtitle() {
+                        section { class: "queue-job", aria_label: "Gerar legenda no servidor",
+                            h4 { "Gerar legenda" }
+                            p { "{value.path}" }
+                            if status().is_none_or(|server| server.config.server_id != value.server_id) {
+                                p { "Este rascunho pertence a outro servidor. Restaure a configuração anterior ou descarte o pedido." }
+                            }
+                            label { "Idioma do áudio"
+                                select { value: "{value.source}", onchange: { let mut value = value.clone(); move |event| {
+                                    value.source = event.value(); admin_subtitle.set(Some(value.clone()));
+                                    if let Err(e) = save_admin_subtitle_draft(&value) { notice.set(format!("Não foi possível guardar o rascunho: {e}")); }
+                                } },
+                                    for (id, name) in [("auto", "Detectar automaticamente"), ("pt", "Português"), ("en", "Inglês"), ("fr", "Francês"), ("ja", "Japonês"), ("zh", "Chinês"), ("ko", "Coreano")] { option { value: "{id}", "{name}" } }
+                                }
+                            }
+                            label { "Gerar legenda em"
+                                select { value: "{value.target}", onchange: { let mut value = value.clone(); move |event| {
+                                    value.target = event.value(); admin_subtitle.set(Some(value.clone()));
+                                    if let Err(e) = save_admin_subtitle_draft(&value) { notice.set(format!("Não foi possível guardar o rascunho: {e}")); }
+                                } }, option { value: "pt", "Português" } option { value: "en", "Inglês" } }
+                            }
+                            p { "A geração transcreve a primeira faixa de áudio e pode conter erros. A tradução depende do modelo configurado no servidor." }
+                            button { disabled: sending() || !admin_error().is_empty() || status().is_none_or(|server| server.config.server_id != value.server_id), onclick: { let value = value.clone(); move |_| { let value = value.clone(); sending.set(true); spawn(async move {
+                                let body = serde_json::json!({"path": value.path, "source": value.source, "target": value.target});
+                                match queue_action("subtitles/generate", Some(body)).await {
+                                    Ok(()) => {
+                                        notice.set("Geração de legenda solicitada ao servidor.".into());
+                                        if admin_subtitle().as_ref() == Some(&value) {
+                                            match clear_admin_subtitle_draft() {
+                                                Ok(()) => admin_subtitle.set(None),
+                                                Err(e) => notice.set(format!("Solicitação enviada, mas não foi possível limpar o rascunho: {e}")),
+                                            }
+                                        }
+                                        refresh += 1;
+                                    }
+                                    Err(e) => notice.set(e),
+                                }
+                                sending.set(false);
+                            }); } }, "Solicitar geração" }
+                            button { disabled: sending(), onclick: move |_| match clear_admin_subtitle_draft() {
+                                Ok(()) => admin_subtitle.set(None),
+                                Err(e) => notice.set(format!("Não foi possível descartar o rascunho: {e}")),
+                            }, "Descartar pedido" }
+                        }
+                    }
                     input { placeholder: "Nome da nova pasta", value: "{new_folder}", oninput: move |event| {
                         let value = event.value(); new_folder.set(value.clone());
                         let result = data_dir().ok_or("Pasta de dados indisponível".to_owned()).and_then(|dir| write_private(&dir.join("folder-draft"), value.as_bytes()));
@@ -3130,6 +3209,14 @@ fn App() -> Element {
                                     notice.set(match queue_action("subtitles/search", Some(serde_json::json!({"path": path}))).await { Ok(()) => "Busca de legendas solicitada ao servidor.".into(), Err(e) => e });
                                     sending.set(false); refresh += 1;
                                 }); } }, "Buscar legendas: {item.name}" }
+                                button { disabled: sending() || admin_subtitle().is_some() || status().is_none() || !admin_error().is_empty(), onclick: { let path = item.path.clone(); move |_| {
+                                    let Some(server) = status() else { return; };
+                                    let value = AdminSubtitleDraft { path: path.clone(), server_id: server.config.server_id, source: "auto".into(), target: "pt".into() };
+                                    match save_admin_subtitle_draft(&value) {
+                                        Ok(()) => admin_subtitle.set(Some(value)),
+                                        Err(e) => notice.set(format!("Não foi possível guardar o rascunho: {e}")),
+                                    }
+                                } }, "Gerar legenda: {item.name}" }
                             }
                             button { disabled: sending() || move_draft().is_some() || trash_selection().is_some(), onclick: { let item = item.clone(); move |_| {
                                 let value = MoveDraft { source: item.path.clone(), destination: server_path(), name: item.name.clone() };
