@@ -1252,7 +1252,10 @@ fn App() -> Element {
                             div { class: "media-row",
                                 button { class: "entry", disabled: item.processing_state.as_deref().is_some_and(|state| state != "ready") && !media_path(&item).is_some_and(|p| p.is_file()), onclick: { let item = item.clone(); move |_| {
                                     if item.content_type.starts_with("video/") || item.content_type.starts_with("audio/") { visual_language.set(String::new()); match offline_url(&item) { Ok(source) => player.set(Some((item.clone(), source.unwrap_or_else(|| format!("{}/api/media/{}", media_base(), item.id))))), Err(e) => client_notice.set(format!("Não foi possível acessar o arquivo local: {e}")) } }
-                                    else if let Err(e) = std::process::Command::new("open").arg(format!("{}/api/media/{}", media_base(), item.id)).spawn() { client_notice.set(format!("Não foi possível abrir o arquivo: {e}")); }
+                                    else {
+                                        let target = media_path(&item).filter(|path| path.is_file()).map(|path| path.into_os_string()).unwrap_or_else(|| format!("{}/api/media/{}", media_base(), item.id).into());
+                                        if let Err(e) = std::process::Command::new("open").arg(target).spawn() { client_notice.set(format!("Não foi possível abrir o arquivo: {e}")); }
+                                    }
                                 } }, "▶  {item.title}" }
                                 if let Some(file) = media_path(&item).filter(|p| p.is_file()) {
                                     button { aria_label: "Remover download de {item.title}", onclick: move |_| {
