@@ -21,5 +21,6 @@ struct BjornDesktopApp: App {
 
     var body: some Scene {
         WindowGroup { ContentView().environmentObject(appDelegate) }
+            .windowLevel(.normal)
     }
 }
