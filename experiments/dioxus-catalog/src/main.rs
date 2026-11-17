@@ -1213,6 +1213,82 @@ fn local_file_url(path: &std::path::Path) -> Result<String, String> {
     Ok(format!("{root}/{name}"))
 }
 
+fn create_download_partial(
+    target: &std::path::Path,
+) -> Result<(std::path::PathBuf, std::fs::File), String> {
+    let id = uuid::Uuid::new_v4();
+    let creating = target.with_extension(format!("{id}.creating"));
+    let partial = target.with_extension(format!("{id}.pocpart"));
+    let result = (|| {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options.open(&creating).map_err(|e| e.to_string())?;
+        file.try_lock().map_err(|e| e.to_string())?;
+        std::fs::rename(&creating, &partial).map_err(|e| e.to_string())?;
+        Ok((partial, file))
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(creating);
+    }
+    result
+}
+
+fn cleanup_download_partials() -> Result<(), String> {
+    let directory = data_dir()
+        .ok_or("Pasta de dados indisponível")?
+        .join("downloads");
+    let entries = match std::fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.to_string()),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if !entry.file_type().map_err(|e| e.to_string())?.is_file() {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some((base, unique)) = name
+            .to_str()
+            .and_then(|s| s.strip_suffix(".pocpart"))
+            .and_then(|s| s.rsplit_once('.'))
+        else {
+            continue;
+        };
+        let Some((id, revision)) = base.split_once('-') else {
+            continue;
+        };
+        if id.is_empty()
+            || !id.bytes().all(|c| c.is_ascii_hexdigit())
+            || revision.is_empty()
+            || !revision.bytes().all(|c| c.is_ascii_digit() || c == b'-')
+            || uuid::Uuid::parse_str(unique).is_err()
+        {
+            continue;
+        }
+        let file = match std::fs::File::open(entry.path()) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.to_string()),
+        };
+        match file.try_lock() {
+            Ok(()) => match std::fs::remove_file(entry.path()) {
+                Ok(()) => (),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                Err(e) => return Err(e.to_string()),
+            },
+            Err(std::fs::TryLockError::WouldBlock) => (),
+            Err(std::fs::TryLockError::Error(e)) => return Err(e.to_string()),
+        }
+    }
+    Ok(())
+}
+
 #[derive(Clone)]
 struct Transfer {
     id: String,
@@ -1229,7 +1305,7 @@ async fn download(
     tokio::fs::create_dir_all(target.parent().ok_or("Diretório inválido")?)
         .await
         .map_err(|e| e.to_string())?;
-    let partial = target.with_extension("partial");
+    let mut partial = None;
     let result = async {
         let client = reqwest::Client::builder()
             .connect_timeout(std::time::Duration::from_secs(10))
@@ -1258,9 +1334,9 @@ async fn download(
             total,
         }));
         let mut last_update = std::time::Instant::now();
-        let mut file = tokio::fs::File::create(&partial)
-            .await
-            .map_err(|e| e.to_string())?;
+        let (path, file) = create_download_partial(&target)?;
+        partial = Some(path.clone());
+        let mut file = tokio::fs::File::from_std(file);
         let mut bytes = 0;
         while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
             if !download_sync::wanted(&registry.peek(), item) {
@@ -1288,14 +1364,16 @@ async fn download(
         if !download_sync::wanted(&registry.peek(), item) {
             return Err("Download cancelado.".into());
         }
-        tokio::fs::rename(&partial, &target)
+        tokio::fs::rename(&path, &target)
             .await
             .map_err(|e| e.to_string())?;
         Ok(())
     }
     .await;
     if result.is_err() {
-        let _ = tokio::fs::remove_file(partial).await;
+        if let Some(path) = partial {
+            let _ = tokio::fs::remove_file(path).await;
+        }
     }
     result
 }
@@ -1703,6 +1781,17 @@ fn App() -> Element {
     let mut reordering = use_signal(|| false);
     let mut notice = use_signal(String::new);
     let mut refresh = use_signal(|| 0u64);
+    use_future(move || async move {
+        match tokio::task::spawn_blocking(cleanup_download_partials).await {
+            Ok(Ok(())) => (),
+            Ok(Err(e)) => client_notice.set(format!(
+                "Não foi possível limpar downloads interrompidos: {e}"
+            )),
+            Err(e) => client_notice.set(format!(
+                "Não foi possível verificar downloads interrompidos: {e}"
+            )),
+        }
+    });
     use_future(move || async move {
         let daemon = match mdns_sd::ServiceDaemon::new() {
             Ok(value) => value,
