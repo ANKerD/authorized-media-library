@@ -790,6 +790,8 @@ struct PlaylistJob {
     state: String,
     error: String,
     #[serde(default)]
+    approved: u8,
+    #[serde(default)]
     items: Vec<PlaylistItem>,
 }
 #[derive(Clone, Deserialize)]
@@ -800,6 +802,8 @@ struct PlaylistItem {
     progress: f64,
     error: String,
     retryable: u8,
+    #[serde(default)]
+    approved: u8,
 }
 #[derive(Clone, Deserialize)]
 struct ImportJob {
@@ -2693,11 +2697,11 @@ fn App() -> Element {
                                 strong { if job.title.is_empty() { "Playlist" } else { "{job.title}" } }
                                 p { "Estado: {queue_state(&job.state)}" }
                                 if !job.error.is_empty() { p { class: "error", "{job.error}" } }
-                                if state.network_paused && ["listing", "failed"].contains(&job.state.as_str()) {
-                                    button { disabled: sending(), onclick: move |_| { let id = job.id; sending.set(true); spawn(async move {
-                                        notice.set(match queue_action(&format!("playlist-queue/{id}/inspect"), Some(serde_json::json!({"allow_metered": true}))).await { Ok(()) => "Consulta autorizada em rede limitada.".into(), Err(e) => e });
+                                if job.state == "failed" || (job.state == "listing" && state.network_paused && job.approved == 0) {
+                                    button { disabled: sending(), onclick: { let allow_metered = state.network_paused; move |_| { let id = job.id; sending.set(true); spawn(async move {
+                                        notice.set(match queue_action(&format!("playlist-queue/{id}/inspect"), Some(serde_json::json!({"allow_metered": allow_metered}))).await { Ok(()) => "Consulta solicitada.".into(), Err(e) => e });
                                         sending.set(false); refresh += 1;
-                                    }); }, "Consultar playlist em rede limitada" }
+                                    }); } }, if state.network_paused { "Consultar playlist em rede limitada" } else { "Tentar consulta novamente" } }
                                 }
                                 if job.state == "paused" {
                                     button { disabled: sending(), onclick: move |_| { let id = job.id; sending.set(true); spawn(async move {
@@ -2710,17 +2714,11 @@ fn App() -> Element {
                                         span { "{item.index}. {item.title} · {queue_state(&item.state)}" }
                                         if item.state == "downloading" { span { " · {item.progress:.0}%" } }
                                         if !item.error.is_empty() { p { class: "error", "{item.error}" } }
-                                        if item.retryable == 1 && ["queued", "failed"].contains(&item.state.as_str()) && (state.network_paused || job.state == "paused") {
-                                            button { disabled: sending(), onclick: move |_| { let id = job.id; let index = item.index; sending.set(true); spawn(async move {
-                                                notice.set(match queue_action(&format!("playlist-queue/{id}/{index}/download"), Some(serde_json::json!({"allow_metered": true}))).await { Ok(()) => "Download autorizado, inclusive em rede limitada.".into(), Err(e) => e });
+                                        if item.retryable == 1 && (item.state == "failed" || ((state.network_paused || job.state == "paused") && item.approved == 0 && ["queued", "downloading"].contains(&item.state.as_str()))) {
+                                            button { disabled: sending(), onclick: { let allow_metered = state.network_paused || job.state == "paused"; move |_| { let id = job.id; let index = item.index; sending.set(true); spawn(async move {
+                                                notice.set(match queue_action(&format!("playlist-queue/{id}/{index}/download"), Some(serde_json::json!({"allow_metered": allow_metered}))).await { Ok(()) => "Download solicitado.".into(), Err(e) => e });
                                                 sending.set(false); refresh += 1;
-                                            }); }, "Baixar este item, inclusive em rede limitada" }
-                                        }
-                                        if item.state == "failed" && item.retryable == 1 && !state.network_paused {
-                                            button { disabled: sending(), onclick: move |_| { let id = job.id; let index = item.index; sending.set(true); spawn(async move {
-                                                notice.set(match queue_action(&format!("playlist-queue/{id}/{index}/download"), Some(serde_json::json!({"allow_metered": false}))).await { Ok(()) => "Item reenfileirado.".into(), Err(e) => e });
-                                                sending.set(false); refresh += 1;
-                                            }); }, "Tentar novamente" }
+                                            }); } }, if state.network_paused { "Baixar agora em rede limitada" } else if job.state == "paused" { "Baixar agora" } else { "Tentar novamente" } }
                                         }
                                     }
                                 }
