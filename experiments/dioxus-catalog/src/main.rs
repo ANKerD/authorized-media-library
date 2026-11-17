@@ -1056,12 +1056,53 @@ impl Default for SubtitleDraft {
     }
 }
 
-fn save_subtitle_draft(value: &SubtitleDraft) -> Result<(), String> {
+type SubtitleDrafts = std::collections::BTreeMap<String, SubtitleDraft>;
+
+fn load_subtitle_drafts() -> Result<SubtitleDrafts, String> {
+    let path = data_dir()
+        .ok_or("Pasta de dados indisponível")?
+        .join("subtitle-drafts.json");
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(SubtitleDrafts::new()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn change_subtitle_draft(
+    mut drafts: Signal<Result<SubtitleDrafts, String>>,
+    key: &str,
+    value: Option<SubtitleDraft>,
+) -> Result<(), String> {
+    let mut next = drafts()?;
+    match value {
+        Some(value) => {
+            next.insert(key.to_owned(), value);
+        }
+        None => {
+            next.remove(key);
+        }
+    }
+    let path = data_dir()
+        .ok_or("Pasta de dados indisponível")?
+        .join("subtitle-drafts.json");
+    write_private(
+        &path,
+        &serde_json::to_vec(&next).map_err(|e| e.to_string())?,
+    )?;
+    drafts.set(Ok(next));
+    Ok(())
+}
+
+fn remove_legacy_subtitle_draft() -> Result<(), String> {
     let path = data_dir()
         .ok_or("Pasta de dados indisponível")?
         .join("subtitle-draft.json");
-    let bytes = serde_json::to_vec(value).map_err(|e| e.to_string())?;
-    write_private(&path, &bytes)
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
@@ -2018,11 +2059,11 @@ fn App() -> Element {
     let mut visual_language = use_signal(String::new);
     let mut visual_track = use_signal(|| None::<VisualTrack>);
     let mut visual_error = use_signal(String::new);
-    let mut subtitle_draft = use_signal(|| {
+    let subtitle_drafts = use_signal(load_subtitle_drafts);
+    let mut legacy_subtitle_draft = use_signal(|| {
         data_dir()
             .and_then(|p| std::fs::read(p.join("subtitle-draft.json")).ok())
             .and_then(|bytes| serde_json::from_slice::<SubtitleDraft>(&bytes).ok())
-            .unwrap_or_default()
     });
     let mut subtitle_status = use_signal(|| None::<(String, SubtitleStatus)>);
     let mut subtitle_error = use_signal(|| None::<(String, String)>);
@@ -2239,6 +2280,7 @@ fn App() -> Element {
             }) {
                 let epoch = subtitle_epoch();
                 let id = item.id.clone();
+                let key = format!("{}:{}", item.server_id, id);
                 let result = match media_base_for(&item.server_id) {
                     Ok(base) => {
                         fetch::<SubtitleStatus>(format!("{base}/api/media/{id}/subtitles")).await
@@ -2246,28 +2288,28 @@ fn App() -> Element {
                     Err(e) => Err(e),
                 };
                 if subtitle_epoch() == epoch
-                    && player()
-                        .as_ref()
-                        .is_some_and(|(current, _)| current.id == id)
+                    && player().as_ref().is_some_and(|(current, _)| {
+                        current.id == id && current.server_id == item.server_id
+                    })
                 {
                     match result {
                         Ok(value) => {
                             if value.state == "completed"
                                 && subtitle_status().is_some_and(|(previous_id, previous)| {
-                                    previous_id == id
+                                    previous_id == key
                                         && ["queued", "processing"]
                                             .contains(&previous.state.as_str())
                                 })
                             {
                                 refresh += 1;
                             }
-                            subtitle_status.set(Some((id, value)));
+                            subtitle_status.set(Some((key, value)));
                             subtitle_error.set(None);
                         }
                         Err(e) => {
                             subtitle_status.set(None);
                             subtitle_error.set(Some((
-                                id,
+                                key,
                                 format!("Não foi possível verificar o estado das legendas: {e}"),
                             )));
                         }
@@ -2788,6 +2830,13 @@ fn App() -> Element {
     let _ = downloads_version();
     let data = library().unwrap_or_default();
     let server_names = data.servers.clone();
+    let subtitle_key = player()
+        .map(|(item, _)| format!("{}:{}", item.server_id, item.id))
+        .unwrap_or_default();
+    let subtitle_draft = subtitle_drafts()
+        .ok()
+        .and_then(|drafts| drafts.get(&subtitle_key).cloned())
+        .unwrap_or_default();
     let pending_downloads: Vec<_> = if show_download_queue() {
         let desired = registry();
         let active = downloading();
@@ -3625,18 +3674,37 @@ fn App() -> Element {
                                 }
                                 details {
                                     summary { "Gerar legendas" }
-                                    p { "A geração usa a configuração atual do servidor da POC." }
+                                    p { "A geração usa a configuração atual do servidor da mídia." }
+                                    if let Err(e) = subtitle_drafts() { p { class: "error", "Não foi possível carregar os rascunhos: {e}" } }
+                                    if legacy_subtitle_draft().is_some() {
+                                        p { "Há um rascunho antigo sem vídeo identificado. Escolha se deseja usá-lo neste vídeo." }
+                                        button { disabled: !subtitle_drafts().as_ref().is_ok_and(|drafts| !drafts.contains_key(&subtitle_key)), onclick: { let key = subtitle_key.clone(); move |_| {
+                                            if let Some(value) = legacy_subtitle_draft() {
+                                                match change_subtitle_draft(subtitle_drafts, &key, Some(value)) {
+                                                    Ok(()) => match remove_legacy_subtitle_draft() {
+                                                        Ok(()) => legacy_subtitle_draft.set(None),
+                                                        Err(e) => client_notice.set(format!("Rascunho copiado, mas não foi possível remover o antigo: {e}")),
+                                                    },
+                                                    Err(e) => client_notice.set(format!("Não foi possível guardar o rascunho: {e}")),
+                                                }
+                                            }
+                                        } }, "Usar rascunho antigo neste vídeo" }
+                                        button { onclick: move |_| match remove_legacy_subtitle_draft() {
+                                            Ok(()) => legacy_subtitle_draft.set(None),
+                                            Err(e) => client_notice.set(format!("Não foi possível descartar o rascunho: {e}")),
+                                        }, "Descartar rascunho antigo" }
+                                    }
                                     label { "Idioma de destino"
-                                        input { value: "{subtitle_draft().target}", placeholder: "Ex.: pt ou espanhol", oninput: move |event| {
-                                            let mut value = subtitle_draft(); value.target = event.value(); subtitle_draft.set(value.clone());
-                                            if let Err(e) = save_subtitle_draft(&value) { client_notice.set(format!("Não foi possível guardar o rascunho: {e}")); }
-                                        } }
+                                        input { disabled: subtitle_drafts().is_err(), value: "{subtitle_draft.target}", placeholder: "Ex.: pt ou espanhol", oninput: { let key = subtitle_key.clone(); move |event| {
+                                            let mut value = subtitle_drafts().ok().and_then(|drafts| drafts.get(&key).cloned()).unwrap_or_default(); value.target = event.value();
+                                            if let Err(e) = change_subtitle_draft(subtitle_drafts, &key, Some(value)) { client_notice.set(format!("Não foi possível guardar o rascunho: {e}")); }
+                                        } } }
                                     }
                                     label { "Idioma do áudio"
-                                        select { value: "{subtitle_draft().source}", onchange: move |event| {
-                                            let mut value = subtitle_draft(); value.source = event.value(); subtitle_draft.set(value.clone());
-                                            if let Err(e) = save_subtitle_draft(&value) { client_notice.set(format!("Não foi possível guardar o rascunho: {e}")); }
-                                        },
+                                        select { disabled: subtitle_drafts().is_err(), value: "{subtitle_draft.source}", onchange: { let key = subtitle_key.clone(); move |event| {
+                                            let mut value = subtitle_drafts().ok().and_then(|drafts| drafts.get(&key).cloned()).unwrap_or_default(); value.source = event.value();
+                                            if let Err(e) = change_subtitle_draft(subtitle_drafts, &key, Some(value)) { client_notice.set(format!("Não foi possível guardar o rascunho: {e}")); }
+                                        } },
                                             option { value: "auto", "Detectar automaticamente" }
                                             option { value: "en", "Inglês" } option { value: "pt", "Português" }
                                             option { value: "fr", "Francês" } option { value: "de", "Alemão" }
@@ -3645,33 +3713,40 @@ fn App() -> Element {
                                         }
                                     }
                                     label { "Conteúdo"
-                                        select { value: "{subtitle_draft().mode}", onchange: move |event| {
-                                            let mut value = subtitle_draft(); value.mode = event.value(); subtitle_draft.set(value.clone());
-                                            if let Err(e) = save_subtitle_draft(&value) { client_notice.set(format!("Não foi possível guardar o rascunho: {e}")); }
-                                        },
+                                        select { disabled: subtitle_drafts().is_err(), value: "{subtitle_draft.mode}", onchange: { let key = subtitle_key.clone(); move |event| {
+                                            let mut value = subtitle_drafts().ok().and_then(|drafts| drafts.get(&key).cloned()).unwrap_or_default(); value.mode = event.value();
+                                            if let Err(e) = change_subtitle_draft(subtitle_drafts, &key, Some(value)) { client_notice.set(format!("Não foi possível guardar o rascunho: {e}")); }
+                                        } },
                                             option { value: "dialogue", "Diálogo" }
                                             option { value: "both", "Diálogo e texto na imagem" }
                                             option { value: "visual", "Texto na imagem" }
                                         }
                                     }
-                                    if let Some((_, job)) = subtitle_status().filter(|(id, _)| id == &item.id) {
+                                    if subtitle_drafts().as_ref().is_ok_and(|drafts| drafts.contains_key(&subtitle_key)) {
+                                        button { disabled: subtitle_sending(), onclick: { let key = subtitle_key.clone(); move |_| {
+                                            if let Err(e) = change_subtitle_draft(subtitle_drafts, &key, None) { client_notice.set(format!("Não foi possível descartar o rascunho: {e}")); }
+                                        } }, "Descartar rascunho deste vídeo" }
+                                    }
+                                    if let Some((_, job)) = subtitle_status().filter(|(key, _)| key == &subtitle_key) {
                                         p { "Estado: {queue_state(&job.state)}" }
                                         if !job.error.is_empty() { p { class: "error", "{job.error}" } }
-                                    } else if let Some((_, error)) = subtitle_error().filter(|(id, _)| id == &item.id) { p { class: "error", "{error}" } }
+                                    } else if let Some((_, error)) = subtitle_error().filter(|(key, _)| key == &subtitle_key) { p { class: "error", "{error}" } }
                                     else { p { "Verificando estado das legendas…" } }
-                                    if let Some((_, message)) = subtitle_message().filter(|(id, _)| id == &item.id) { p { "{message}" } }
-                                    button { disabled: subtitle_sending() || progress_path(&item).is_none() || subtitle_draft().target.trim().chars().count() < 2 || subtitle_draft().target.trim().chars().count() > 80 || !subtitle_status().is_some_and(|(id, job)| id == item.id && !["queued", "processing"].contains(&job.state.as_str())),
-                                        onclick: { let id = item.id.clone(); let owner = item.server_id.clone(); move |_| { let id = id.clone(); let owner = owner.clone(); let original = subtitle_draft(); let mut value = original.clone(); value.target = value.target.trim().to_owned(); subtitle_sending.set(true); subtitle_epoch += 1; subtitle_message.set(None);
+                                    if let Some((_, message)) = subtitle_message().filter(|(key, _)| key == &subtitle_key) { p { "{message}" } }
+                                    button { disabled: subtitle_sending() || subtitle_drafts().is_err() || progress_path(&item).is_none() || subtitle_draft.target.trim().chars().count() < 2 || subtitle_draft.target.trim().chars().count() > 80 || !subtitle_status().is_some_and(|(key, job)| key == subtitle_key && !["queued", "processing"].contains(&job.state.as_str())),
+                                        onclick: { let id = item.id.clone(); let owner = item.server_id.clone(); let key = subtitle_key.clone(); move |_| { let id = id.clone(); let owner = owner.clone(); let key = key.clone(); let original = subtitle_drafts().ok().and_then(|drafts| drafts.get(&key).cloned()).unwrap_or_default(); let mut value = original.clone(); value.target = value.target.trim().to_owned(); subtitle_sending.set(true); subtitle_epoch += 1; subtitle_message.set(None);
                                             spawn(async move {
                                                 let result = match media_base_for(&owner) { Ok(base) => reqwest::Client::new().post(format!("{base}/api/media/{id}/subtitles")).json(&value).timeout(std::time::Duration::from_secs(30)).send().await.map_err(|e| e.to_string()), Err(e) => Err(e) };
                                                 match result {
                                                     Ok(response) if response.status() == reqwest::StatusCode::ACCEPTED => {
-                                                        subtitle_message.set(Some((id.clone(), "Solicitação enviada ao servidor.".into())));
-                                                        subtitle_status.set(Some((id.clone(), SubtitleStatus { state: "queued".into(), error: String::new() })));
-                                                        if subtitle_draft() == original { subtitle_draft.set(SubtitleDraft::default()); if let Some(dir) = data_dir() { let _ = std::fs::remove_file(dir.join("subtitle-draft.json")); } }
+                                                        subtitle_message.set(Some((key.clone(), "Solicitação enviada ao servidor.".into())));
+                                                        subtitle_status.set(Some((key.clone(), SubtitleStatus { state: "queued".into(), error: String::new() })));
+                                                        if subtitle_drafts().as_ref().is_ok_and(|drafts| drafts.get(&key) == Some(&original)) {
+                                                            if let Err(e) = change_subtitle_draft(subtitle_drafts, &key, None) { client_notice.set(format!("Solicitação enviada, mas não foi possível limpar o rascunho: {e}")); }
+                                                        }
                                                     }
-                                                    Ok(response) => { let code = response.status(); let detail = response.json::<serde_json::Value>().await.ok().and_then(|v| v.get("detail").and_then(|v| v.as_str()).map(str::to_owned)); subtitle_message.set(Some((id, detail.unwrap_or_else(|| format!("Servidor recusou o pedido: {code}"))))); }
-                                                    Err(e) => subtitle_message.set(Some((id, format!("Não foi possível confirmar a solicitação: {e}")))),
+                                                    Ok(response) => { let code = response.status(); let detail = response.json::<serde_json::Value>().await.ok().and_then(|v| v.get("detail").and_then(|v| v.as_str()).map(str::to_owned)); subtitle_message.set(Some((key, detail.unwrap_or_else(|| format!("Servidor recusou o pedido: {code}"))))); }
+                                                    Err(e) => subtitle_message.set(Some((key, format!("Não foi possível confirmar a solicitação: {e}")))),
                                                 }
                                                 subtitle_sending.set(false);
                                             });
