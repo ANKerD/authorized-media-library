@@ -15,3 +15,5 @@ button.active { color: white; background: #345c93; }
 .entry { display: block; width: 100%; min-height: 52px; text-align: left; background: white; border-radius: 0; border-bottom: 1px solid #eee; }
 .entry:hover { background: #f3f3f3; }
 .player { margin: 16px 0; } video { display: block; width: min(100%, 800px); max-height: 55vh; background: black; } audio { display: block; width: min(100%, 800px); }
+.media-row { display: flex; align-items: center; border-bottom: 1px solid #eee; }
+.media-row .entry { flex: 1; width: auto; border: 0; }
