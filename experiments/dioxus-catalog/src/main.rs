@@ -600,17 +600,16 @@ fn search_key(value: &str) -> String {
         .collect()
 }
 
-fn media_kind<'a>(item: &Media, folders: &'a [Folder]) -> &'a str {
-    let mut parent = item.folder_id.as_ref();
+fn media_kind<'a>(item: &Media, folders: &'a std::collections::HashMap<&str, &Folder>) -> &'a str {
+    let mut parent = item.folder_id.as_deref();
     for _ in 0..folders.len() {
-        let Some(folder) = parent.and_then(|id| folders.iter().find(|folder| &folder.id == id))
-        else {
+        let Some(folder) = parent.and_then(|id| folders.get(id)) else {
             break;
         };
         if let Some(kind) = folder.media_kind.as_deref() {
             return kind;
         }
-        parent = folder.parent_id.as_ref();
+        parent = folder.parent_id.as_deref();
     }
     if item.content_type.starts_with("video/") {
         "video"
@@ -2121,7 +2120,12 @@ fn App() -> Element {
             return Vec::new();
         };
         let data = library().unwrap_or_default();
-        let kind = media_kind(&current, &data.folders);
+        let folders = data
+            .folders
+            .iter()
+            .map(|folder| (folder.id.as_str(), folder))
+            .collect();
+        let kind = media_kind(&current, &folders);
         data.media
             .iter()
             .filter(|item| {
@@ -2135,7 +2139,7 @@ fn App() -> Element {
                 };
                 (effective.content_type.starts_with("audio/")
                     || effective.content_type.starts_with("video/"))
-                    && media_kind(effective, &data.folders) == kind
+                    && media_kind(effective, &folders) == kind
                     && (item
                         .processing_state
                         .as_deref()
@@ -2159,20 +2163,39 @@ fn App() -> Element {
     let query = search_key(search().trim());
     let current_folder = folder();
     let selected_filter = filter();
-    let mut downloaded_folders = std::collections::HashSet::new();
-    if selected_filter == "Downloads" {
+    let mut matching_folders = std::collections::HashSet::new();
+    let mut matching_media = std::collections::HashSet::new();
+    if selected_filter != "Todos" {
         let by_id: std::collections::HashMap<_, _> = data
             .folders
             .iter()
             .map(|folder| (folder.id.as_str(), folder))
             .collect();
-        for item in data.media.iter().filter(|item| local_media(item).is_some()) {
+        for item in &data.media {
+            let effective = if item.local_copy.is_some() {
+                local_media(item).unwrap_or(item)
+            } else {
+                item
+            };
+            let audio = effective.content_type.starts_with("audio/");
+            let matches = match selected_filter {
+                "Vídeos" => effective.content_type.starts_with("video/"),
+                "Áudios" => audio,
+                "Músicas" => audio && media_kind(effective, &by_id) == "music",
+                "Podcasts" => audio && media_kind(effective, &by_id) == "podcast",
+                "Downloads" => local_media(item).is_some(),
+                _ => false,
+            };
+            if !matches {
+                continue;
+            }
+            matching_media.insert(item.id.as_str());
             let mut parent = item.folder_id.as_deref();
             for _ in 0..data.folders.len() {
                 let Some(folder) = parent.and_then(|id| by_id.get(id)) else {
                     break;
                 };
-                if !downloaded_folders.insert(folder.id.as_str()) {
+                if !matching_folders.insert(folder.id.as_str()) {
                     break;
                 }
                 parent = folder.parent_id.as_deref();
@@ -2183,7 +2206,7 @@ fn App() -> Element {
         .folders
         .iter()
         .filter(|f| {
-            if selected_filter == "Downloads" && !downloaded_folders.contains(f.id.as_str()) {
+            if selected_filter != "Todos" && !matching_folders.contains(f.id.as_str()) {
                 return false;
             }
             if query.is_empty() {
@@ -2198,19 +2221,11 @@ fn App() -> Element {
         .media
         .iter()
         .filter(|m| {
-            let effective = if m.local_copy.is_some() {
-                local_media(m).unwrap_or(m)
-            } else {
-                m
-            };
             (if query.is_empty() {
                 m.folder_id == current_folder
             } else {
                 m.search_title.contains(&query) || m.search_sort_key.contains(&query)
-            }) && (selected_filter == "Todos"
-                || (selected_filter == "Vídeos" && effective.content_type.starts_with("video/"))
-                || (selected_filter == "Áudios" && effective.content_type.starts_with("audio/"))
-                || (selected_filter == "Downloads" && local_media(m).is_some()))
+            }) && (selected_filter == "Todos" || matching_media.contains(m.id.as_str()))
         })
         .cloned()
         .collect();
@@ -2578,7 +2593,7 @@ fn App() -> Element {
                     if let Err(e) = registry() { p { class: "error", "Não foi possível carregar o registro de downloads: {e}" } }
                     else if download_sync::has_pending(&registry()) { p { "Alterações de downloads aguardam sincronização." } }
                     input { r#type: "search", placeholder: "Buscar na biblioteca", value: "{search}", oninput: move |event| { search.set(event.value()); visible_items.set(30); } }
-                    div { class: "filters", for choice in ["Todos", "Vídeos", "Áudios", "Downloads"] { button { class: if filter() == choice { "active" } else { "" }, onclick: move |_| { filter.set(choice); visible_items.set(30); }, "{choice}" } } }
+                    div { class: "filters", for choice in ["Todos", "Vídeos", "Áudios", "Músicas", "Podcasts", "Downloads"] { button { class: if filter() == choice { "active" } else { "" }, onclick: move |_| { filter.set(choice); visible_items.set(30); }, "{choice}" } } }
                     if !path().is_empty() { div { class: "breadcrumbs",
                         button { onclick: move |_| { folder.set(None); path.write().clear(); visible_items.set(30); }, "Biblioteca" }
                         for (index, (id, name)) in path().into_iter().enumerate() { button { onclick: move |_| { folder.set(Some(id.clone())); path.write().truncate(index + 1); visible_items.set(30); }, "{name}" } }
