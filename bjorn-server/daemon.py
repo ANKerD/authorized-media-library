@@ -943,6 +943,13 @@ class BjornDaemon:
                         if state == "ready": media_processing(root, target, "ready")
                     db.execute("BEGIN IMMEDIATE")
                     db.executemany("UPDATE subtitle_jobs SET path=? WHERE path=?", [(new, old) for old, new in updates])
+                    prefix = str(source_relative) + "/"
+                    identities = db.execute("SELECT server,path FROM media_identity WHERE path=? OR (? AND substr(path,1,?)=?)", (str(source_relative), is_folder, len(prefix), prefix)).fetchall()
+                    for server, path in identities:
+                        old = Path(path)
+                        new = str(target_relative / old.relative_to(source_relative)) if is_folder else str(target_relative)
+                        db.execute("DELETE FROM media_identity WHERE server=? AND path=?", (server, new))
+                        db.execute("UPDATE media_identity SET path=? WHERE server=? AND path=?", (new, server, path))
             except Exception:
                 if moved:
                     for old, new in reversed(moved_visual): shutil.move(str(new), str(old))
