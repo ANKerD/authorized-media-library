@@ -57,3 +57,5 @@ No iOS, [SharedImports.swift](../../ios/Bjorn%20Client/Bjorn%20Client/SharedImpo
 [AirPlayFileServer.swift](../../ios/Bjorn%20Client/Bjorn%20Client/AirPlayFileServer.swift) serve arquivos locais por FlyingFox. [AirPlaySpeedAsset.swift](../../ios/Bjorn%20Client/Bjorn%20Client/AirPlaySpeedAsset.swift) gera HLS retimado sob demanda com AVFoundation. A TV precisa alcançar o aparelho pela LAN. A seleção de rede pressupõe IPv4 em `en0`; o overlay HTML não acompanha AirPlay.
 
 As sessões background não garantem, por si só, retomada em toda situação de encerramento pelo sistema. O funcionamento físico e a recuperação precisam ser verificados no dispositivo. Veja o [guia iOS](../../ios/README.md).
+
+O player oferece AirPlay e uma busca separada de TVs DLNA pelo servidor da mídia. A TV recebe o arquivo do servidor; o download no iPhone não é usado nesse caminho. A tela oferece comandos de reprodução, pausa e parada, e tenta retomar na posição do player. O controle de progresso, velocidade e seleção de trilhas do player local não controla a TV DLNA. No teste com a Samsung UN49MU6100, imagem, som e parada funcionaram; a TV recusou pausa pelo UPnP.

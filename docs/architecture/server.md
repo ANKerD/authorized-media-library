@@ -75,3 +75,5 @@ O LaunchAgent depende da sessão do usuário. Importações compartilhadas, fila
 O anúncio Bonjour é atualizado quando mudam os endereços do servidor. O monitor nativo sinaliza conexões caras, restritas ou indisponíveis. Sem sinal recente, o daemon macOS bloqueia transferências por precaução. A política depende da classificação do macOS. Conexões de rede local diretamente conectadas continuam disponíveis, inclusive no hotspot; conexões roteadas ou por VPN permanecem bloqueadas. Não há coleta geral de todos os caches e originais.
 
 Guias operacionais: [README principal](../../README.md), [acesso por Tailscale](../../bjorn-server/TAILSCALE.md) e [legendas](subtitles.md).
+
+A descoberta de TVs DLNA usa SSDP no servidor e os comandos UPnP AVTransport para enviar o arquivo HTTP da biblioteca. O servidor precisa estar na mesma rede da TV; comandos só aceitam dispositivos encontrados na busca e mídias do catálogo. O receptor pode pedir autorização e determina os formatos aceitos. A API não confirma imagem ou som apenas pelo aceite do comando.

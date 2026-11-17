@@ -24,6 +24,10 @@ from typing import Optional
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, FiniteFloat
+from async_upnp_client.aiohttp import AiohttpRequester
+from async_upnp_client.client_factory import UpnpFactory
+from async_upnp_client.profiles.dlna import DmrDevice
+from async_upnp_client.search import async_search
 from zeroconf import ServiceInfo
 from zeroconf.asyncio import AsyncZeroconf
 
@@ -301,6 +305,7 @@ def create_app(settings: Settings) -> FastAPI:
     with sync_database(settings.root): pass
     node_id = settings.server_id or sha256(str(settings.root).encode()).hexdigest()
     airplay_tasks = {}
+    tv_devices = {}
 
     def owner(owner_id):
         if owner_id != node_id: raise HTTPException(403, "owner does not match this server")
@@ -734,6 +739,65 @@ def create_app(settings: Settings) -> FastAPI:
                 for previous in cache.glob(f'{media_id}-*.jpg'):
                     if previous != target and not previous.is_symlink(): previous.unlink(missing_ok=True)
         return FileResponse(target, media_type='image/jpeg', headers={'Cache-Control': 'public, max-age=86400'})
+
+    @app.get("/api/tv")
+    async def discover_tvs():
+        locations = set()
+        async def found(headers):
+            if location := headers.get("location"): locations.add(location)
+        await async_search(found, timeout=3, search_target="urn:schemas-upnp-org:device:MediaRenderer:1")
+        factory = UpnpFactory(AiohttpRequester(), non_strict=True)
+        async def load(location):
+            try:
+                device = await factory.async_create_device(location)
+                if device.service("urn:schemas-upnp-org:service:AVTransport:1"):
+                    return device
+            except Exception: return None
+        devices = await asyncio.gather(*(load(location) for location in locations))
+        tv_devices.clear()
+        for device in devices:
+            if device: tv_devices[device.udn] = DmrDevice(device, None)
+        return [{"id": key, "name": device.profile_device.name} for key, device in tv_devices.items()]
+
+    class TVCommand(BaseModel):
+        device_id: str
+        action: str
+        media_id: str | None = None
+        position: float = Field(default=0, ge=0, allow_inf_nan=False)
+
+    @app.post("/api/tv")
+    async def control_tv(command: TVCommand):
+        device = tv_devices.get(command.device_id)
+        if not device: raise HTTPException(404, "TV não encontrada. Busque novamente.")
+        try:
+            if command.action == "start":
+                items, _ = await asyncio.to_thread(catalog)
+                item = next((item for item in items if item["id"] == command.media_id and not item["hidden"]), None)
+                base = airplay_base()
+                if not item or not base: raise HTTPException(404, "Mídia ou endereço local não encontrado.")
+                if item["processing_state"] != "ready": raise HTTPException(409, "A mídia ainda está em processamento.")
+                url = f"{base}/api/media/{item['id']}"
+                metadata = await device.construct_play_media_metadata(url, item["title"], override_mime_type=item["content_type"], override_dlna_features="*")
+                await device.async_set_transport_uri(url, item["title"], metadata)
+                try: await device.async_play()
+                except Exception: pass  # Some TVs start when the URI is set and reject a second Play.
+                service = device.profile_device.service("urn:schemas-upnp-org:service:AVTransport:1")
+                for _ in range(20):
+                    state = await service.action("GetTransportInfo").async_call(InstanceID=0)
+                    if state.get("CurrentTransportState") == "PLAYING": break
+                    await asyncio.sleep(1)
+                else: raise HTTPException(504, "A TV recebeu o pedido, mas ainda não confirmou a reprodução. Verifique se há uma solicitação na TV.")
+                if command.position >= 1:
+                    from datetime import timedelta
+                    try: await device.async_seek_rel_time(timedelta(seconds=command.position))
+                    except Exception: pass
+            elif command.action == "play": await device.async_play()
+            elif command.action == "pause": await device.async_pause()
+            elif command.action == "stop": await device.async_stop()
+            else: raise HTTPException(400, "Comando desconhecido.")
+        except HTTPException: raise
+        except Exception as error: raise HTTPException(502, "A TV não confirmou o comando. Tente novamente ou use o controle da TV.") from error
+        return {"ok": True}
 
     @app.api_route("/api/media/{media_id}", methods=["GET", "HEAD"])
     def media(media_id: str):

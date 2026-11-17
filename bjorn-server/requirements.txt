@@ -4,3 +4,4 @@ yt-dlp[default]==2026.10.26
 zeroconf==0.148.0
 watchfiles==1.1.1
 Send2Trash==2.1.0
+async-upnp-client==0.45.0

@@ -466,6 +466,28 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
     func playbackURL(for item: MediaItem) -> URL? { localURL(for: item) ?? (try? streamingURL(for: item)) }
 
+    struct NetworkTV: Decodable, Identifiable { let id: String; let name: String }
+
+    func networkTVs(for item: MediaItem) async throws -> [NetworkTV] {
+        guard let url = endpointURL("/api/tv", serverID: item.server_id) else { throw URLError(.notConnectedToInternet) }
+        let (data, response) = try await URLSession.shared.data(from: url)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        return try JSONDecoder().decode([NetworkTV].self, from: data)
+    }
+
+    func commandTV(_ action: String, device: String, item: MediaItem, position: Double = 0) async throws {
+        guard let url = endpointURL("/api/tv", serverID: item.server_id) else { throw URLError(.notConnectedToInternet) }
+        var request = URLRequest(url: url, timeoutInterval: 30)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["device_id": device, "action": action, "media_id": item.id, "position": position])
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            let detail = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["detail"] as? String
+            throw NSError(domain: "Bjorn", code: 1, userInfo: [NSLocalizedDescriptionKey: detail ?? "A TV não confirmou o comando."])
+        }
+    }
+
     func requestSubtitles(for item: MediaItem, target: String, source: String, mode: String) async throws {
         guard let url = endpointURL("/api/media/\(item.id)/subtitles", serverID: item.server_id) else { throw URLError(.notConnectedToInternet) }
         var request = URLRequest(url: url, timeoutInterval: 30)

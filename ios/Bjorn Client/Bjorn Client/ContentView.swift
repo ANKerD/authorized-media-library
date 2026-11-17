@@ -298,6 +298,8 @@ struct ContentView: View {
     @State private var externalPlaybackObserver: NSKeyValueObservation?
     @State private var preparingAirPlay = false
     @State private var airPlayFileServer = AirPlayFileServer()
+    @State private var showsNetworkTV = false
+    @State private var selectedNetworkTV: MediaCache.NetworkTV?
     @State private var airPlayRouteActive = false
     @State private var resetPlaybackAfterAirPlay = false
     @State private var playbackError: String?
@@ -412,6 +414,10 @@ struct ContentView: View {
             Button("Ativar") { syncOnCellular = true }
             Button("Cancelar", role: .cancel) { }
         } message: { Text("Isso pode consumir uma quantidade significativa do seu plano de dados.") }
+        .onChange(of: playingItem?.id) { _, _ in selectedNetworkTV = nil }
+        .sheet(isPresented: $showsNetworkTV) {
+            if let item = playingItem, let player { NetworkTVView(cache: cache, item: item, player: player, selected: $selectedNetworkTV) }
+        }
         .sheet(isPresented: $showsQuotaPicker) { quotaPicker }
         .sheet(isPresented: $showsDownloadQueue) { downloadQueue }
         .alert("Não foi possível reproduzir", isPresented: Binding(get: { playbackError != nil }, set: { if !$0 { playbackError = nil } })) {
@@ -1310,9 +1316,15 @@ struct ContentView: View {
 
     private func airPlayButton(_ player: AVPlayer) -> some View {
         let video = playingItem?.content_type.hasPrefix("video/") == true
-        return AirPlayPicker(player: player, video: video, prepare: { prepareAirPlay(player) })
-            .frame(width: 44, height: 44)
-            .accessibilityLabel(video ? "Transmitir vídeo para a TV" : "Transmitir áudio")
+        return HStack(spacing: 0) {
+            AirPlayPicker(player: player, video: video, prepare: { prepareAirPlay(player) })
+                .frame(width: 44, height: 44)
+                .accessibilityLabel("AirPlay")
+            Button { showsNetworkTV = true } label: {
+                Image(systemName: "tv").frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Reproduzir em uma TV da rede")
+        }
     }
 
     private func prepareAirPlay(_ player: AVPlayer) {
@@ -2621,5 +2633,64 @@ struct ContentView: View {
         if duration.isFinite, duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
         if elapsed.isFinite, elapsed >= 0 { info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+}
+
+private struct NetworkTVView: View {
+    @ObservedObject var cache: MediaCache
+    let item: MediaItem
+    let player: AVPlayer
+    @Environment(\.dismiss) private var dismiss
+    @State private var devices: [MediaCache.NetworkTV] = []
+    @Binding var selected: MediaCache.NetworkTV?
+    @State private var loading = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if loading { ProgressView("Buscando TVs na rede") }
+                if !loading && devices.isEmpty && error == nil { Text("Nenhuma TV encontrada. Verifique a rede e tente novamente.").foregroundStyle(.secondary) }
+                ForEach(devices) { device in
+                    Button(device.name) { send("start", to: device) }.disabled(loading)
+                }
+                if let selected {
+                    Section("Comandos para \(selected.name)") {
+                        Button("Reproduzir") { send("play", to: selected) }
+                        Button("Pausar") { send("pause", to: selected) }
+                        Button("Parar") { send("stop", to: selected) }
+                    }.disabled(loading)
+                }
+                if let error { Text(error).foregroundStyle(.secondary) }
+            }
+            .navigationTitle("TVs na rede")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) { Button("Buscar") { search() }.disabled(loading) }
+            }
+            .task { search() }
+        }
+    }
+
+    private func search() {
+        loading = true; error = nil
+        Task {
+            do { devices = try await cache.networkTVs(for: item) }
+            catch { self.error = "Não foi possível buscar TVs: \(error.localizedDescription)" }
+            loading = false
+        }
+    }
+
+    private func send(_ action: String, to device: MediaCache.NetworkTV) {
+        loading = true; error = nil
+        Task {
+            do {
+                let current = player.currentTime().seconds
+                try await cache.commandTV(action, device: device.id, item: item, position: action == "start" && current.isFinite ? max(0, current) : 0)
+                if action == "start" { selected = device; player.pause() }
+                if action == "stop" { selected = nil }
+            } catch { self.error = error.localizedDescription }
+            loading = false
+        }
     }
 }
