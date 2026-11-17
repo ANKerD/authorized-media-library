@@ -15,6 +15,39 @@ fn media_base() -> String {
         .trim_end_matches('/')
         .into()
 }
+fn media_bases() -> Vec<String> {
+    let mut bases = vec![media_base()];
+    if let Ok(extra) = std::env::var("BJORN_POC_MEDIA_SERVERS") {
+        for base in extra
+            .split(',')
+            .map(str::trim)
+            .filter(|base| !base.is_empty())
+        {
+            let base = base.trim_end_matches('/').to_owned();
+            if !bases.contains(&base) {
+                bases.push(base);
+            }
+        }
+    }
+    bases
+}
+
+fn routes() -> &'static std::sync::RwLock<std::collections::BTreeMap<String, String>> {
+    static ROUTES: std::sync::OnceLock<
+        std::sync::RwLock<std::collections::BTreeMap<String, String>>,
+    > = std::sync::OnceLock::new();
+    ROUTES.get_or_init(Default::default)
+}
+
+fn media_base_for(owner: &str) -> Result<String, String> {
+    routes()
+        .read()
+        .map_err(|e| e.to_string())?
+        .get(owner)
+        .cloned()
+        .ok_or_else(|| "Servidor da mídia ainda não identificado.".into())
+}
+
 fn admin_base() -> String {
     std::env::var("BJORN_POC_ADMIN")
         .unwrap_or_else(|_| "http://127.0.0.1:18082".into())
@@ -29,6 +62,78 @@ struct Library {
     folders: Vec<Folder>,
     media: Vec<Media>,
 }
+fn cached_catalogs() -> std::collections::BTreeMap<String, Library> {
+    let mut cached = data_dir()
+        .and_then(|dir| std::fs::read(dir.join("server-catalogs.json")).ok())
+        .and_then(|bytes| {
+            serde_json::from_slice::<std::collections::BTreeMap<String, Library>>(&bytes).ok()
+        })
+        .unwrap_or_default();
+    if cached.is_empty() {
+        if let Some(mut old) = data_dir()
+            .and_then(|dir| std::fs::read(dir.join("library.json")).ok())
+            .and_then(|bytes| serde_json::from_slice::<Library>(&bytes).ok())
+        {
+            if old.server_id.is_empty() {
+                old.server_id = old
+                    .media
+                    .first()
+                    .map(|item| item.server_id.clone())
+                    .unwrap_or_default();
+            }
+            if !old.server_id.is_empty()
+                && old.media.iter().all(|item| item.server_id == old.server_id)
+            {
+                cached.insert(media_base(), old);
+            }
+        }
+    }
+    cached
+}
+
+fn combine_catalogs(
+    cached: &std::collections::BTreeMap<String, Library>,
+    preferred: &[String],
+) -> Library {
+    let mut combined = Library::default();
+    let mut new_routes = std::collections::BTreeMap::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut bases = preferred.to_vec();
+    for base in media_bases() {
+        if !bases.contains(&base) {
+            bases.push(base);
+        }
+    }
+    bases.extend(
+        cached
+            .keys()
+            .filter(|base| base.starts_with("offline:"))
+            .cloned(),
+    );
+    for base in bases {
+        if let Some(data) = cached.get(&base) {
+            if data.server_id.is_empty()
+                || data
+                    .media
+                    .iter()
+                    .any(|item| item.server_id != data.server_id)
+                || !seen.insert(data.server_id.clone())
+            {
+                continue;
+            }
+            if preferred.contains(&base) {
+                new_routes.insert(data.server_id.clone(), base);
+            }
+            combined.folders.extend(data.folders.clone());
+            combined.media.extend(data.media.clone());
+        }
+    }
+    if let Ok(mut current) = routes().write() {
+        *current = new_routes;
+    }
+    combined
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 struct Folder {
     id: String,
@@ -360,7 +465,7 @@ async fn load_visual(
         let mut response = reqwest::Client::new()
             .get(format!(
                 "{}/api/media/{}/visual-subtitles/{language}",
-                media_base(),
+                media_base_for(&item.server_id)?,
                 item.id
             ))
             .timeout(std::time::Duration::from_secs(15))
@@ -604,7 +709,11 @@ async fn download(
             .build()
             .map_err(|e| e.to_string())?;
         let mut response = client
-            .get(format!("{}/api/media/{}", media_base(), item.id))
+            .get(format!(
+                "{}/api/media/{}",
+                media_base_for(&item.server_id)?,
+                item.id
+            ))
             .send()
             .await
             .map_err(|e| e.to_string())?
@@ -736,8 +845,11 @@ async fn resume(item: &Media) -> f64 {
     if local.as_ref().is_some_and(|v| v.pending) {
         return local.unwrap().seconds;
     }
+    let Ok(base) = media_base_for(&item.server_id) else {
+        return local.map_or(0.0, |v| v.seconds);
+    };
     let response = reqwest::Client::new()
-        .get(format!("{}/api/media/{}/progress", media_base(), item.id))
+        .get(format!("{}/api/media/{}/progress", base, item.id))
         .query(&[("owner_id", &item.server_id)])
         .timeout(std::time::Duration::from_secs(2))
         .send()
@@ -813,7 +925,14 @@ fn start_playback(
     progress_version: Signal<u64>,
 ) {
     let source = match offline_url(&item) {
-        Ok(source) => source.unwrap_or_else(|| format!("{}/api/media/{}", media_base(), item.id)),
+        Ok(Some(source)) => source,
+        Ok(None) => match media_base_for(&item.server_id) {
+            Ok(base) => format!("{base}/api/media/{}", item.id),
+            Err(e) => {
+                notice.set(e);
+                return;
+            }
+        },
         Err(e) => {
             notice.set(format!("Não foi possível acessar o arquivo local: {e}"));
             return;
@@ -886,8 +1005,11 @@ async fn flush_progress(items: Vec<Media>, mut syncing: Signal<bool>, mut notice
             let Some(saved) = read_progress(&item).filter(|p| p.pending) else {
                 break;
             };
+            let Ok(base) = media_base_for(&item.server_id) else {
+                break;
+            };
             let result = reqwest::Client::new()
-                .put(format!("{}/api/media/{}/progress", media_base(), item.id))
+                .put(format!("{}/api/media/{}/progress", base, item.id))
                 .json(&serde_json::json!({"owner_id": item.server_id, "seconds": saved.seconds}))
                 .timeout(std::time::Duration::from_secs(3))
                 .send()
@@ -929,11 +1051,7 @@ fn main() {
 
 #[component]
 fn App() -> Element {
-    let mut library = use_signal(|| {
-        data_dir()
-            .and_then(|p| std::fs::read(p.join("library.json")).ok())
-            .and_then(|bytes| serde_json::from_slice::<Library>(&bytes).ok())
-    });
+    let mut library = use_signal(|| Some(combine_catalogs(&cached_catalogs(), &[])));
     let mut status = use_signal(|| None::<Status>);
     let mut error = use_signal(String::new);
     let mut admin_error = use_signal(String::new);
@@ -1044,9 +1162,12 @@ fn App() -> Element {
             }) {
                 let epoch = subtitle_epoch();
                 let id = item.id.clone();
-                let result =
-                    fetch::<SubtitleStatus>(format!("{}/api/media/{id}/subtitles", media_base()))
-                        .await;
+                let result = match media_base_for(&item.server_id) {
+                    Ok(base) => {
+                        fetch::<SubtitleStatus>(format!("{base}/api/media/{id}/subtitles")).await
+                    }
+                    Err(e) => Err(e),
+                };
                 if subtitle_epoch() == epoch
                     && player()
                         .as_ref()
@@ -1160,28 +1281,65 @@ fn App() -> Element {
         let _ = refresh();
         let selected_path = server_path();
         async move {
-            match fetch::<Library>(format!("{}/api/library", media_base())).await.and_then(|data| {
-                if data.server_id.is_empty() || data.media.iter().any(|item| item.server_id != data.server_id) {
-                    Err("O catálogo não identifica consistentemente seu servidor.".into())
-                } else { Ok(data) }
-            }) {
-            Ok(data) => {
-                let cached = data_dir().ok_or("Pasta de dados indisponível".to_owned())
-                    .and_then(|dir| serde_json::to_vec(&data).map_err(|e| e.to_string()).and_then(|bytes| write_private(&dir.join("library.json"), &bytes)));
-                if let Err(e) = cached { client_notice.set(format!("Não foi possível atualizar a biblioteca offline: {e}")); }
-                if let Some((mut current, source)) = player() {
-                    if let Some(updated) = data.media.iter().find(|item| item.id == current.id) {
-                        if updated.visual_languages != current.visual_languages {
-                            current.visual_languages = updated.visual_languages.clone();
-                            player.set(Some((current, source)));
+            let mut cached = cached_catalogs();
+            let mut failures = Vec::new();
+            let mut reachable = Vec::new();
+            for base in media_bases() {
+                match fetch::<Library>(format!("{base}/api/library"))
+                    .await
+                    .and_then(|data| {
+                        if data.server_id.is_empty()
+                            || data
+                                .media
+                                .iter()
+                                .any(|item| item.server_id != data.server_id)
+                        {
+                            Err("O catálogo não identifica consistentemente seu servidor.".into())
+                        } else {
+                            Ok(data)
                         }
+                    }) {
+                    Ok(data) => {
+                        reachable.push(base.clone());
+                        if let Some(previous) = cached
+                            .get(&base)
+                            .filter(|previous| previous.server_id != data.server_id)
+                            .cloned()
+                        {
+                            cached.insert(format!("offline:{}", previous.server_id), previous);
+                        }
+                        cached.insert(base, data);
+                    }
+                    Err(e) => failures.push(format!("{base}: {e}")),
+                }
+            }
+            let data = combine_catalogs(&cached, &reachable);
+            let saved = data_dir()
+                .ok_or("Pasta de dados indisponível".to_owned())
+                .and_then(|dir| {
+                    serde_json::to_vec(&cached)
+                        .map_err(|e| e.to_string())
+                        .and_then(|bytes| write_private(&dir.join("server-catalogs.json"), &bytes))
+                });
+            if let Err(e) = saved {
+                client_notice.set(format!(
+                    "Não foi possível atualizar a biblioteca offline: {e}"
+                ));
+            }
+            if let Some((mut current, source)) = player() {
+                if let Some(updated) = data
+                    .media
+                    .iter()
+                    .find(|item| item.id == current.id && item.server_id == current.server_id)
+                {
+                    if updated.visual_languages != current.visual_languages {
+                        current.visual_languages = updated.visual_languages.clone();
+                        player.set(Some((current, source)));
                     }
                 }
-                library.set(Some(data));
-                error.set(String::new());
             }
-            Err(e) => error.set(format!("Não foi possível atualizar a biblioteca; os dados salvos podem estar desatualizados: {e}")),
-        }
+            library.set(Some(data));
+            error.set(if failures.is_empty() { String::new() } else { format!("Não foi possível atualizar todas as bibliotecas; os dados salvos podem estar desatualizados: {}", failures.join("; ")) });
             match fetch::<Status>(format!("{}/api/admin/status", admin_base())).await {
                 Ok(data) => {
                     status.set(Some(data));
@@ -1742,9 +1900,9 @@ fn App() -> Element {
                                     else { p { "Verificando estado das legendas…" } }
                                     if let Some((_, message)) = subtitle_message().filter(|(id, _)| id == &item.id) { p { "{message}" } }
                                     button { disabled: subtitle_sending() || progress_path(&item).is_none() || subtitle_draft().target.trim().chars().count() < 2 || subtitle_draft().target.trim().chars().count() > 80 || !subtitle_status().is_some_and(|(id, job)| id == item.id && !["queued", "processing"].contains(&job.state.as_str())),
-                                        onclick: { let id = item.id.clone(); move |_| { let id = id.clone(); let original = subtitle_draft(); let mut value = original.clone(); value.target = value.target.trim().to_owned(); subtitle_sending.set(true); subtitle_epoch += 1; subtitle_message.set(None);
+                                        onclick: { let id = item.id.clone(); let owner = item.server_id.clone(); move |_| { let id = id.clone(); let owner = owner.clone(); let original = subtitle_draft(); let mut value = original.clone(); value.target = value.target.trim().to_owned(); subtitle_sending.set(true); subtitle_epoch += 1; subtitle_message.set(None);
                                             spawn(async move {
-                                                let result = reqwest::Client::new().post(format!("{}/api/media/{id}/subtitles", media_base())).json(&value).timeout(std::time::Duration::from_secs(30)).send().await;
+                                                let result = match media_base_for(&owner) { Ok(base) => reqwest::Client::new().post(format!("{base}/api/media/{id}/subtitles")).json(&value).timeout(std::time::Duration::from_secs(30)).send().await.map_err(|e| e.to_string()), Err(e) => Err(e) };
                                                 match result {
                                                     Ok(response) if response.status() == reqwest::StatusCode::ACCEPTED => {
                                                         subtitle_message.set(Some((id.clone(), "Solicitação enviada ao servidor.".into())));
@@ -1796,7 +1954,7 @@ fn App() -> Element {
                                                     Err(e) => { client_notice.set(format!("Não foi possível preparar o documento local: {e}")); return; }
                                                 }
                                             } else { path.into_os_string() }
-                                        } else { format!("{}/api/media/{}", media_base(), item.id).into() };
+                                        } else { match media_base_for(&item.server_id) { Ok(base) => format!("{base}/api/media/{}", item.id).into(), Err(e) => { client_notice.set(e); return; } } };
                                         if let Err(e) = std::process::Command::new("open").arg(target).spawn() { client_notice.set(format!("Não foi possível abrir o arquivo: {e}")); }
                                     }
                                 } },

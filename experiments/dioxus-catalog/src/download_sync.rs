@@ -1,4 +1,4 @@
-use crate::{data_dir, media_base, media_path, write_private, Media};
+use crate::{data_dir, media_base_for, media_path, write_private, Media};
 use dioxus::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -137,11 +137,10 @@ pub async fn flush(mut state: Signal<Result<Registry, String>>, items: &[Media])
     let client = reqwest::Client::new();
     for owner in owners {
         let Ok(current) = state() else { return };
-        let url = format!(
-            "{}/api/devices/{}/downloads",
-            media_base(),
-            current.device_id
-        );
+        let Ok(base) = media_base_for(&owner) else {
+            continue;
+        };
+        let url = format!("{base}/api/devices/{}/downloads", current.device_id);
         if !current.initialized.contains(&owner) || !current.pending.contains(&owner) {
             let response = client
                 .get(&url)
