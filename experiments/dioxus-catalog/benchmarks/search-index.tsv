@@ -1,0 +1,41 @@
+query	before_frame_ms	after_frame_ms	before_filter_us	after_filter_us
+Benchmark 4900	29	17		
+Benchmark 4901	26.0	26		
+Benchmark 4902	26	27		
+Benchmark 4903	26	17.0		
+Benchmark 4904	14	17		
+Benchmark 4905	18	27.0		
+Benchmark 4906	13	17		
+Benchmark 4907	18	29		
+Benchmark 4908	27	12		
+Benchmark 4909	13.0	27.0		
+Benchmark 4910	26	12		
+Benchmark 4911	27.0	26		
+Benchmark 4912	18	13		
+Benchmark 4913	16	18		
+Benchmark 4914	14	27.0		
+Benchmark 4915	13.0	27		
+Benchmark 4916	17.0	26		
+Benchmark 4917	17.0	17.0		
+Benchmark 4918	13	12.0		
+Benchmark 4919	17	27		
+Benchmark 4920	17	11.0	2682	206
+Benchmark 4921	26	14	2429	265
+Benchmark 4922	26.0	25	2357	275
+Benchmark 4923	25	29	2758	1012
+Benchmark 4924	24.0	27	2467	325
+Benchmark 4925	25	25	2673	716
+Benchmark 4926	26	25	2283	256
+Benchmark 4927	15	27	2264	241
+Benchmark 4928	25	14	2711	203
+Benchmark 4929	26	25	2750	282
+Benchmark 4930	29	26	3277	694
+Benchmark 4931	26	23	2916	997
+Benchmark 4932	27	25.0	2405	317
+Benchmark 4933	12	26	2534	333
+Benchmark 4934	27	30.0	2858	369
+Benchmark 4935	28.0	28	2444	359
+Benchmark 4936	13	25	2576	357
+Benchmark 4937	17	18	2277	210
+Benchmark 4938	26	26	2571	315
+Benchmark 4939	26	27	2528	896

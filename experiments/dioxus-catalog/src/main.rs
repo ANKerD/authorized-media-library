@@ -199,9 +199,16 @@ fn combine_catalogs(
                 .folders
                 .extend(data.folders.iter().cloned().map(|mut folder| {
                     folder.server_id = data.server_id.clone();
+                    folder.search_name = search_key(&folder.name);
                     folder
                 }));
-            combined.media.extend(data.media.clone());
+            combined
+                .media
+                .extend(data.media.iter().cloned().map(|mut item| {
+                    item.search_title = search_key(&item.title);
+                    item.search_sort_key = search_key(&item.sort_key);
+                    item
+                }));
         }
     }
     let names = combined.servers.clone();
@@ -227,6 +234,8 @@ struct Folder {
     server_id: String,
     id: String,
     name: String,
+    #[serde(skip)]
+    search_name: String,
     parent_id: Option<String>,
     #[serde(default)]
     media_kind: Option<String>,
@@ -235,6 +244,10 @@ struct Folder {
 struct Media {
     id: String,
     title: String,
+    #[serde(skip)]
+    search_title: String,
+    #[serde(skip)]
+    search_sort_key: String,
     #[serde(default)]
     sort_key: String,
     #[serde(default)]
@@ -1370,7 +1383,9 @@ fn App() -> Element {
             })
             .unwrap_or_default()
     });
-    let mut library = use_signal(|| combine_catalogs(&cached_catalogs(), &[], &discovered()));
+    let mut library = use_signal(|| {
+        combine_catalogs(&cached_catalogs(), &[], &discovered()).map(std::sync::Arc::new)
+    });
     let mut status = use_signal(|| None::<Status>);
     let mut error = use_signal(String::new);
     let mut admin_error = use_signal(String::new);
@@ -1589,7 +1604,9 @@ fn App() -> Element {
     });
     use_future(move || async move {
         loop {
-            let items = library().map(|value| value.media).unwrap_or_default();
+            let items = library()
+                .map(|value| value.media.clone())
+                .unwrap_or_default();
             flush_progress(items, syncing, client_notice).await;
             tokio::time::sleep(std::time::Duration::from_secs(15)).await;
         }
@@ -1597,7 +1614,9 @@ fn App() -> Element {
     use_future(move || async move {
         let mut attempted = std::collections::BTreeMap::<String, std::time::Instant>::new();
         loop {
-            let items = library().map(|value| value.media).unwrap_or_default();
+            let items = library()
+                .map(|value| value.media.clone())
+                .unwrap_or_default();
             let desired = registry();
             for item in items {
                 if !download_sync::wanted(&desired, &item) {
@@ -1637,7 +1656,9 @@ fn App() -> Element {
     use_future(move || async move {
         let mut last_attempted = None::<String>;
         loop {
-            let items = library().map(|value| value.media).unwrap_or_default();
+            let items = library()
+                .map(|value| value.media.clone())
+                .unwrap_or_default();
             download_sync::flush(registry, &items).await;
             if downloading().is_none() {
                 let desired = registry();
@@ -1785,7 +1806,7 @@ fn App() -> Element {
                     }
                 }
             }
-            library.set(data);
+            library.set(data.map(std::sync::Arc::new));
             error.set(if failures.is_empty() { String::new() } else { format!("Não foi possível atualizar todas as bibliotecas; os dados salvos podem estar desatualizados: {}", failures.join("; ")) });
             match fetch::<Status>(format!("{}/api/admin/status", admin_base())).await {
                 Ok(data) => {
@@ -1824,8 +1845,9 @@ fn App() -> Element {
         library()
             .unwrap_or_default()
             .media
-            .into_iter()
+            .iter()
             .filter(|item| item.content_type.starts_with("video/"))
+            .cloned()
             .filter_map(|item| {
                 let saved = read_progress(&item)?;
                 let duration = saved.duration?;
@@ -1853,7 +1875,7 @@ fn App() -> Element {
         let data = library().unwrap_or_default();
         let kind = media_kind(&current, &data.folders);
         data.media
-            .into_iter()
+            .iter()
             .filter(|item| {
                 item.server_id == current.server_id
                     && item.folder_id == current.folder_id
@@ -1866,6 +1888,7 @@ fn App() -> Element {
                         .is_none_or(|state| state == "ready")
                         || media_path(item).is_some_and(|path| path.is_file()))
             })
+            .cloned()
             .collect::<Vec<_>>()
     });
     let queue = playback_queue();
@@ -1892,28 +1915,29 @@ fn App() -> Element {
             if query.is_empty() {
                 f.parent_id == current_folder
             } else {
-                search_key(&f.name).contains(&query)
+                f.search_name.contains(&query)
             }
         })
         .map(|item| (item.clone(), folder_path(&data.folders, item)))
         .collect();
     let media: Vec<_> = data
         .media
-        .into_iter()
+        .iter()
         .filter(|m| {
             (if selected_filter == "Downloads" {
                 query.is_empty()
-                    || search_key(&m.title).contains(&query)
-                    || search_key(&m.sort_key).contains(&query)
+                    || m.search_title.contains(&query)
+                    || m.search_sort_key.contains(&query)
             } else if query.is_empty() {
                 m.folder_id == current_folder
             } else {
-                search_key(&m.title).contains(&query) || search_key(&m.sort_key).contains(&query)
+                m.search_title.contains(&query) || m.search_sort_key.contains(&query)
             }) && (selected_filter == "Todos"
                 || (selected_filter == "Vídeos" && m.content_type.starts_with("video/"))
                 || (selected_filter == "Áudios" && m.content_type.starts_with("audio/"))
                 || (selected_filter == "Downloads" && media_path(m).is_some_and(|p| p.is_file())))
         })
+        .cloned()
         .collect();
     let total_items = folders.len() + media.len();
     let folder_limit = folders.len().min(visible_items());
@@ -2414,7 +2438,7 @@ fn App() -> Element {
                                 button { class: "icon-button", aria_label: action_label("Baixar", &format!("{} e subpastas", item.name), &item.server_id, &server_names), title: "Baixar pasta", onclick: { let id = item.id.clone(); move |_| {
                                     let data = library().unwrap_or_default();
                                     let ids: std::collections::HashSet<_> = data.folders.iter().filter(|entry| folder_path(&data.folders, entry).iter().any(|(ancestor, _)| ancestor == &id)).map(|entry| entry.id.clone()).collect();
-                                    let items: Vec<_> = data.media.into_iter().filter(|entry| entry.folder_id.as_ref().is_some_and(|folder_id| ids.contains(folder_id))).collect();
+                                    let items: Vec<_> = data.media.iter().filter(|entry| entry.folder_id.as_ref().is_some_and(|folder_id| ids.contains(folder_id))).cloned().collect();
                                     client_notice.set(if items.is_empty() { "Nenhuma mídia nesta pasta ou nas subpastas.".into() } else { match download_sync::change_many(registry, &items, true) { Ok(()) => format!("{} itens adicionados aos downloads.", items.len()), Err(e) => e } });
                                 } }, span { aria_hidden: "true", Download { size: 18 } } }
                             }

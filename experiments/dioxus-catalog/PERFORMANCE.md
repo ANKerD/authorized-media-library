@@ -142,3 +142,19 @@ Os registros do servidor confirmaram respostas HTTP 200 para miniaturas solicita
 As somas são aproximadas: o `footprint` forneceu valores arredondados em MB para três processos e em KB para o processo de rede, convertidos aqui dividindo por 1.024. Os registros originais por processo estão em [memory-artwork.tsv](benchmarks/memory-artwork.tsv). O processo de conteúdo WebKit respondeu por 47–48 MB; GPU, por 11–14 MB; rede, por aproximadamente 5,6–6,9 MB; e o principal da POC, por 24–26 MB. Os três processos WebKit observados desapareceram ao encerrar a POC. A carga média de um minuto variou aproximadamente de 1,7 a 1,5 em dez núcleos, com outros aplicativos ativos.
 
 **Resultado limitado:** nesta amostra, a soma dos footprints da POC foi maior. Somar processos pode contar regiões compartilhadas mais de uma vez, e a diferença de janela, renderização, recursos e tempo decorrido impede interpretar esses valores como memória exclusiva ou generalizar para cargas equivalentes. O vídeo e as imagens são muito pequenos e repetidos. A origem interna da memória não foi perfilada, e esta medição não informa tempo de resposta, rolagem, reprodução ou energia.
+
+## Diagnóstico da busca indexada na POC
+
+Em 17/11/2026, foram comparadas duas builds Release instrumentadas da própria POC: uma a partir do commit `17a1028` e outra com o catálogo compartilhado e os textos de busca normalizados na leitura do catálogo. O servidor HTTP isolado na porta 18081 forneceu o mesmo catálogo sintético de 5.000 PDFs para ambas. As cópias usaram identificadores e diretórios de dados distintos e permaneceram abertas simultaneamente. Para cada consulta, a árvore de acessibilidade confirmou o resultado esperado; não houve resultado incorreto nas 80 consultas medidas.
+
+O primeiro diagnóstico mediu 20 pares alternados do evento `input` até um callback `requestAnimationFrame` que encontrou o resultado no DOM; na segunda metade a ordem dos clientes foi invertida. Uma segunda rodada repetiu 20 pares com a mesma técnica e acrescentou um relógio no código Rust, da obtenção do catálogo até a conclusão da filtragem e contagem. Cada consulta retornou um item e produziu um registro de filtragem. As consultas de aquecimento e de perfil não estão nos dados. As medições estão em [search-index.tsv](benchmarks/search-index.tsv).
+
+| Medição | Antes, mediana (faixa) | Depois, mediana (faixa) | Pares |
+| --- | ---: | ---: | ---: |
+| Callback da WebView, primeira rodada | 17,5 ms (13–29) | 22 ms (12–29) | 20 |
+| Callback da WebView, segunda rodada | 26 ms (12–29) | 25 ms (11–30) | 20 |
+| Filtragem Rust, segunda rodada | 2,553 ms (2,264–3,277) | 0,321 ms (0,203–1,012) | 20 |
+
+Uma amostragem separada do processo anterior, durante oito buscas, encontrou chamadas de normalização de texto e alocação no caminho da lista, além de tempo ocioso aguardando eventos; ela não quantifica a participação dessas chamadas no intervalo completo. Em uma leitura isolada com os dois aplicativos abertos, o footprint do processo principal foi 32 MB antes e 34 MB depois, sem incluir WebKit; não houve repetição suficiente para concluir uma diferença de memória. A carga média de um minuto ficou aproximadamente entre 2,5 e 2,9 em dez núcleos, com outros processos ativos.
+
+**Resultado:** a filtragem instrumentada foi menor neste catálogo, mas não houve melhora demonstrável no tempo até o callback da WebView: as faixas se sobrepõem e os callbacks dependem da sincronização de quadros. O relógio interno mede apenas parte do trabalho e não comprova apresentação na tela. Os dados não comparam esta versão com o cliente SwiftUI e não sustentam uma afirmação de que a POC completa seja mais rápida. O custo de memória e o efeito em catálogos reais, rolagem e energia ainda precisam de avaliação.
