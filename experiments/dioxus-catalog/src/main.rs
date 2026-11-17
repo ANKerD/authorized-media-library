@@ -5,6 +5,7 @@ use lucide_dioxus::{
     Download, FileMusic, FilePlay, FileText, Folder as FolderIcon, RefreshCw, Trash,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::io::Write;
 use tokio::io::AsyncWriteExt;
 use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
@@ -242,6 +243,8 @@ struct Media {
     content_type: String,
     #[serde(default)]
     thumbnail_id: Option<String>,
+    #[serde(default)]
+    thumbnail_revision: Option<String>,
     processing_state: Option<String>,
     #[serde(default)]
     size: Option<u64>,
@@ -300,11 +303,25 @@ fn online_thumbnail_url(item: &Media, generation: u64) -> Option<String> {
 
 fn thumbnail_path(item: &Media, ext: &str) -> Option<std::path::PathBuf> {
     let identity = if item.content_type.starts_with("video/") {
-        "video"
+        "video".to_owned()
     } else {
-        item.thumbnail_id
+        let id = item
+            .thumbnail_id
             .as_deref()
-            .filter(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_hexdigit()))?
+            .filter(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_hexdigit()))?;
+        match item.thumbnail_revision.as_deref() {
+            Some(revision)
+                if !revision.is_empty()
+                    && revision.len() <= 128
+                    && revision
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || byte == b':') =>
+            {
+                format!("{:x}", Sha256::digest(format!("{id}:{revision}")))
+            }
+            Some(_) => return None,
+            None => id.to_owned(),
+        }
     };
     Some(media_path(item)?.with_extension(format!("art-{identity}.{ext}")))
 }
@@ -394,8 +411,31 @@ async fn cache_thumbnail(item: &Media) -> Result<bool, String> {
 }
 
 fn remove_cached_thumbnail(item: &Media) -> Result<(), String> {
-    for ext in ["jpg", "png", "gif", "webp"] {
-        if let Some(path) = thumbnail_path(item, ext) {
+    let Some(path) = media_path(item) else {
+        return Ok(());
+    };
+    let prefix = format!(
+        "{}.art-",
+        path.file_stem()
+            .and_then(|value| value.to_str())
+            .ok_or("Nome de arquivo inválido")?
+    );
+    let entries = match std::fs::read_dir(path.parent().ok_or("Pasta de dados indisponível")?) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.to_string()),
+    };
+    for entry in entries {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with(&prefix))
+            && path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ["jpg", "png", "gif", "webp"].contains(&ext))
+        {
             match std::fs::remove_file(path) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -1564,10 +1604,12 @@ fn App() -> Element {
                     continue;
                 }
                 let key = format!(
-                    "{}:{}:{}",
+                    "{}:{}:{}:{}:{}",
                     item.server_id,
                     item.id,
-                    item.revision.as_deref().unwrap_or_default()
+                    item.revision.as_deref().unwrap_or_default(),
+                    item.thumbnail_id.as_deref().unwrap_or_default(),
+                    item.thumbnail_revision.as_deref().unwrap_or_default()
                 );
                 if attempted
                     .get(&key)

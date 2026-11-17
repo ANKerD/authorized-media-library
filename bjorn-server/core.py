@@ -559,9 +559,12 @@ def create_app(settings: Settings) -> FastAPI:
                 item["processing_retryable"] = processing["problem"].get("retryable")
             if item['content_type'].startswith('video/'):
                 item['visual_languages'] = visual_languages(item['path'])
-        thumbnails = {item["folder"]: item["id"] for item in media if item["hidden"]}
+        thumbnails = {item["folder"]: item for item in media if item["hidden"]}
         for item in media:
-            if item["content_type"].startswith(("audio/", "video/")): item["thumbnail_id"] = thumbnails.get(item["folder"])
+            if item["content_type"].startswith(("audio/", "video/")):
+                thumbnail = thumbnails.get(item["folder"])
+                item["thumbnail_id"] = thumbnail["id"] if thumbnail else None
+                item["thumbnail_revision"] = thumbnail["revision"] if thumbnail else None
         positions = {folder: {media_id: index for index, media_id in enumerate(ids)} for folder, ids in orders().items()}
         media.sort(key=lambda item: (item["folder"].lower(), positions.get(item["folder"], {}).get(item["id"], len(positions.get(item["folder"], {}))), item["sort_key"].lower()))
         return media, sorted(folders.values(), key=lambda item: item["name"].lower())

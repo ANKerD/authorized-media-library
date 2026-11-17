@@ -77,3 +77,5 @@ O LaunchAgent depende da sessão do usuário. Importações compartilhadas, fila
 O anúncio Bonjour é atualizado quando mudam os endereços do servidor. O monitor nativo sinaliza conexões caras, restritas ou indisponíveis. Sem sinal recente, o daemon macOS bloqueia transferências por precaução. A política depende da classificação do macOS. Conexões de rede local diretamente conectadas continuam disponíveis, inclusive no hotspot; conexões roteadas ou por VPN permanecem bloqueadas. Não há coleta geral de todos os caches e originais.
 
 Guias operacionais: [README principal](../../README.md), [acesso por Tailscale](../../bjorn-server/TAILSCALE.md) e [legendas](subtitles.md).
+
+O catálogo informa o identificador e a revisão da capa associada a cada mídia de áudio ou vídeo; clientes podem usar a revisão para invalidar cópias locais.
