@@ -64,6 +64,8 @@ Falhas de preparo novas registram um diagnóstico resumido por arquivo e, quando
 
 O daemon percorre a biblioteca também após reinícios e compara a versão da regra de preparo registrada para cada arquivo com a regra atual. Arquivos preparados por regras antigas são reavaliados um de cada vez; se ainda forem compatíveis, apenas o registro é atualizado. Durante a reavaliação o arquivo pronto continua disponível. Se precisar de conversão, o resultado é validado antes da troca e cópias anteriores são preservadas em `.bjorn-originals`; falhas mantêm a versão existente e são tentadas novamente após cinco minutos. Ao mudar as regras de normalização, atualize `PROCESSING_VERSION` em [core.py](../../bjorn-server/core.py). O cache HLS usa sua própria assinatura e é gerado sob demanda, não antecipadamente para toda a biblioteca.
 
+Na conversão e no HLS, a faixa de áudio marcada como padrão na entrada fica em primeiro lugar; sem marcação, a primeira faixa é usada. As demais faixas são preservadas. Uma conversão anterior pode ter alterado a marcação, que não é recuperada automaticamente do original arquivado.
+
 Áudio AAC de seis canais é preparado com o layout 5.1 reconhecido pelos players Apple, preservando as faixas de idioma. Arquivos preparados anteriormente são reavaliados para corrigir faixas incompatíveis.
 
 FFprobe identifica as faixas. FFmpeg reaproveita codecs compatíveis e converte quando necessário. A saída temporária fica na mesma unidade; validações de duração, faixas e decodificação antecedem a publicação atômica. O original permanece em `.bjorn-originals`. Faixas incompatíveis que seriam descartadas exigem tratamento manual.

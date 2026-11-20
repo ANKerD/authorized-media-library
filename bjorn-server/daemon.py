@@ -323,7 +323,7 @@ class BjornDaemon:
         streams = info["streams"]
         videos = [s for s in streams if s["codec_type"] == "video" and not s.get("disposition", {}).get("attached_pic")]
         audios = [s for s in streams if s["codec_type"] == "audio"]
-        ordered_audios = sorted(audios, key=track_priority)
+        ordered_audios = sorted(audios, key=lambda s: not s.get("disposition", {}).get("default"))
         audio_order_ok = audios == ordered_audios and all(bool(s.get("disposition", {}).get("default")) == (i == 0) for i, s in enumerate(audios))
         audios = ordered_audios
         subtitles = [s for s in streams if s["codec_type"] == "subtitle"]

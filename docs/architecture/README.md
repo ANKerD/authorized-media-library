@@ -6,6 +6,8 @@ No macOS, fechar a janela do Bjorn Server encerra a interface; o daemon iniciado
 
 Os clientes acessam o servidor diretamente pela rede local ou pelo Tailscale. A distribuição local dos aplicativos é servida pelo próprio Bjorn Server. O antigo backend Cloud Run e Firebase não fazem parte do runtime atual.
 
+O preparo de mídia preserva as faixas de áudio e usa como principal a faixa marcada na entrada, conforme detalhado em [Server](server.md).
+
 O daemon usa o servidor local do LM Studio para as funções de IA de legendas e para o fallback de download. O modelo é selecionado nas configurações do Bjorn Server.
 
 ```mermaid

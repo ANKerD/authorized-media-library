@@ -186,7 +186,7 @@ def track_priority(stream):
 
 
 PROCESSING_EXTENSIONS = {".mkv", ".avi", ".webm", ".flv", ".wmv", ".mpg", ".mpeg", ".ts", ".m2ts", ".mp4", ".mov", ".m4v", ".flac", ".ogg", ".opus", ".wma", ".wav", ".aiff", ".m4a", ".mp3", ".aac"}
-PROCESSING_VERSION = 2
+PROCESSING_VERSION = 3
 
 
 def media_type(path: Path):
@@ -397,7 +397,7 @@ def create_app(settings: Settings) -> FastAPI:
         if match["processing_state"] != "ready": raise HTTPException(409, "Media is still being prepared for iPhone")
         source = match["path"]
         stat = source.stat()
-        signature = sha256(f"tracks-v4:{media_id}:{stat.st_size}:{stat.st_mtime_ns}".encode()).hexdigest()
+        signature = sha256(f"tracks-v5:{media_id}:{stat.st_size}:{stat.st_mtime_ns}".encode()).hexdigest()
         cache = settings.root / ".bjorn-airplay"
         folder = cache / signature
         if cache.is_symlink() or folder.is_symlink(): raise HTTPException(500, "invalid AirPlay cache")
@@ -421,7 +421,7 @@ def create_app(settings: Settings) -> FastAPI:
                     info = json.loads(data)
                     streams = info["streams"]
                     codec = next(s["codec_name"] for s in streams if s["codec_type"] == "video")
-                    audios = sorted((s for s in streams if s["codec_type"] == "audio"), key=track_priority)
+                    audios = sorted((s for s in streams if s["codec_type"] == "audio"), key=lambda s: not s.get("disposition", {}).get("default"))
                     subtitles = sorted((s for s in streams if s["codec_type"] == "subtitle"), key=track_priority)
                     if any(s["codec_name"] not in {"mov_text", "subrip", "ass", "ssa", "webvtt", "text"} for s in subtitles):
                         raise RuntimeError("image subtitles require manual conversion; originals preserved")
