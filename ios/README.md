@@ -77,7 +77,7 @@ O daemon prepara MP4/M4A com `faststart` e converte codecs incompatíveis, prese
 
 ## Instalação e atualização no iPhone
 
-As abas são Biblioteca, Player e Configurações. Player reúne o vídeo/áudio em reprodução e a fila atual; abrir uma mídia leva a essa aba. A mesma fila é usada pelos controles de reprodução e pela lista em tela cheia.
+As abas são Biblioteca, Player e Configurações. Player reúne o vídeo/áudio em reprodução e a fila atual; abrir uma mídia leva a essa aba. A fila inclui os itens prontos da mesma pasta e tipo, na ordem da biblioteca, começando a reprodução pelo item escolhido. A mesma fila é usada pelos controles de reprodução e pela lista em tela cheia.
 
 No menu de um vídeo ou no botão de legendas do Player, escolha Gerar legendas. É possível solicitar falas, textos presentes na imagem ou ambos, em português ou inglês, e acompanhar fila, processamento e erro. A tarefa continua no Bjorn Server ao fechar a tela. Para vídeos com dublagens e sem marcação de trilha original, escolha o idioma original; o servidor recusa adivinhar entre idiomas diferentes. As falas usam Whisper e a tradução usa LM Studio.
 
