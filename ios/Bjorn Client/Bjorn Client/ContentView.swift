@@ -2618,7 +2618,7 @@ struct ContentView: View {
                 } else { cache.status = "Não foi possível reproduzir: \(observed.error?.localizedDescription ?? item.title)" }
             }
         }
-        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [cache] time in
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 600), queue: .main) { [cache] time in
             guard player.currentItem === itemToPlay, selectedNetworkTV == nil else { return }
             let seconds = time.seconds * timeScale
             let duration = (player.currentItem?.duration.seconds ?? 0) * timeScale

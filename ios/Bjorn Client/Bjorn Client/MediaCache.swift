@@ -525,7 +525,16 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         let current = items.first(where: { $0.id == item.id }) ?? item
         let revision = localURL(for: current) == nil ? current.revision : files.first(where: { $0.id == current.id })?.revision ?? current.revision
         if let track = visualTracks[key], track.source_revision != revision { visualTracks.removeValue(forKey: key) }
-        if visualTracks[key] == nil, let data = try? Data(contentsOf: local), let saved = try? JSONDecoder().decode(VisualSubtitleTrack.self, from: data), saved.source_revision == revision { visualTracks[key] = saved }
+        if visualTracks[key] == nil {
+            let saved = await Task.detached(priority: .utility) {
+                guard let data = try? Data(contentsOf: local) else { return nil as VisualSubtitleTrack? }
+                return try? JSONDecoder().decode(VisualSubtitleTrack.self, from: data)
+            }.value
+            let latest = items.first(where: { $0.id == item.id }) ?? item
+            let latestRevision = localURL(for: latest) == nil ? latest.revision : files.first(where: { $0.id == latest.id })?.revision ?? latest.revision
+            guard latestRevision == revision else { return visualTracks[key] }
+            if visualTracks[key] == nil, let saved, saved.source_revision == revision { visualTracks[key] = saved }
+        }
         guard refresh || Date().timeIntervalSince(visualChecked[key] ?? .distantPast) > 60,
               let url = endpointURL("/api/media/\(item.id)/visual-subtitles/\(language)", serverID: item.server_id), connection != .offline else { return visualTracks[key] }
         visualChecked[key] = .now
@@ -536,7 +545,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             request.allowsConstrainedNetworkAccess = false
             let (data, response) = try await URLSession.shared.data(for: request)
             guard (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 16 * 1024 * 1024 else { return visualTracks[key] }
-            let track = try JSONDecoder().decode(VisualSubtitleTrack.self, from: data)
+            let track = try await Task.detached(priority: .utility) { try JSONDecoder().decode(VisualSubtitleTrack.self, from: data) }.value
             guard track.version == 1, track.language == language, track.source_revision == revision, track.width > 0, track.height > 0,
                   track.width <= 32768, track.height <= 32768,
                   track.cues.allSatisfy({ $0.start >= 0 && $0.end > $0.start && $0.box.count == 4 && $0.box.allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= 1 }) }) else { return visualTracks[key] }
@@ -810,7 +819,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         do {
             let (data, response) = try await URLSession.shared.data(for: URLRequest(url: components.url!, timeoutInterval: isRemote ? 10 : 3))
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-            var library = try JSONDecoder().decode(LibraryResponse.self, from: data)
+            var library = try await Task.detached(priority: .utility) { try JSONDecoder().decode(LibraryResponse.self, from: data) }.value
             guard !library.server_id.isEmpty, library.media.allSatisfy({ $0.server_id == library.server_id }) else { throw URLError(.badServerResponse) }
             library.folders = library.folders.map { folder in
                 var folder = folder; folder.server_id = library.server_id; return folder
@@ -942,7 +951,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
                     request.allowsCellularAccess = allowsCellular
                     let (data, response) = try await URLSession.shared.data(for: request)
                     guard (response as? HTTPURLResponse)?.statusCode == 200, data.count < 64 * 1024 * 1024 else { throw URLError(.badServerResponse) }
-                    let plan = try JSONDecoder().decode(SubtitleDelta.Plan.self, from: data)
+                    let plan = try await Task.detached(priority: .utility) { try JSONDecoder().decode(SubtitleDelta.Plan.self, from: data) }.value
                     guard plan.base_sha256 == digest, plan.revision == item.revision, plan.size == item.size else { throw URLError(.cannotDecodeContentData) }
                     try makeRoom(for: max(0, plan.size - file.size))
                     let staged = try await Task.detached(priority: .utility) { try SubtitleDelta.apply(plan, to: local, baseSize: sourceSize) }.value
