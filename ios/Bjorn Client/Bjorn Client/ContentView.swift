@@ -1251,41 +1251,32 @@ struct ContentView: View {
             if isBuffering { ProgressView().controlSize(.large).tint(.white) }
             if showsLandscapeControls && !airPlayRouteActive {
                 VStack(spacing: 16) {
-                    searchBar
-                    if searchQuery.isEmpty {
-                        HStack(spacing: 12) {
-                            Spacer()
-                            audioTracksButton(player)
-                            if let item = playingItem, item.content_type.hasPrefix("video/") { subtitlesButton(player, item) }
-                            castButton().environment(\.colorScheme, .dark); playlistButton(); speedButton()
-                        }
+                    HStack(spacing: 12) {
                         Spacer()
-                        Button { togglePlayback(); showLandscapeControls() } label: {
-                            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 30, weight: .medium))
-                                .frame(width: 64, height: 64)
-                                .background(.black.opacity(0.45), in: Circle())
+                        audioTracksButton(player)
+                        if let item = playingItem, item.content_type.hasPrefix("video/") { subtitlesButton(player, item) }
+                        castButton().environment(\.colorScheme, .dark); playlistButton(); speedButton()
+                    }
+                    Spacer()
+                    Button { togglePlayback(); showLandscapeControls() } label: {
+                        Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 30, weight: .medium))
+                            .frame(width: 64, height: 64)
+                            .background(.black.opacity(0.45), in: Circle())
+                    }
+                    .foregroundStyle(.white)
+                    .accessibilityLabel(isPlaying ? "Pausar" : "Reproduzir")
+                    Spacer()
+                    if playbackDuration > 0 {
+                        HStack(spacing: 8) {
+                            Text(timeLabel(playbackPosition)).font(.caption.monospacedDigit())
+                            playbackTimeline(player, onEditingChanged: { editing in
+                                if editing { keepLandscapeControlsVisible() }
+                                else { showLandscapeControls() }
+                            })
+                            .tint(.white)
+                            Text(timeLabel(playbackDuration)).font(.caption.monospacedDigit())
                         }
-                        .foregroundStyle(.white)
-                        .accessibilityLabel(isPlaying ? "Pausar" : "Reproduzir")
-                        Spacer()
-                        if playbackDuration > 0 {
-                            HStack(spacing: 8) {
-                                Text(timeLabel(playbackPosition)).font(.caption.monospacedDigit())
-                                playbackTimeline(player, onEditingChanged: { editing in
-                                    if editing { keepLandscapeControlsVisible() }
-                                    else { showLandscapeControls() }
-                                })
-                                .tint(.white)
-                                Text(timeLabel(playbackDuration)).font(.caption.monospacedDigit())
-                            }
-                        }
-                    } else {
-                        List { searchResults }
-                            .listStyle(.plain)
-                            .scrollDismissesKeyboard(.interactively)
-                            .frame(maxHeight: 240)
-                        Spacer(minLength: 0)
                     }
                 }
                 .padding()
@@ -1295,19 +1286,11 @@ struct ContentView: View {
             }
             if airPlayRouteActive {
                 VStack(spacing: 16) {
-                    searchBar
-                    if searchQuery.isEmpty {
-                        HStack {
-                            Spacer()
-                            audioTracksButton(player)
-                            if let item = playingItem, item.content_type.hasPrefix("video/") { subtitlesButton(player, item) }
-                            playlistButton(); speedButton()
-                        }
-                    } else {
-                        List { searchResults }
-                            .listStyle(.plain)
-                            .scrollDismissesKeyboard(.interactively)
-                            .frame(maxHeight: 240)
+                    HStack {
+                        Spacer()
+                        audioTracksButton(player)
+                        if let item = playingItem, item.content_type.hasPrefix("video/") { subtitlesButton(player, item) }
+                        playlistButton(); speedButton()
                     }
                     Spacer(minLength: 0)
                 }
