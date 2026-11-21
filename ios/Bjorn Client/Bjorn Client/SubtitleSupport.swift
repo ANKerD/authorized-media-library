@@ -181,6 +181,7 @@ final class VisualSubtitleCoordinator: NSObject, WKNavigationDelegate {
     var revision: String?
     var time = 0.0
     var footer = 64.0
+    var fillsVideo = false
     weak var web: WKWebView?
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { ready = true; render() }
     func render() {
@@ -191,7 +192,7 @@ final class VisualSubtitleCoordinator: NSObject, WKNavigationDelegate {
             command = "window.setTrack(\(json));"
             revision = track.revision
         }
-        web.evaluateJavaScript(command + "window.render(\(time),\(footer));", completionHandler: nil)
+        web.evaluateJavaScript(command + "window.render(\(time),\(footer),\(fillsVideo));", completionHandler: nil)
     }
 }
 
@@ -200,18 +201,20 @@ struct VisualSubtitleOverlay: NSViewRepresentable {
     let track: VisualSubtitleTrack
     let time: Double
     var footer: Double = 64
+    var fillsVideo = false
     func makeCoordinator() -> VisualSubtitleCoordinator { VisualSubtitleCoordinator() }
     func makeNSView(context: Context) -> WKWebView { VisualSubtitleHTML.make(context.coordinator) }
-    func updateNSView(_ view: WKWebView, context: Context) { VisualSubtitleHTML.update(context.coordinator, track, time, footer) }
+    func updateNSView(_ view: WKWebView, context: Context) { VisualSubtitleHTML.update(context.coordinator, track, time, footer, fillsVideo) }
 }
 #else
 struct VisualSubtitleOverlay: UIViewRepresentable {
     let track: VisualSubtitleTrack
     let time: Double
     var footer: Double = 64
+    var fillsVideo = false
     func makeCoordinator() -> VisualSubtitleCoordinator { VisualSubtitleCoordinator() }
     func makeUIView(context: Context) -> WKWebView { VisualSubtitleHTML.make(context.coordinator) }
-    func updateUIView(_ view: WKWebView, context: Context) { VisualSubtitleHTML.update(context.coordinator, track, time, footer) }
+    func updateUIView(_ view: WKWebView, context: Context) { VisualSubtitleHTML.update(context.coordinator, track, time, footer, fillsVideo) }
 }
 #endif
 
@@ -231,8 +234,8 @@ private enum VisualSubtitleHTML {
         web.loadHTMLString(html, baseURL: nil)
         return web
     }
-    static func update(_ coordinator: VisualSubtitleCoordinator, _ track: VisualSubtitleTrack, _ time: Double, _ footer: Double) {
-        coordinator.track = track; coordinator.time = time; coordinator.footer = footer
+    static func update(_ coordinator: VisualSubtitleCoordinator, _ track: VisualSubtitleTrack, _ time: Double, _ footer: Double, _ fillsVideo: Bool) {
+        coordinator.track = track; coordinator.time = time; coordinator.footer = footer; coordinator.fillsVideo = fillsVideo
         coordinator.render()
     }
     static let html = #"""
@@ -240,12 +243,12 @@ private enum VisualSubtitleHTML {
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'">
     <style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}#stage{position:absolute;inset:0;pointer-events:none}.caption{position:absolute;box-sizing:border-box;white-space:pre-wrap;line-height:1.12;text-align:center;text-shadow:0 1px 2px #000,0 -1px 2px #000;overflow-wrap:anywhere}#fallback{position:absolute;bottom:0;left:0;width:100%;overflow:hidden}#notes{position:absolute;bottom:0;left:0;width:100%;display:flex;flex-wrap:wrap;justify-content:center;align-content:center;gap:4px;box-sizing:border-box;padding:4px;transform-origin:bottom center}.note{position:relative;padding:2px 4px;border-radius:3px}</style></head>
     <body><div id="stage"></div><div id="fallback"><div id="notes"></div></div><script>
-    let track=null,lastTime=0,lastFooter=64;
+    let track=null,lastTime=0,lastFooter=64,lastFillsVideo=false;
     window.setTrack=value=>{track=value};
     const overlap=(a,b)=>a.x<b.x+b.w+4&&a.x+a.w+4>b.x&&a.y<b.y+b.h+4&&a.y+a.h+4>b.y;
-    window.render=(time,footer=64)=>{
-      lastTime=time;lastFooter=footer;const stage=document.getElementById('stage'),band=document.getElementById('notes'),footerBox=document.getElementById('fallback');stage.replaceChildren();band.replaceChildren();window.bjornLayout=[];
-      if(!track)return;const W=innerWidth,H=innerHeight,area=H-footer,scale=Math.min(W/track.width,area/track.height);
+    window.render=(time,footer=64,fillsVideo=false)=>{
+      lastTime=time;lastFooter=footer;lastFillsVideo=fillsVideo;const stage=document.getElementById('stage'),band=document.getElementById('notes'),footerBox=document.getElementById('fallback');stage.replaceChildren();band.replaceChildren();window.bjornLayout=[];
+      if(!track)return;const W=innerWidth,H=innerHeight,area=H-footer,scale=(fillsVideo?Math.max:Math.min)(W/track.width,area/track.height);
       const R={x:(W-track.width*scale)/2,y:(area-track.height*scale)/2,w:track.width*scale,h:track.height*scale};
       const rect=b=>({x:R.x+b[0]*R.w,y:R.y+b[1]*R.h,w:b[2]*R.w,h:b[3]*R.h});
       const frame=track.frames.find(f=>f.start<=time&&f.end>time),avoid=(frame?.avoid||[]).map(rect);
@@ -264,7 +267,7 @@ private enum VisualSubtitleHTML {
       }
       if(band.offsetHeight>footer)band.style.transform='scale('+(footer/band.offsetHeight)+')';
     };
-    addEventListener('resize',()=>window.render(lastTime,lastFooter));
+    addEventListener('resize',()=>window.render(lastTime,lastFooter,lastFillsVideo));
     </script></body></html>
     """#
 }

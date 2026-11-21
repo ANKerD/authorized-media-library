@@ -186,7 +186,7 @@ def track_priority(stream):
 
 
 PROCESSING_EXTENSIONS = {".mkv", ".avi", ".webm", ".flv", ".wmv", ".mpg", ".mpeg", ".ts", ".m2ts", ".mp4", ".mov", ".m4v", ".flac", ".ogg", ".opus", ".wma", ".wav", ".aiff", ".m4a", ".mp3", ".aac"}
-PROCESSING_VERSION = 3
+PROCESSING_VERSION = 4
 
 
 def media_type(path: Path):

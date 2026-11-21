@@ -68,7 +68,7 @@ Na conversão e no HLS, a faixa de áudio marcada como padrão na entrada fica e
 
 Áudio AAC de seis canais é preparado com o layout 5.1 reconhecido pelos players Apple, preservando as faixas de idioma. Arquivos preparados anteriormente são reavaliados para corrigir faixas incompatíveis.
 
-FFprobe identifica as faixas. FFmpeg reaproveita codecs compatíveis e converte quando necessário. A saída temporária fica na mesma unidade; validações de duração, faixas e decodificação antecedem a publicação atômica. O original permanece em `.bjorn-originals`. Faixas incompatíveis que seriam descartadas exigem tratamento manual.
+FFprobe identifica as faixas. Para vídeos recém-preparados, o FFmpeg examina todos os quadros e considera o maior retângulo de imagem detectado para remover faixas pretas incorporadas; recorta apenas margens aproximadamente simétricas e preserva o original. Conteúdo escuro pode ser confundido com faixas, e legendas gravadas na imagem podem impedir a remoção ou ser afetadas. Vídeos já prontos e arquivos com faixas de legenda de imagem não são recortados automaticamente na reavaliação ou no preparo, respectivamente. A análise adiciona uma leitura integral antes da conversão. FFmpeg reaproveita codecs compatíveis e converte quando necessário; o recorte exige recodificar o vídeo. A saída temporária fica na mesma unidade; validações de duração, faixas e decodificação antecedem a publicação atômica. O original permanece em `.bjorn-originals`. Faixas incompatíveis que seriam descartadas exigem tratamento manual.
 
 ## Disponibilidade e rede
 

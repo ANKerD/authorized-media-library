@@ -52,7 +52,7 @@ O Desktop tenta primeiro o servidor neste Mac pelo endereço de loopback, permit
 
 ## Reprodução e integrações
 
-O player prefere um arquivo local válido e usa streaming quando necessário, sem iniciar download durante a reprodução. Downloads solicitados pelo usuário podem ser retomados ou sincronizados conforme a configuração. Progresso local pendente é enviado depois da reconexão. A fila fica em memória; anterior e próximo percorrem mídias, inclusive pelos comandos da tela bloqueada.
+O player prefere um arquivo local válido e usa streaming quando necessário, sem iniciar download durante a reprodução. Downloads solicitados pelo usuário podem ser retomados ou sincronizados conforme a configuração. Progresso local pendente é enviado depois da reconexão. A fila fica em memória; anterior e próximo percorrem mídias, inclusive pelos comandos da tela bloqueada. No iPhone e iPad, o controle de tela cheia alterna entre ajustar a imagem e preencher a tela, com possível corte nas bordas; a preferência fica no dispositivo e funciona em arquivos locais sem novo download. O zoom não altera a transmissão AirPlay.
 
 O menu de legenda contém a solicitação de geração. Áudio usa um menu separado. [Legendas](subtitles.md) descreve os trabalhos no servidor e a camada HTML.
 

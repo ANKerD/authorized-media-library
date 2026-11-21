@@ -299,7 +299,7 @@ class BjornDaemon:
                         if not was_ready: media_processing(root, source, "processing")
                         self.conversion_status = f"Preparando: {source.name}"
                         self.active_conversion = str(source.relative_to(root))
-                    result = self.normalize_media(source, stopped)
+                    result = self.normalize_media(source, stopped, crop_borders=not was_ready)
                     if not stopped.is_set():
                         media_processing(root, result or source, "ready", version=PROCESSING_VERSION)
                         self.library_revision += 1
@@ -312,12 +312,32 @@ class BjornDaemon:
                     if self.active_conversion == str(source.relative_to(root)): self.active_conversion = None
             if stopped.wait(5): return
 
-    def normalize_media(self, source: Path, stopped: threading.Event):
+    def normalize_media(self, source: Path, stopped: threading.Event, crop_borders=True):
         ffmpeg = self.ffmpeg_path()
         if not ffmpeg: raise ValueError("Instale ffmpeg e ffprobe")
         ffprobe = str(Path(ffmpeg).with_name("ffprobe"))
         def probe(path):
             return json.loads(subprocess.check_output([ffprobe, "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)], timeout=30))
+        def run(arguments, capture=False):
+            with tempfile.TemporaryFile() as log:
+                with subprocess.Popen(arguments, stdout=subprocess.DEVNULL, stderr=log) as process:
+                    while process.poll() is None:
+                        if stopped.wait(0.2):
+                            process.terminate()
+                            try: process.wait(timeout=5)
+                            except subprocess.TimeoutExpired: process.kill(); process.wait()
+                            return None
+                    if process.returncode:
+                        log.seek(max(0, log.tell() - 1000))
+                        raise ValueError(log.read().decode(errors="replace"))
+                    if capture:
+                        log.seek(0)
+                        last = None
+                        for line in log:
+                            match = re.search(rb"crop=(\d+):(\d+):(\d+):(\d+)", line)
+                            if match: last = match.groups()
+                        return last or ()
+                    return True
         original = source.stat()
         info = probe(source)
         streams = info["streams"]
@@ -350,10 +370,30 @@ class BjornDaemon:
                         size = int.from_bytes(extended, "big")
                     if size < media.tell() - offset or offset + size > original.st_size: break
                     media.seek(offset + size)
-        if fast_start and videos and source.suffix.lower() in {".mp4", ".m4v", ".mov"} and video_ok and audio_ok and audio_order_ok and subtitles_ok and all(s["codec_name"] != "hevc" or s.get("codec_tag_string") == "hvc1" for s in videos): return
+        crop = None
+        text_subtitles = all(s["codec_name"] in {"subrip", "ass", "ssa", "webvtt", "mov_text", "text"} for s in subtitles)
+        if crop_borders and len(videos) == 1 and text_subtitles:
+            video = videos[0]
+            width, height = video.get("width", 0), video.get("height", 0)
+            self.conversion_status = f"Analisando imagem: {source.name}"
+            detection = run([ffmpeg, "-nostdin", "-hide_banner", "-v", "info", "-xerror", "-threads", "2", "-i", str(source), "-map", f"0:{video['index']}", "-an", "-sn", "-vf", "cropdetect=limit=16:round=2:skip=0:reset=0", "-f", "null", "-"], capture=True)
+            if detection is None: return
+            current = source.stat()
+            if (current.st_size, current.st_mtime_ns, current.st_ino) != (original.st_size, original.st_mtime_ns, original.st_ino): raise ValueError("Original alterado durante a análise")
+            if detection and width and height:
+                w, h, x, y = map(int, detection)
+                # Expand to even coordinates, preserving every detected pixel.
+                right, bottom = min(width, (x + w + 1) // 2 * 2), min(height, (y + h + 1) // 2 * 2)
+                x, y = x // 2 * 2, y // 2 * 2
+                w, h = right - x, bottom - y
+                if (w > 0 and h > 0 and (w < width or h < height)
+                    and abs(x - (width - right)) <= 2 and abs(y - (height - bottom)) <= 2
+                    and w >= width // 2 and h >= height // 2):
+                    crop = f"crop={w}:{h}:{x}:{y}"
+        if fast_start and videos and not crop and source.suffix.lower() in {".mp4", ".m4v", ".mov"} and video_ok and audio_ok and audio_order_ok and subtitles_ok and all(s["codec_name"] != "hevc" or s.get("codec_tag_string") == "hvc1" for s in videos): return
         if fast_start and not videos and subtitles_ok and source.suffix.lower() in {".mp3", ".aac", ".m4a", ".wav", ".aiff"} and all(s["codec_name"] in {"aac", "mp3", "alac", "pcm_s16le", "pcm_s24le"} for s in audios): return
         if len(videos) > 1: raise ValueError("Múltiplas faixas de vídeo exigem conversão manual")
-        if any(s["codec_name"] not in {"subrip", "ass", "ssa", "webvtt", "mov_text", "text"} for s in subtitles):
+        if not text_subtitles:
             raise ValueError("Legendas de imagem não podem ser descartadas automaticamente")
         target = source.with_suffix(".mp4" if videos else ".m4a")
         if target != source and target.exists(): raise ValueError(f"Já existe {target.name}; não será sobrescrito")
@@ -365,9 +405,13 @@ class BjornDaemon:
             output = Path(staging) / target.name
             command = [ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-xerror", "-i", str(source)]
             if videos:
-                command += ["-map", f"0:{videos[0]['index']}", "-c:v", "copy" if video_ok else "libx264"]
-                if not video_ok: command += ["-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p", "-threads", "2", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2"]
-                if video_ok and videos[0]["codec_name"] == "hevc": command += ["-tag:v", "hvc1"]
+                encode_video = not video_ok or crop is not None
+                command += ["-map", f"0:{videos[0]['index']}", "-c:v", "libx264" if encode_video else "copy"]
+                if encode_video:
+                    filters = [crop] if crop else []
+                    filters.append("scale=trunc(iw/2)*2:trunc(ih/2)*2")
+                    command += ["-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p", "-threads", "2", "-vf", ",".join(filters)]
+                if not encode_video and videos[0]["codec_name"] == "hevc": command += ["-tag:v", "hvc1"]
             for i, stream in enumerate(audios):
                 command += ["-map", f"0:{stream['index']}", f"-disposition:a:{i}", "+default" if i == 0 else "-default"]
             command += ["-c:a", "copy" if audio_ok else "aac"]
@@ -379,19 +423,6 @@ class BjornDaemon:
                 command += ["-map", f"0:{stream['index']}", f"-disposition:s:{i}", "+default" if i == 0 else "-default"]
             if subtitles: command += ["-c:s", "mov_text"]
             command += ["-map_metadata", "0", "-map_chapters", "0", "-movflags", "+faststart", str(output)]
-            def run(arguments):
-                with tempfile.TemporaryFile() as log:
-                    with subprocess.Popen(arguments, stdout=subprocess.DEVNULL, stderr=log) as process:
-                        while process.poll() is None:
-                            if stopped.wait(0.2):
-                                process.terminate()
-                                try: process.wait(timeout=5)
-                                except subprocess.TimeoutExpired: process.kill(); process.wait()
-                                return False
-                        if process.returncode:
-                            log.seek(0)
-                            raise ValueError(log.read().decode(errors="replace")[-1000:])
-                return True
             if not run(command): return
             result = probe(output)
             if abs(float(result["format"].get("duration", 0)) - duration) > max(1, duration * 0.001): raise ValueError("Duração da conversão não confere")

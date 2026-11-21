@@ -149,9 +149,13 @@ private struct VideoPreview: View {
 private struct VideoSurface: NSViewRepresentable {
     let player: AVPlayer
     var nativeControls = false
+    var videoGravity: AVLayerVideoGravity = .resizeAspect
 
     func makeNSView(context: Context) -> PlayerLayerView { PlayerLayerView(player: player) }
-    func updateNSView(_ view: PlayerLayerView, context: Context) { view.player = player }
+    func updateNSView(_ view: PlayerLayerView, context: Context) {
+        view.player = player
+        (view.layer as? AVPlayerLayer)?.videoGravity = videoGravity
+    }
 
     final class PlayerLayerView: NSView {
         var player: AVPlayer { didSet { (layer as? AVPlayerLayer)?.player = player } }
@@ -172,12 +176,13 @@ private struct VideoSurface: NSViewRepresentable {
 private struct VideoSurface: UIViewControllerRepresentable {
     let player: AVPlayer
     var nativeControls = false
+    var videoGravity: AVLayerVideoGravity = .resizeAspect
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
         controller.showsPlaybackControls = nativeControls
         controller.speeds = []
-        controller.videoGravity = .resizeAspect
+        controller.videoGravity = videoGravity
         controller.player = player
         return controller
     }
@@ -185,6 +190,7 @@ private struct VideoSurface: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
         if controller.player !== player { controller.player = player }
         controller.showsPlaybackControls = nativeControls
+        controller.videoGravity = videoGravity
     }
 }
 #endif
@@ -258,6 +264,7 @@ struct ContentView: View {
     @State private var airPlaySpeedTask: Task<Void, Never>?
     @State private var preparingSpeed = false
     @State private var playbackTimeScale = 1.0
+    @AppStorage("fullscreen-video-zoom") private var fullscreenVideoZoom = false
     @AppStorage("auto-play-next") private var autoPlayNext = true
     @AppStorage("preferred-audio-language") private var preferredAudioLanguage = ""
     @AppStorage("preferred-subtitle-language") private var preferredSubtitleLanguage = "pt-BR"
@@ -1284,7 +1291,7 @@ struct ContentView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             if airPlayRouteActive || playingItem?.content_type.hasPrefix("audio/") != true {
-                VideoSurface(player: player, nativeControls: airPlayRouteActive)
+                VideoSurface(player: player, nativeControls: airPlayRouteActive, videoGravity: fullscreenVideoZoom && !airPlayRouteActive ? .resizeAspectFill : .resizeAspect)
                     .padding(.bottom, showVisualText && visualTrack != nil && !airPlayRouteActive ? 64 : 0)
                     .ignoresSafeArea(.container, edges: showsSpeedPicker || showsPlaylist ? [] : .all)
             }
@@ -1298,7 +1305,7 @@ struct ContentView: View {
                 })
             }
             if showVisualText, let visualTrack, !airPlayRouteActive {
-                VisualSubtitleOverlay(track: visualTrack, time: playbackPosition).allowsHitTesting(false)
+                VisualSubtitleOverlay(track: visualTrack, time: playbackPosition, fillsVideo: fullscreenVideoZoom).allowsHitTesting(false)
             }
             if isBuffering { ProgressView().controlSize(.large).tint(.white) }
             if showsLandscapeControls && !airPlayRouteActive {
@@ -1307,6 +1314,16 @@ struct ContentView: View {
                         Spacer()
                         audioTracksButton(player)
                         if let item = playingItem, item.content_type.hasPrefix("video/") { subtitlesButton(player, item) }
+                        if playingItem?.content_type.hasPrefix("video/") == true {
+                            Button { fullscreenVideoZoom.toggle(); showLandscapeControls() } label: {
+                                Image(systemName: fullscreenVideoZoom ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                                    .frame(width: BjornDesign.actionSize, height: BjornDesign.actionSize)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Preencher tela")
+                            .accessibilityValue(fullscreenVideoZoom ? "Ativado" : "Desativado")
+                            .accessibilityHint("Pode cortar as bordas do vídeo")
+                        }
                         castButton().environment(\.colorScheme, .dark); playlistButton(); speedButton()
                     }
                     Spacer()

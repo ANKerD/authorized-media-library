@@ -8,7 +8,7 @@ Os clientes acessam o servidor diretamente pela rede local ou pelo Tailscale. A 
 
 Os clientes Apple registram localmente a ordem recente de reprodução para a seção Continuar assistindo; o progresso continua sincronizado com o servidor. A atualização periódica da biblioteca ocorre com o app ativo. Veja [clientes Apple](apple-clients.md).
 
-O preparo de mídia preserva as faixas de áudio e usa como principal a faixa marcada na entrada, conforme detalhado em [Server](server.md).
+O preparo de mídia preserva as faixas de áudio, usa como principal a faixa marcada na entrada e pode remover faixas pretas incorporadas em novos vídeos, conforme detalhado em [Server](server.md). No player móvel, o zoom em tela cheia também funciona com arquivos já baixados.
 
 O daemon usa o servidor local do LM Studio para as funções de IA de legendas e para o fallback de download. O modelo é selecionado nas configurações do Bjorn Server.
 
