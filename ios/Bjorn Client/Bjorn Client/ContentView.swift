@@ -96,10 +96,11 @@ private struct VideoPreview: View {
     }()
     let url: URL
     let revision: String?
+    var position: Double? = nil
     @State private var image: PlatformImage?
     @State private var generator: AVAssetImageGenerator?
 
-    private var cacheKey: NSString { "\(url.absoluteString)|\(revision ?? "")" as NSString }
+    private var cacheKey: NSString { "\(url.absoluteString)|\(revision ?? "")|\(position.map { String($0) } ?? "")" as NSString }
 
     var body: some View {
         Group {
@@ -121,10 +122,11 @@ private struct VideoPreview: View {
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: 480, height: 270)
+        if position != nil { generator.requestedTimeToleranceBefore = .zero; generator.requestedTimeToleranceAfter = .zero }
         self.generator = generator
         Task {
             let duration = (try? await asset.load(.duration))?.seconds ?? 15
-            let position = duration.isFinite && duration > 0 ? min(duration * 0.2, 300) : 3
+            let position = self.position ?? (duration.isFinite && duration > 0 ? min(duration * 0.2, 300) : 3)
             guard self.generator === generator else { return }
             generator.generateCGImageAsynchronously(for: CMTime(seconds: position, preferredTimescale: 600)) { image, _, _ in
                 guard let image else { return }
@@ -283,7 +285,7 @@ struct ContentView: View {
     @State private var playbackDuration = 0.0
     @State private var isBuffering = false
     @State private var isScrubbing = false
-    @State private var lastSavedPosition = 0.0
+    @State private var continueWatchingPositions: [String: Double] = [:]
     @State private var removalFolder: Folder?
     @State private var downloadToRemove: MediaItem?
     @State private var pendingBulkDownload: PendingBulkDownload?
@@ -337,6 +339,7 @@ struct ContentView: View {
         mainLayout
         .tint(BjornDesign.accent)
         .onAppear {
+            continueWatchingPositions = cache.savedPositions
             #if os(macOS)
             desktopDelegate.stopPlayback = {
                 player?.pause()
@@ -554,6 +557,10 @@ struct ContentView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .task(id: playingItem?.id) { await saveProgressPeriodically() }
+        .onChange(of: selectedTab) { _, tab in
+            if tab == 0 { continueWatchingPositions = cache.savedPositions }
         }
     }
 
@@ -801,7 +808,7 @@ struct ContentView: View {
                         .filter { libraryFilter == .all || folderContents(in: $0).contains(where: matchesLibraryFilter) }
                     let contents = (searchQuery.isEmpty ? cache.visibleItems.filter { $0.folder_id == folderID && (selectedServerID.isEmpty || $0.server_id == selectedServerID) } : matchingSearchMedia)
                         .filter(matchesLibraryFilter)
-                    if folderPath.isEmpty && searchQuery.isEmpty && (libraryFilter == .all || libraryFilter == .video) && !continueWatching.isEmpty {
+                    if selectedTab == 0 && folderPath.isEmpty && searchQuery.isEmpty && (libraryFilter == .all || libraryFilter == .video) && !continueWatching.isEmpty {
                         continueWatchingSection
                     }
                     if cache.isLoading && cache.items.isEmpty {
@@ -866,12 +873,22 @@ struct ContentView: View {
     }
 
     private var continueWatching: [MediaItem] {
-        Array(cache.visibleItems.filter { item in
+        let eligible = cache.visibleItems.enumerated().filter { _, item in
             let progress = cache.watchedProgress(for: item)
             return item.content_type.hasPrefix("video/") && progress > 0 && progress < 0.9 &&
                 (selectedServerID.isEmpty || item.server_id == selectedServerID) &&
                 (cache.localURL(for: item) != nil || (item.isReady && item.isAvailable != false && cache.connection != .offline))
-        }.prefix(12))
+        }.sorted {
+            let left = cache.lastPlayed[$0.element.id] ?? 0, right = cache.lastPlayed[$1.element.id] ?? 0
+            return left == right ? $0.offset < $1.offset : left > right
+        }
+        var folders = Set<String>()
+        var result: [MediaItem] = []
+        for (_, item) in eligible where folders.insert(item.server_id + ":" + (item.folder_id ?? item.id)).inserted {
+            result.append(item)
+            if result.count == 5 { break }
+        }
+        return result
     }
 
     private var continueWatchingSection: some View {
@@ -881,7 +898,13 @@ struct ContentView: View {
                     ForEach(continueWatching) { item in
                         Button { open(item) } label: {
                             VStack(alignment: .leading, spacing: 6) {
-                                mediaArtwork(item, size: 180)
+                                Group {
+                                    if let url = cache.localURL(for: item) ?? cache.previewURL(for: item) {
+                                        VideoPreview(url: url, revision: cache.localRevision(for: item) ?? item.revision, position: continueWatchingPositions[item.id] ?? cache.savedPositions[item.id] ?? 0)
+                                    } else {
+                                        Image(systemName: "film").foregroundStyle(.secondary)
+                                    }
+                                }
                                     .frame(width: 180, height: 100)
                                     .clipped()
                                     .clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius))
@@ -2560,8 +2583,7 @@ struct ContentView: View {
         player.isMuted = false; player.volume = 1
         #endif
         player.defaultRate = Float(usingAirPlay ? 1 : speed)
-        cache.markPlayed(item)
-        self.player = player; playingItem = item; playbackSource = url; loadedLocalRevision = url.isFileURL ? cache.localRevision(for: item) : nil; playbackPosition = position; pendingSeek = position; playbackDuration = 0; lastSavedPosition = position; isBuffering = true
+        self.player = player; playingItem = item; playbackSource = url; loadedLocalRevision = url.isFileURL ? cache.localRevision(for: item) : nil; playbackPosition = position; pendingSeek = position; playbackDuration = 0; isBuffering = true
         playbackPresentation.observe(player)
         tracePlayback("item replaced", player: player)
         externalPlaybackObserver = player.observe(\.isExternalPlaybackActive, options: [.old, .new]) { observed, change in
@@ -2634,7 +2656,6 @@ struct ContentView: View {
             }
             if !isScrubbing, pendingSeek == nil { playbackPosition = seconds; playbackDuration = duration.isFinite ? duration : 0 }
             updateNowPlaying(item, player: player)
-            if !isScrubbing, pendingSeek == nil, player.timeControlStatus == .playing, abs(seconds - lastSavedPosition) >= 10 { tracePlayback("advancing", player: player); lastSavedPosition = seconds; Task { await cache.savePlaybackPosition(for: item, seconds: seconds, duration: duration) } }
         }
         stateObserver = player.observe(\.timeControlStatus, options: [.new]) { [cache, weak player] _, _ in
             guard let player else { return }
@@ -2643,6 +2664,7 @@ struct ContentView: View {
                 tracePlayback("time control changed", player: player)
                 let status = player.timeControlStatus
                 isBuffering = status == .waitingToPlayAtSpecifiedRate
+                if status == .playing { cache.markPlayed(item) }
                 playbackPresentation.refresh(player)
                 if status == .paused { savePosition() }
                 updateNowPlaying(item, player: player)
@@ -2706,6 +2728,19 @@ struct ContentView: View {
         guard let player, let item = playingItem else { return }
         let seconds = pendingSeek ?? (player.currentTime().seconds * playbackTimeScale), duration = (player.currentItem?.duration.seconds ?? 0) * playbackTimeScale
         Task { await cache.savePlaybackPosition(for: item, seconds: seconds, duration: duration) }
+    }
+
+    private func saveProgressPeriodically() async {
+        guard playingItem != nil else { return }
+        let timer = Task.detached(priority: .utility) {
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(10)) } catch { return }
+                await MainActor.run {
+                    if selectedNetworkTV == nil, !isScrubbing, pendingSeek == nil, player?.timeControlStatus == .playing { savePosition() }
+                }
+            }
+        }
+        await withTaskCancellationHandler { await timer.value } onCancel: { timer.cancel() }
     }
 
     private func configureRemoteCommands() {

@@ -167,6 +167,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     @Published var folders: [Folder] = []
     @Published var downloads: [String: DownloadStatus] = [:]
     @Published private(set) var watchedProgress: [String: Double] = [:]
+    @Published private(set) var lastPlayed: [String: Double] = UserDefaults.standard.dictionary(forKey: "bjorn-last-played") as? [String: Double] ?? [:]
     @Published var status = ""
     @Published private(set) var isLoading = true
     @Published private(set) var connection: LibraryConnection = .unknown
@@ -565,6 +566,8 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     func previewURL(for item: MediaItem) -> URL? { item.isReady ? localURL(for: item) ?? endpointURL("/api/media/\(item.id)", serverID: item.server_id) : nil }
 
     func markPlayed(_ item: MediaItem) {
+        lastPlayed[item.id] = Date().timeIntervalSince1970
+        UserDefaults.standard.set(lastPlayed, forKey: "bjorn-last-played")
         guard let index = files.firstIndex(where: { $0.id == item.id }) else { return }
         files[index].accessedAt = .now; saveMetadata()
     }
@@ -670,6 +673,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     func watchedProgress(for item: MediaItem) -> Double { watchedProgress[item.id] ?? 0 }
+    var savedPositions: [String: Double] { UserDefaults.standard.dictionary(forKey: progressKey) as? [String: Double] ?? [:] }
 
     func urlSession(_: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         guard let id = downloadTask.taskDescription else { return }

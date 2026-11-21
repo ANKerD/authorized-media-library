@@ -23,7 +23,7 @@ Ao fechar a última janela do Desktop, o cliente pausa a reprodução local e so
 
 No Desktop, o vídeo usa controles sempre visíveis para reprodução, posição, volume, velocidade, áudio, legendas e transmissão. Um botão no canto inferior direito maximiza o vídeo na janela e Esc retorna à visualização normal. O botão de fechar salva a posição, encerra o AVPlayer e retorna à biblioteca; a fila lateral pode ser aberta ou fechada.
 
-Miniaturas de vídeos locais são extraídas no dispositivo; vídeos transmitidos usam a miniatura gerada pelo servidor, com a revisão do arquivo na URL.
+Miniaturas de vídeos locais são extraídas no dispositivo; vídeos transmitidos normalmente usam a miniatura gerada pelo servidor, com a revisão do arquivo na URL. Continuar assistindo mostra até cinco vídeos incompletos, um por pasta, ordenados pela última reprodução registrada neste dispositivo. Registros anteriores sem data ficam depois dos que têm data, na ordem da biblioteca; a ordem recente não é sincronizada entre dispositivos. Ao abrir a biblioteca, os quadros são extraídos de forma assíncrona da posição salva, inclusive por leitura remota quando não há cópia local. O progresso é salvo periodicamente a cada dez segundos enquanto o player local está reproduzindo, além dos salvamentos em pausa e saída; a execução em segundo plano depende do sistema.
 
 Quando o servidor informa uma falha de preparo, a biblioteca mostra a causa resumida e a recomendação de nova tentativa quando disponível. Falhas sem diagnóstico registrado são apresentadas como causa desconhecida.
 
