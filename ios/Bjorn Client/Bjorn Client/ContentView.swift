@@ -506,8 +506,21 @@ struct ContentView: View {
                         }
                     }
                     .background(.black)
-                    .animation(.easeInOut(duration: 0.25), value: showsPlaylist)
-                    .animation(.easeInOut(duration: 0.25), value: showsSpeedPicker)
+                    .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { drag in
+                        guard abs(drag.translation.width) > abs(drag.translation.height),
+                              abs(drag.translation.width) > 60 else { return }
+                        let panelWidth = min(360, geometry.size.width * 0.4)
+                        if showsPlaylist, drag.startLocation.x >= geometry.size.width - panelWidth, drag.translation.width > 0 {
+                            showsPlaylist = false
+                            showLandscapeControls()
+                        } else if !showsPlaylist, !showsSpeedPicker, drag.startLocation.x >= geometry.size.width - 44,
+                                  drag.startLocation.y < geometry.size.height - 80, drag.translation.width < 0 {
+                            showsPlaylist = true
+                            keepLandscapeControlsVisible()
+                        }
+                    })
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: showsPlaylist)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: showsSpeedPicker)
                 } else {
                     Group {
                     #if os(macOS)
