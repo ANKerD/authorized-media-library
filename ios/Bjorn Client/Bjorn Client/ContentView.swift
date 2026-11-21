@@ -192,6 +192,8 @@ private enum LibraryFilter: String, CaseIterable {
     case all = "Tudo", music = "Música", video = "Vídeos", podcast = "Podcasts", downloaded = "Baixados"
 }
 
+private let speedQuickAccessEnabled = false
+
 private struct PendingBulkDownload: Identifiable {
     let id = UUID()
     let items: [MediaItem]
@@ -1788,13 +1790,15 @@ struct ContentView: View {
                 Text("4x").font(.body.monospacedDigit()).frame(width: 40)
             }
             .padding(.bottom, 8)
-            HStack {
-                ForEach([1.0, 1.5, 2.0, 3.0, 4.0], id: \.self) { rate in
-                    Button("\(rate, specifier: "%.2g")x") { setSpeed(rate, player) }
-                        .buttonStyle(.bordered)
-                        .disabled(rate > maximumPlaybackSpeed)
-                        .tint(rate == speed ? BjornDesign.accent : .secondary)
-                        .frame(maxWidth: .infinity)
+            if speedQuickAccessEnabled {
+                HStack {
+                    ForEach([1.0, 1.5, 2.0, 3.0, 4.0], id: \.self) { rate in
+                        Button("\(rate, specifier: "%.2g")x") { setSpeed(rate, player) }
+                            .buttonStyle(.bordered)
+                            .disabled(rate > maximumPlaybackSpeed)
+                            .tint(rate == speed ? BjornDesign.accent : .secondary)
+                            .frame(maxWidth: .infinity)
+                    }
                 }
             }
             if isAirPlaySpeedLimited { Text("AirPlay: limite de 2× para evitar engasgos no receptor.").font(.caption).foregroundStyle(.secondary) }
@@ -1815,13 +1819,15 @@ struct ContentView: View {
                     }
                     if isAirPlaySpeedLimited { Text("AirPlay: limite de 2× para evitar engasgos no receptor.").font(.caption).foregroundStyle(.secondary) }
                 }
-                Section("Acesso rápido") {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 64))], spacing: 12) {
-                        ForEach([0.5, 1, 1.25, 1.5, 2, 3, 4], id: \.self) { rate in
-                            Button("\(rate, specifier: "%.2g")x") { setSpeed(rate, player) }
-                                .buttonStyle(.bordered)
-                                .disabled(rate > maximumPlaybackSpeed)
-                                .tint(rate == speed ? BjornDesign.accent : .secondary)
+                if speedQuickAccessEnabled {
+                    Section("Acesso rápido") {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 64))], spacing: 12) {
+                            ForEach([0.5, 1, 1.25, 1.5, 2, 3, 4], id: \.self) { rate in
+                                Button("\(rate, specifier: "%.2g")x") { setSpeed(rate, player) }
+                                    .buttonStyle(.bordered)
+                                    .disabled(rate > maximumPlaybackSpeed)
+                                    .tint(rate == speed ? BjornDesign.accent : .secondary)
+                            }
                         }
                     }
                 }
