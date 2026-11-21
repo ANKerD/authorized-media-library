@@ -495,7 +495,6 @@ struct ContentView: View {
                     HStack(spacing: 0) {
                         landscapePlayer(player)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .clipped()
                         if showsSpeedPicker {
                             speedPicker(player)
                                 .frame(width: min(360, geometry.size.width * 0.4))
@@ -1274,6 +1273,7 @@ struct ContentView: View {
             if airPlayRouteActive || playingItem?.content_type.hasPrefix("audio/") != true {
                 VideoSurface(player: player, nativeControls: airPlayRouteActive)
                     .padding(.bottom, showVisualText && visualTrack != nil && !airPlayRouteActive ? 64 : 0)
+                    .ignoresSafeArea(.container, edges: showsSpeedPicker || showsPlaylist ? [] : .all)
             }
             if !airPlayRouteActive { Color.clear
                 .contentShape(Rectangle())
