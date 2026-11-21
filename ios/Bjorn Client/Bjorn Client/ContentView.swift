@@ -371,15 +371,15 @@ struct ContentView: View {
         .task(id: "\(playingItem?.id ?? "")|\(preferredSubtitleLanguage)|\(cache.connection)") {
             if let item = playingItem { _ = await cache.visualSubtitles(for: item, language: visualSubtitleLanguage) }
         }
-        .task(id: "\(apiBase)|\(privateURLs)|\(importServerID)") {
+        .task(id: "\(apiBase)|\(privateURLs)|\(importServerID)|\(scenePhase == .active)") {
+            guard scenePhase == .active else { return }
             while !Task.isCancelled {
                 await cache.load(base: apiBase, privateURLs: privateURLs, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular)
                 try? await Task.sleep(nanoseconds: 15_000_000_000)
             }
         }
         .onChange(of: scenePhase) { phase in
-            if phase != .active { savePosition() }
-            else { Task { await cache.load(base: apiBase, privateURLs: privateURLs, quotaMB: quotaMB, syncOnWiFi: syncOnWiFi, syncOnCellular: syncOnCellular) } }
+            if phase != .active { savePosition(); cache.pauseLibraryWork() }
         }
         #if os(iOS)
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { notification in
@@ -2654,7 +2654,7 @@ struct ContentView: View {
                 guard pendingSeek == nil else { return }
                 airPlayFileServer.update(position: seconds)
             }
-            if !isScrubbing, pendingSeek == nil { playbackPosition = seconds; playbackDuration = duration.isFinite ? duration : 0 }
+            if scenePhase == .active, !isScrubbing, pendingSeek == nil { playbackPosition = seconds; playbackDuration = duration.isFinite ? duration : 0 }
             updateNowPlaying(item, player: player)
         }
         stateObserver = player.observe(\.timeControlStatus, options: [.new]) { [cache, weak player] _, _ in

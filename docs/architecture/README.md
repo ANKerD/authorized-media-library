@@ -6,7 +6,7 @@ No macOS, fechar a janela do Bjorn Server encerra a interface; o daemon iniciado
 
 Os clientes acessam o servidor diretamente pela rede local ou pelo Tailscale. A distribuição local dos aplicativos é servida pelo próprio Bjorn Server. O antigo backend Cloud Run e Firebase não fazem parte do runtime atual.
 
-Os clientes Apple registram localmente a ordem recente de reprodução para a seção Continuar assistindo; o progresso continua sincronizado com o servidor. Veja [clientes Apple](apple-clients.md).
+Os clientes Apple registram localmente a ordem recente de reprodução para a seção Continuar assistindo; o progresso continua sincronizado com o servidor. A atualização periódica da biblioteca ocorre com o app ativo. Veja [clientes Apple](apple-clients.md).
 
 O preparo de mídia preserva as faixas de áudio e usa como principal a faixa marcada na entrada, conforme detalhado em [Server](server.md).
 

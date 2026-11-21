@@ -56,7 +56,7 @@ private enum SubtitleDelta {
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
         var hash = SHA256()
-        while let block = try file.read(upToCount: 1_048_576), !block.isEmpty { hash.update(data: block) }
+        while let block = try file.read(upToCount: 1_048_576), !block.isEmpty { try Task.checkCancellation(); hash.update(data: block) }
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
     nonisolated static func apply(_ plan: Plan, to sourceURL: URL, baseSize: Int64) throws -> URL? {
@@ -87,6 +87,7 @@ private enum SubtitleDelta {
                 try source.seek(toOffset: UInt64(range[0]))
                 var remaining = range[1]
                 while remaining > 0 {
+                    try Task.checkCancellation()
                     guard let data = try source.read(upToCount: Int(min(remaining, 1_048_576))), !data.isEmpty else { throw URLError(.cannotDecodeContentData) }
                     try append(data); remaining -= Int64(data.count)
                 }
@@ -209,7 +210,9 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     private var activeDownloadIDs: Set<String> = []
     private var activeRequests: [String: DownloadRequest] = [:]
     private var subtitleSyncTask: Task<Void, Never>?
+    private var visualSyncTask: Task<Void, Never>?
     private var subtitleAttempts: [String: Date] = [:]
+    private var subtitleDigests: [String: (path: String, size: Int64, modified: Date, digest: String)] = [:]
     private let maxConcurrentDownloads = 6
 
     var activeDownloads: [MediaItem] { items.filter { activeDownloadIDs.contains($0.id) && downloads[$0.id]?.state == .downloading && localURL(for: $0) == nil } }
@@ -315,9 +318,16 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
             homeBase = nextRoutes.values.first?.base ?? ""; usingPrivateServer = nextRoutes.values.allSatisfy(\.isRemote)
             let library = LibraryResponse(server_id: "", media: catalogues.flatMap(\.media), folders: catalogues.flatMap(\.folders))
             if mergeServerLibrary(library, connectedServerIDs: connected) { saveLibrary() }
-            Task {
-                for item in items where localURL(for: item) != nil {
-                    for language in item.visual_languages ?? [] { _ = await visualSubtitles(for: item, language: language) }
+            if visualSyncTask == nil {
+                visualSyncTask = Task {
+                    defer { visualSyncTask = nil }
+                    for item in items where localURL(for: item) != nil {
+                        guard !Task.isCancelled else { return }
+                        for language in item.visual_languages ?? [] {
+                            guard !Task.isCancelled else { return }
+                            _ = await visualSubtitles(for: item, language: language)
+                        }
+                    }
                 }
             }
             syncSubtitleUpdates(allowsCellular: syncOnCellular)
@@ -355,14 +365,18 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
                 }
             } catch { status = "Não foi possível acessar os links compartilhados: \(error.localizedDescription)" }
             #endif
+            let previousDesired = desiredDownloads, previousDirty = dirtyDownloads
             for serverID in nextRoutes.keys {
                 if dirtyDownloads.contains(serverID) { continue }
                 if let serverDownloads = await fetchDesiredDownloads(for: serverID) {
+                    if dirtyDownloads.contains(serverID) { continue }
                     if serverDownloads.configured { desiredDownloads.formUnion(serverDownloads.media_ids.filter { !manuallyRemoved.contains($0) }) }
-                    else { await saveDesiredDownloadsToServer() }
+                    let local = Set(items.filter { $0.server_id == serverID && desiredDownloads.contains($0.id) }.map(\.id))
+                    if !serverDownloads.configured || local != Set(serverDownloads.media_ids) { dirtyDownloads.insert(serverID) }
                 }
             }
-            UserDefaults.standard.set(Array(desiredDownloads), forKey: desiredDownloadsKey)
+            if desiredDownloads != previousDesired { UserDefaults.standard.set(Array(desiredDownloads), forKey: desiredDownloadsKey) }
+            if dirtyDownloads != previousDirty { UserDefaults.standard.set(Array(dirtyDownloads), forKey: dirtyDownloadsKey) }
             await saveDesiredDownloadsToServer()
             let pending = Set(UserDefaults.standard.stringArray(forKey: pendingProgressKey) ?? [])
             for item in items where pending.contains(item.id) {
@@ -531,6 +545,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
                 guard let data = try? Data(contentsOf: local) else { return nil as VisualSubtitleTrack? }
                 return try? JSONDecoder().decode(VisualSubtitleTrack.self, from: data)
             }.value
+            guard !Task.isCancelled else { return visualTracks[key] }
             let latest = items.first(where: { $0.id == item.id }) ?? item
             let latestRevision = localURL(for: latest) == nil ? latest.revision : files.first(where: { $0.id == latest.id })?.revision ?? latest.revision
             guard latestRevision == revision else { return visualTracks[key] }
@@ -552,7 +567,10 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
                   track.cues.allSatisfy({ $0.start >= 0 && $0.end > $0.start && $0.box.count == 4 && $0.box.allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= 1 }) }) else { return visualTracks[key] }
             try data.write(to: local, options: .atomic)
             visualTracks[key] = track
-        } catch { return visualTracks[key] }
+        } catch {
+            if Task.isCancelled { visualChecked.removeValue(forKey: key) }
+            return visualTracks[key]
+        }
         return visualTracks[key]
     }
 
@@ -869,7 +887,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     private func saveDesiredDownloadsToServer() async {
-        for serverID in Set(items.map(\.server_id)) {
+        for serverID in dirtyDownloads {
             guard let url = desiredDownloadsURL(for: serverID) else { continue }
             do {
                 let ids = desiredDownloads.filter { id in items.first(where: { $0.id == id })?.server_id == serverID }.sorted()
@@ -928,27 +946,41 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         guard let quotaBytes, files.reduce(0, { $0 + $1.size }) + incoming > quotaBytes else { return }
         throw CocoaError(.fileWriteOutOfSpace)
     }
+    func pauseLibraryWork() { subtitleSyncTask?.cancel(); visualSyncTask?.cancel() }
+
     private func syncSubtitleUpdates(allowsCellular: Bool) {
+        var metadataChanged = false
         let pending = items.filter { item in
             guard item.isReady, item.isAvailable != false, item.content_type.hasPrefix("video/"), ["mp4", "mov", "m4v"].contains(URL(fileURLWithPath: item.sort_key).pathExtension.lowercased()), let revision = item.revision,
                   let index = files.firstIndex(where: { $0.id == item.id }), files[index].revision != revision,
                   !activeDownloadIDs.contains(item.id), fm.fileExists(atPath: files[index].path) else { return false }
-            files[index].pendingRevision = revision
+            if files[index].pendingRevision != revision { files[index].pendingRevision = revision; metadataChanged = true }
             return Date().timeIntervalSince(subtitleAttempts[item.id] ?? .distantPast) > 60
         }
-        saveMetadata()
+        if metadataChanged { saveMetadata() }
         guard subtitleSyncTask == nil, !pending.isEmpty else { return }
         subtitleSyncTask = Task { [weak self] in
             guard let self else { return }
             defer { subtitleSyncTask = nil }
             for item in pending {
+                guard !Task.isCancelled else { return }
                 guard let file = files.first(where: { $0.id == item.id }), let endpoint = endpointURL("/api/media/\(item.id)/subtitle-patch", serverID: item.server_id) else { continue }
                 subtitleAttempts[item.id] = .now
                 let local = URL(fileURLWithPath: file.path)
                 do {
                     let sourceValues = try local.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
                     guard let sourceSize = sourceValues.fileSize.map(Int64.init), sourceSize == file.size || sourceSize == item.size else { throw URLError(.cannotDecodeContentData) }
-                    let digest = try await Task.detached(priority: .utility) { try SubtitleDelta.digest(local) }.value
+                    let digest: String
+                    if let modified = sourceValues.contentModificationDate, let cached = subtitleDigests[item.id],
+                       cached.path == file.path, cached.size == sourceSize, cached.modified == modified {
+                        digest = cached.digest
+                    } else {
+                        let hashing = Task.detached(priority: .utility) { try SubtitleDelta.digest(local) }
+                        digest = try await withTaskCancellationHandler { try await hashing.value } onCancel: { hashing.cancel() }
+                        let current = try local.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+                        guard current.fileSize == sourceValues.fileSize, current.contentModificationDate == sourceValues.contentModificationDate else { continue }
+                        if let modified = sourceValues.contentModificationDate { subtitleDigests[item.id] = (file.path, sourceSize, modified, digest) }
+                    }
                     var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)!
                     components.queryItems = [URLQueryItem(name: "base", value: digest), URLQueryItem(name: "size", value: String(sourceSize))]
                     var request = URLRequest(url: components.url!, timeoutInterval: 300)
@@ -958,7 +990,8 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
                     let plan = try await Task.detached(priority: .utility) { try JSONDecoder().decode(SubtitleDelta.Plan.self, from: data) }.value
                     guard plan.base_sha256 == digest, plan.revision == item.revision, plan.size == item.size else { throw URLError(.cannotDecodeContentData) }
                     try makeRoom(for: max(0, plan.size - file.size))
-                    let staged = try await Task.detached(priority: .utility) { try SubtitleDelta.apply(plan, to: local, baseSize: sourceSize) }.value
+                    let applying = Task.detached(priority: .utility) { try SubtitleDelta.apply(plan, to: local, baseSize: sourceSize) }
+                    let staged = try await withTaskCancellationHandler { try await applying.value } onCancel: { applying.cancel() }
                     defer { if let staged { try? fm.removeItem(at: staged) } }
                     guard let index = files.firstIndex(where: { $0.id == item.id && $0.path == file.path && $0.size == file.size }),
                           let currentValues = try? local.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]), currentValues.fileSize == sourceValues.fileSize, currentValues.contentModificationDate == sourceValues.contentModificationDate else { continue }
@@ -967,7 +1000,10 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
                     saveMetadata()
                     downloads[item.id] = DownloadStatus(state: .downloaded, downloaded: plan.size, expected: plan.size)
                     for language in item.visual_languages ?? [] { _ = await visualSubtitles(for: item, language: language, refresh: true) }
-                } catch { status = "Não foi possível atualizar as legendas de \(item.title). O vídeo local foi preservado." }
+                } catch {
+                    if Task.isCancelled { subtitleAttempts.removeValue(forKey: item.id); return }
+                    status = "Não foi possível atualizar as legendas de \(item.title). O vídeo local foi preservado."
+                }
             }
         }
     }

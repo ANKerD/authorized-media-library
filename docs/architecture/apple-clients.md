@@ -4,6 +4,8 @@
 
 Os dois projetos compartilham SwiftUI, catálogo, downloads e reprodução. O Desktop tem um entry point próprio. AVPlayer executa a reprodução; um observador próprio acompanha seu estado e taxa para manter os controles sincronizados, inclusive após ações nos controles nativos. A interface organiza Biblioteca, Player e Configurações.
 
+A biblioteca é sincronizada periodicamente enquanto o app está ativo e ao voltar ao primeiro plano. A intenção de downloads é reenviada quando há mudanças locais pendentes ou divergência confirmada com o servidor. Em segundo plano, buscas e atualização incremental de legendas são canceladas; downloads já iniciados continuam sob controle do sistema, e o progresso de reprodução segue seu fluxo próprio. O hash de um arquivo usado para atualização de legendas é reutilizado enquanto caminho, tamanho e data de alteração não mudarem; a saída ainda é verificada antes da substituição.
+
 ```mermaid
 flowchart LR
     Discovery["Bonjour e servidores lembrados"] --> Cache["MediaCache"]
