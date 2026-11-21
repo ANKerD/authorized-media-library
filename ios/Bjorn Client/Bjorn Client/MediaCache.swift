@@ -164,8 +164,8 @@ private final class LocalNetworkPermission {
 
 @MainActor
 final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
-    @Published var items: [MediaItem] = []
-    @Published var folders: [Folder] = []
+    @Published var items: [MediaItem] = [] { didSet { folderContentsCache.removeAll() } }
+    @Published var folders: [Folder] = [] { didSet { folderContentsCache.removeAll() } }
     @Published var downloads: [String: DownloadStatus] = [:]
     @Published private(set) var watchedProgress: [String: Double] = [:]
     @Published private(set) var lastPlayed: [String: Double] = UserDefaults.standard.dictionary(forKey: "bjorn-last-played") as? [String: Double] ?? [:]
@@ -189,6 +189,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     private var cellularSession: URLSession!
     private let fm = FileManager.default
     private var files: [CachedFile] = []
+    private var folderContentsCache: [String: [MediaItem]] = [:]
     private let metadataKey = "authorized-media-cache"
     private let itemsKey = "authorized-media-library-items"
     private let foldersKey = "authorized-media-library-folders"
@@ -217,6 +218,19 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
     var activeDownloads: [MediaItem] { items.filter { activeDownloadIDs.contains($0.id) && downloads[$0.id]?.state == .downloading && localURL(for: $0) == nil } }
     var visibleItems: [MediaItem] { items }
+
+    func folderContents(in folder: Folder) -> [MediaItem] {
+        if let cached = folderContentsCache[folder.id] { return cached }
+        var folderIDs = Set([folder.id]), pending = [folder.id]
+        while let parentID = pending.popLast() {
+            for child in folders where child.parent_id == parentID && folderIDs.insert(child.id).inserted {
+                pending.append(child.id)
+            }
+        }
+        let result = items.filter { $0.folder_id.map(folderIDs.contains) ?? false }
+        folderContentsCache[folder.id] = result
+        return result
+    }
 
     override init() {
         deviceID = UserDefaults.standard.string(forKey: "authorized-media-device-id") ?? UUID().uuidString

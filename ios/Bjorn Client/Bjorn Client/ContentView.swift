@@ -94,11 +94,18 @@ private struct VideoPreview: View {
         cache.totalCostLimit = 32 * 1_024 * 1_024
         return cache
     }()
+    private static let generationQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 2
+        queue.qualityOfService = .utility
+        return queue
+    }()
     let url: URL
     let revision: String?
     var position: Double? = nil
     @State private var image: PlatformImage?
-    @State private var generator: AVAssetImageGenerator?
+    @State private var pendingGeneration: Task<Void, Never>?
+    @State private var operation: Operation?
 
     private var cacheKey: NSString { "\(url.absoluteString)|\(revision ?? "")|\(position.map { String($0) } ?? "")" as NSString }
 
@@ -107,42 +114,74 @@ private struct VideoPreview: View {
             if let image { Image(platformImage: image).resizable().scaledToFill().contrast(1.35) }
             else { Rectangle().fill(.quaternary).overlay { Image(systemName: "film").foregroundStyle(.secondary) } }
         }
-        .onAppear { generate() }
-        .onDisappear { generator?.cancelAllCGImageGeneration(); generator = nil }
+        .onAppear { scheduleGeneration() }
+        .onDisappear { cancelGeneration() }
         .onChange(of: cacheKey as String) { _, _ in
-            generator?.cancelAllCGImageGeneration(); generator = nil; image = nil
-            generate()
+            cancelGeneration(); image = nil
+            scheduleGeneration()
         }
     }
 
-    private func generate() {
+    private func scheduleGeneration() {
+        guard image == nil else { return }
+        if let cached = Self.images.object(forKey: cacheKey) { image = cached; return }
+        pendingGeneration = Task(priority: .utility) {
+            do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+            guard !Task.isCancelled else { return }
+            await generate()
+        }
+    }
+
+    private func cancelGeneration() {
+        pendingGeneration?.cancel(); pendingGeneration = nil
+        operation?.cancel(); operation = nil
+    }
+
+    private func generate() async {
         guard image == nil else { return }
         if let cached = Self.images.object(forKey: cacheKey) { image = cached; return }
         let asset = AVURLAsset(url: url)
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: 480, height: 270)
-        if position != nil { generator.requestedTimeToleranceBefore = .zero; generator.requestedTimeToleranceAfter = .zero }
-        self.generator = generator
-        Task {
+        let seconds: Double
+        if let position { seconds = position }
+        else {
             let duration = (try? await asset.load(.duration))?.seconds ?? 15
-            let position = self.position ?? (duration.isFinite && duration > 0 ? min(duration * 0.2, 300) : 3)
-            guard self.generator === generator else { return }
-            generator.generateCGImageAsynchronously(for: CMTime(seconds: position, preferredTimescale: 600)) { image, _, _ in
-                guard let image else { return }
+            seconds = duration.isFinite && duration > 0 ? min(duration * 0.2, 300) : 3
+        }
+        guard !Task.isCancelled else { return }
+        let exact = position != nil
+        let key = cacheKey as String
+        let operation = BlockOperation()
+        operation.addExecutionBlock { [weak operation] in
+            guard let operation, !operation.isCancelled else { return }
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: 480, height: 270)
+            if exact { generator.requestedTimeToleranceBefore = .zero; generator.requestedTimeToleranceAfter = .zero }
+            let completed = DispatchSemaphore(value: 0)
+            generator.generateCGImageAsynchronously(for: CMTime(seconds: seconds, preferredTimescale: 600)) { image, _, _ in
+                completed.signal()
                 DispatchQueue.main.async {
-                    guard self.generator === generator else { return }
-                    #if os(macOS)
-                    self.image = NSImage(cgImage: image, size: .zero)
-                    #else
-                    self.image = UIImage(cgImage: image)
-                    #endif
-                    if let result = self.image { Self.images.setObject(result, forKey: cacheKey, cost: image.bytesPerRow * image.height) }
-                    self.generator = nil
+                    guard self.operation === operation, !operation.isCancelled else { return }
+                    if let image {
+                        #if os(macOS)
+                        self.image = NSImage(cgImage: image, size: .zero)
+                        #else
+                        self.image = UIImage(cgImage: image)
+                        #endif
+                        if let result = self.image { Self.images.setObject(result, forKey: key as NSString, cost: image.bytesPerRow * image.height) }
+                    }
+                    self.operation = nil
                 }
             }
+            let deadline = Date().addingTimeInterval(15)
+            while completed.wait(timeout: .now() + 0.2) == .timedOut {
+                if operation.isCancelled || Date() >= deadline { generator.cancelAllCGImageGeneration(); return }
+            }
         }
+        self.operation = operation
+        Self.generationQueue.addOperation(operation)
     }
+
 }
 
 #if os(macOS)
@@ -435,7 +474,7 @@ struct ContentView: View {
             Text("\(item.title) não está mais no servidor. A cópia salva neste aparelho será removida.")
         }
         .confirmationDialog("Remover downloads da pasta?", item: $removalFolder, titleVisibility: .visible) { folder in
-            Button("Remover", role: .destructive) { folderContents(in: folder).forEach(cache.removeDownload) }
+            Button("Remover", role: .destructive) { cache.folderContents(in: folder).forEach(cache.removeDownload) }
         } message: { folder in Text("Os downloads em \(folder.name) e suas subpastas serão removidos deste dispositivo.") }
         .confirmationDialog("Quando baixar?", item: $pendingBulkDownload, titleVisibility: .visible) { request in
             Button("Aguardar Wi‑Fi") { Task { await cache.download(request.items, allowsCellular: false) } }
@@ -824,7 +863,7 @@ struct ContentView: View {
                     if searchQuery.isEmpty && !folderPath.isEmpty { breadcrumb }
                     let folderID = folderPath.last?.id
                     let folders = (searchQuery.isEmpty ? cache.folders.filter { $0.parent_id == folderID && (selectedServerID.isEmpty || $0.server_id == selectedServerID) } : matchingSearchFolders)
-                        .filter { libraryFilter == .all || folderContents(in: $0).contains(where: matchesLibraryFilter) }
+                        .filter { libraryFilter == .all || cache.folderContents(in: $0).contains(where: matchesLibraryFilter) }
                     let contents = (searchQuery.isEmpty ? cache.visibleItems.filter { $0.folder_id == folderID && (selectedServerID.isEmpty || $0.server_id == selectedServerID) } : matchingSearchMedia)
                         .filter(matchesLibraryFilter)
                     if selectedTab == 0 && folderPath.isEmpty && searchQuery.isEmpty && (libraryFilter == .all || libraryFilter == .video) && !continueWatching.isEmpty {
@@ -2033,17 +2072,11 @@ struct ContentView: View {
     }
 
     private func folderRow(_ folder: Folder) -> some View {
-        let contents = folderContents(in: folder)
-        let downloadedCount = contents.count { cache.localURL(for: $0) != nil }
-        let hasPendingDownloads = contents.contains {
-            [.queued, .downloading].contains(cache.downloadStatus(for: $0).state)
-        }
-        let allContentsScheduled = !contents.isEmpty && contents.allSatisfy {
-            switch cache.downloadStatus(for: $0).state {
-            case .queued, .downloading, .downloaded: true
-            case .notDownloaded, .failed: false
-            }
-        }
+        let contents = cache.folderContents(in: folder)
+        let states = contents.map { cache.downloadStatus(for: $0).state }
+        let downloadedCount = states.count { $0 == .downloaded }
+        let hasPendingDownloads = states.contains { $0 == .queued || $0 == .downloading }
+        let allContentsScheduled = !states.isEmpty && states.allSatisfy { $0 == .queued || $0 == .downloading || $0 == .downloaded }
         return HStack(alignment: .center, spacing: 8) {
             HStack(alignment: .center, spacing: 8) {
                 Image(systemName: "folder.fill")
@@ -2105,15 +2138,6 @@ struct ContentView: View {
         .listRowInsets(EdgeInsets())
         .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
         .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
-    }
-
-    private func folderContents(in folder: Folder) -> [MediaItem] {
-        var folderIDs = Set([folder.id]), pending = [folder.id]
-        while let parentID = pending.popLast() {
-            let childIDs = cache.folders.filter { $0.parent_id == parentID }.map(\.id)
-            folderIDs.formUnion(childIDs); pending.append(contentsOf: childIDs)
-        }
-        return cache.visibleItems.filter { $0.folder_id.map(folderIDs.contains) ?? false }
     }
 
     private func mediaRow(_ item: MediaItem) -> some View {
