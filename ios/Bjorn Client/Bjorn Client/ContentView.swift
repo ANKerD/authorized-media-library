@@ -89,9 +89,17 @@ private struct AirPlayPicker: UIViewRepresentable {
 #endif
 
 private struct VideoPreview: View {
+    private static let images: NSCache<NSString, PlatformImage> = {
+        let cache = NSCache<NSString, PlatformImage>()
+        cache.totalCostLimit = 32 * 1_024 * 1_024
+        return cache
+    }()
     let url: URL
+    let revision: String?
     @State private var image: PlatformImage?
     @State private var generator: AVAssetImageGenerator?
+
+    private var cacheKey: NSString { "\(url.absoluteString)|\(revision ?? "")" as NSString }
 
     var body: some View {
         Group {
@@ -100,10 +108,15 @@ private struct VideoPreview: View {
         }
         .onAppear { generate() }
         .onDisappear { generator?.cancelAllCGImageGeneration(); generator = nil }
+        .onChange(of: cacheKey as String) { _, _ in
+            generator?.cancelAllCGImageGeneration(); generator = nil; image = nil
+            generate()
+        }
     }
 
     private func generate() {
         guard image == nil else { return }
+        if let cached = Self.images.object(forKey: cacheKey) { image = cached; return }
         let asset = AVURLAsset(url: url)
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
@@ -122,6 +135,7 @@ private struct VideoPreview: View {
                     #else
                     self.image = UIImage(cgImage: image)
                     #endif
+                    if let result = self.image { Self.images.setObject(result, forKey: cacheKey, cost: image.bytesPerRow * image.height) }
                     self.generator = nil
                 }
             }
@@ -891,14 +905,14 @@ struct ContentView: View {
 
     @ViewBuilder private func mediaArtwork(_ item: MediaItem, size: CGFloat, preview: Bool = false) -> some View {
         if item.content_type.hasPrefix("video/"), let local = cache.localURL(for: item) {
-            VideoPreview(url: local).frame(width: size, height: size).clipped()
+            VideoPreview(url: local, revision: cache.localRevision(for: item)).frame(width: size, height: size).clipped()
                 .clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius))
         } else if let thumbnail = cache.thumbnailURL(for: item) {
             AsyncImage(url: thumbnail) { image in image.resizable().scaledToFill() } placeholder: { Image(systemName: item.content_type.hasPrefix("audio/") ? "waveform" : "film").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity).background(.quaternary) }
                 .frame(width: size, height: size).clipped()
                 .clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius))
         } else if preview, item.content_type.hasPrefix("video/"), let url = cache.previewURL(for: item) {
-            VideoPreview(url: url).frame(width: size, height: size).clipped()
+            VideoPreview(url: url, revision: item.revision).frame(width: size, height: size).clipped()
                 .clipShape(RoundedRectangle(cornerRadius: BjornDesign.thumbnailCornerRadius))
         } else {
             Image(systemName: isReaderDocument(item) ? "doc.text" : item.content_type.hasPrefix("audio/") ? "waveform" : "film")
