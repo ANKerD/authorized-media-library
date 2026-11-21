@@ -1395,8 +1395,11 @@ struct ContentView: View {
 
     private func speedButton() -> some View {
         Button { showsPlaylist = false; showsSpeedPicker = true } label: {
-            BjornActionLabel(title: "\(String(format: "%.1f", speed))x", icon: "gauge.with.dots.needle.50percent")
+            Image(systemName: "gauge.with.dots.needle.50percent").frame(width: BjornDesign.actionSize, height: BjornDesign.actionSize)
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Velocidade de reprodução")
+        .accessibilityValue("\(speed.formatted()) vezes")
     }
 
     private func audioTracksButton(_ player: AVPlayer) -> some View {
@@ -1497,8 +1500,9 @@ struct ContentView: View {
 
     private func playlistButton() -> some View {
         Button { showsSpeedPicker = false; showsPlaylist = true } label: {
-            BjornActionLabel(title: "Fila", icon: "list.bullet")
+            Image(systemName: "list.bullet").frame(width: BjornDesign.actionSize, height: BjornDesign.actionSize)
         }
+        .buttonStyle(.plain)
         .accessibilityLabel("Abrir fila de reprodução")
     }
 
