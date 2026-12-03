@@ -58,7 +58,7 @@ O menu de legenda contém a solicitação de geração. Áudio usa um menu separ
 
 No iOS, [SharedImports.swift](../../ios/Bjorn%20Client/Bjorn%20Client/SharedImports.swift) e a [Share Extension](../../ios/Bjorn%20Share/ShareViewController.swift) guardam links pendentes no Keychain compartilhado. O app principal remove o pedido após o servidor confirmar o recebimento.
 
-[AirPlayFileServer.swift](../../ios/Bjorn%20Client/Bjorn%20Client/AirPlayFileServer.swift) serve arquivos locais por FlyingFox. [AirPlaySpeedAsset.swift](../../ios/Bjorn%20Client/Bjorn%20Client/AirPlaySpeedAsset.swift) gera HLS retimado sob demanda com AVFoundation. A TV precisa alcançar o aparelho pela LAN. A seleção de rede pressupõe IPv4 em `en0`; o overlay HTML não acompanha AirPlay.
+[AirPlayFileServer.swift](../../ios/Bjorn%20Client/Bjorn%20Client/AirPlayFileServer.swift) serve arquivos locais por FlyingFox. A velocidade fica bloqueada em 1× durante AirPlay. A TV precisa alcançar o aparelho pela LAN. A seleção de rede pressupõe IPv4 em `en0`; o overlay HTML não acompanha AirPlay.
 
 As sessões background não garantem, por si só, retomada em toda situação de encerramento pelo sistema. O funcionamento físico e a recuperação precisam ser verificados no dispositivo. Veja o [guia iOS](../../ios/README.md).
 

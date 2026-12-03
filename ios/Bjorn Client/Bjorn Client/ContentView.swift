@@ -433,7 +433,8 @@ struct ContentView: View {
                 tracePlayback("route changed", player: player)
                 airPlayRouteActive = AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.portType == .airPlay })
                 if airPlayRouteActive {
-                    setSpeed(speed, player)
+                    player.defaultRate = 1
+                    if player.rate != 0 { player.rate = 1 }
                     prepareAirPlay(player)
                 }
                 let previous = notification.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
@@ -447,7 +448,7 @@ struct ContentView: View {
             guard let changed = notification.object as? AVPlayer, changed === player else { return }
             tracePlayback("rate changed", player: changed)
             playbackPresentation.refresh(changed)
-            if isAirPlaySpeedLimited, changed.rate > 2 { setSpeed(2, changed) }
+            if isAirPlaySpeedLimited, changed.rate != 0, changed.rate != 1 { changed.rate = 1 }
         }
         .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.mediaSelectionDidChangeNotification)) { notification in
             guard let item = notification.object as? AVPlayerItem, player?.currentItem === item else { return }
@@ -1249,7 +1250,12 @@ struct ContentView: View {
         VStack(spacing: 0) {
         Group {
             if airPlayRouteActive {
-                VideoSurface(player: player, nativeControls: true)
+                VStack {
+                    VideoSurface(player: player)
+                    audioPlaybackControls(player)
+                    if playbackDuration > 0 { playbackTimeline(player).padding(.horizontal) }
+                }
+                .foregroundStyle(.white)
             } else {
                 ZStack {
                     VideoPlayer(player: player)
@@ -1330,11 +1336,11 @@ struct ContentView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             if airPlayRouteActive || playingItem?.content_type.hasPrefix("audio/") != true {
-                VideoSurface(player: player, nativeControls: airPlayRouteActive, videoGravity: fullscreenVideoZoom && !airPlayRouteActive ? .resizeAspectFill : .resizeAspect)
+                VideoSurface(player: player, nativeControls: false, videoGravity: fullscreenVideoZoom && !airPlayRouteActive ? .resizeAspectFill : .resizeAspect)
                     .padding(.bottom, showVisualText && visualTrack != nil && !airPlayRouteActive ? 64 : 0)
                     .ignoresSafeArea(.container, edges: showsSpeedPicker || showsPlaylist ? [] : .all)
             }
-            if !airPlayRouteActive { Color.clear
+            Color.clear
                 .contentShape(Rectangle())
                 .onTapGesture { toggleLandscapeControls() }
                 .gesture(DragGesture(minimumDistance: 24).onEnded { drag in
@@ -1342,12 +1348,11 @@ struct ContentView: View {
                         keepLandscapeControlsVisible()
                     }
                 })
-            }
             if showVisualText, let visualTrack, !airPlayRouteActive {
                 VisualSubtitleOverlay(track: visualTrack, time: playbackPosition, fillsVideo: fullscreenVideoZoom).allowsHitTesting(false)
             }
             if isBuffering { ProgressView().controlSize(.large).tint(.white) }
-            if showsLandscapeControls && !airPlayRouteActive {
+            if showsLandscapeControls {
                 VStack(spacing: 16) {
                     HStack(spacing: 12) {
                         Spacer()
@@ -1392,19 +1397,7 @@ struct ContentView: View {
                 .foregroundStyle(.white)
                 .transition(.opacity)
             }
-            if airPlayRouteActive {
-                VStack(spacing: 16) {
-                    HStack {
-                        Spacer()
-                        audioTracksButton(player)
-                        if let item = playingItem, item.content_type.hasPrefix("video/") { subtitlesButton(player, item) }
-                        playlistButton(); speedButton()
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding()
-                .environment(\.colorScheme, .dark)
-            }
+
         }
         .onAppear { showLandscapeControls() }
         .onChange(of: isPlaying) { _, _ in showLandscapeControls() }
@@ -1469,6 +1462,7 @@ struct ContentView: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Velocidade de reprodução")
         .accessibilityValue("\(speed.formatted()) vezes")
+        .disabled(isAirPlaySpeedLimited)
     }
 
     private func audioTracksButton(_ player: AVPlayer) -> some View {
@@ -1770,7 +1764,7 @@ struct ContentView: View {
                                     if rate == speed { Label("\(rate, specifier: "%.2g")×", systemImage: "checkmark") }
                                     else { Text("\(rate, specifier: "%.2g")×") }
                                 }
-                                .disabled(rate > maximumPlaybackSpeed)
+                                .disabled(isAirPlaySpeedLimited)
                             }
                             Divider()
                             Button("Personalizada…") { showsSpeedPicker = true }
@@ -1891,13 +1885,13 @@ struct ContentView: View {
                     ForEach([1.0, 1.5, 2.0, 3.0, 4.0], id: \.self) { rate in
                         Button("\(rate, specifier: "%.2g")x") { setSpeed(rate, player) }
                             .buttonStyle(.bordered)
-                            .disabled(rate > maximumPlaybackSpeed)
+                            .disabled(isAirPlaySpeedLimited)
                             .tint(rate == speed ? BjornDesign.accent : .secondary)
                             .frame(maxWidth: .infinity)
                     }
                 }
             }
-            if isAirPlaySpeedLimited { Text("AirPlay: limite de 2× para evitar engasgos no receptor.").font(.caption).foregroundStyle(.secondary) }
+            if isAirPlaySpeedLimited { Text("Velocidade indisponível durante AirPlay.").font(.caption).foregroundStyle(.secondary) }
         }
     }
 
@@ -1913,7 +1907,7 @@ struct ContentView: View {
                         speedSlider(player)
                         Text("\(speed, specifier: "%.1f")x").font(.body.monospacedDigit()).frame(width: 40)
                     }
-                    if isAirPlaySpeedLimited { Text("AirPlay: limite de 2× para evitar engasgos no receptor.").font(.caption).foregroundStyle(.secondary) }
+                    if isAirPlaySpeedLimited { Text("Velocidade indisponível durante AirPlay.").font(.caption).foregroundStyle(.secondary) }
                 }
                 if speedQuickAccessEnabled {
                     Section("Acesso rápido") {
@@ -1921,7 +1915,7 @@ struct ContentView: View {
                             ForEach([0.5, 1, 1.25, 1.5, 2, 3, 4], id: \.self) { rate in
                                 Button("\(rate, specifier: "%.2g")x") { setSpeed(rate, player) }
                                     .buttonStyle(.bordered)
-                                    .disabled(rate > maximumPlaybackSpeed)
+                                    .disabled(isAirPlaySpeedLimited)
                                     .tint(rate == speed ? BjornDesign.accent : .secondary)
                             }
                         }
@@ -1935,69 +1929,21 @@ struct ContentView: View {
     }
 
     private var isAirPlaySpeedLimited: Bool { preparingAirPlay || airPlayRouteActive }
-    private var maximumPlaybackSpeed: Double { isAirPlaySpeedLimited ? 2 : 4 }
+    private var maximumPlaybackSpeed: Double { 4 }
 
     private func speedSlider(_ player: AVPlayer) -> some View {
         Slider(value: Binding(get: { speed }, set: { setSpeed($0, player) }), in: 0.5...4, step: 0.05)
-            .overlay {
-                if isAirPlaySpeedLimited {
-                    GeometryReader { geometry in
-                        HStack(spacing: 0) {
-                            Spacer().frame(width: geometry.size.width * (2 - 0.5) / (4 - 0.5))
-                            Capsule().fill(.secondary.opacity(0.3))
-                                .overlay(alignment: .leading) { Image(systemName: "lock.fill").font(.caption2).foregroundStyle(.secondary) }
-                        }
-                        .frame(height: 6)
-                        .frame(maxHeight: .infinity)
-                    }
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                }
-            }
+            .disabled(isAirPlaySpeedLimited)
             .accessibilityLabel("Velocidade")
-            .accessibilityHint(isAirPlaySpeedLimited ? "Acima de 2 vezes bloqueado durante AirPlay" : "Até 4 vezes")
+            .accessibilityHint(isAirPlaySpeedLimited ? "Indisponível durante AirPlay" : "Até 4 vezes")
     }
 
     private func setSpeed(_ rate: Double, _ player: AVPlayer) {
+        guard !isAirPlaySpeedLimited else { return }
         speed = min(maximumPlaybackSpeed, max(0.5, (rate * 20).rounded() / 20))
-        if airPlayRouteActive {
-            prepareSpeedPlayback(player)
-            return
-        }
         player.defaultRate = Float(speed)
         if (player.timeControlStatus != .paused || player.rate > 0), abs(Double(player.rate) - speed) > 0.01 { player.rate = Float(speed) }
         tracePlayback("speed requested: \(speed)", player: player)
-    }
-
-    private func prepareSpeedPlayback(_ player: AVPlayer) {
-        airPlaySpeedTask?.cancel()
-        guard let item = playingItem, self.player === player else { return }
-        let rate = speed
-        guard rate != playbackTimeScale else { preparingSpeed = false; return }
-        guard let source = cache.localURL(for: item) ?? (cache.connection == .offline ? nil : try? cache.streamingURL(for: item)) else {
-            playbackError = "Baixe esta mídia antes de alterar a velocidade sem conexão."
-            speed = playbackTimeScale
-            return
-        }
-        preparingSpeed = true
-        airPlaySpeedTask = Task { @MainActor in
-            do {
-                try await Task.sleep(for: .milliseconds(350))
-                let position = pendingSeek ?? (player.currentTime().seconds * playbackTimeScale)
-                let paused = player.timeControlStatus == .paused
-                try Task.checkCancellation()
-                guard self.player === player, playingItem?.id == item.id, airPlayRouteActive else { return }
-                await play(item, url: source, resumeAt: position, paused: paused, preparedRate: rate)
-                guard !Task.isCancelled else { return }
-                preparingSpeed = false
-                if playbackTimeScale != rate { speed = playbackTimeScale }
-            } catch {
-                guard !Task.isCancelled else { return }
-                preparingSpeed = false
-                speed = playbackTimeScale
-                playbackError = "Não foi possível preparar a velocidade no iPhone: \(error.localizedDescription)"
-            }
-        }
     }
 
     private func playbackTimeline(_ player: AVPlayer, onEditingChanged: ((Bool) -> Void)? = nil) -> some View {
@@ -2652,7 +2598,8 @@ struct ContentView: View {
                 if observed.isExternalPlaybackActive {
                     airPlayRouteActive = true
                     prepareAirPlay(observed)
-                    setSpeed(speed, observed)
+                    observed.defaultRate = 1
+                    if observed.rate != 0 { observed.rate = 1 }
                 }
                 if disconnected { recoverAfterAirPlay(observed) }
             }
@@ -2680,7 +2627,6 @@ struct ContentView: View {
                         }
                     }
                     startPlayer(player, item: observed, position: position / timeScale, paused: paused)
-                    if usingAirPlay, preparedRate == nil, speed != 1 { prepareSpeedPlayback(player) }
                     if paused { isBuffering = false }
                     return
                 }
