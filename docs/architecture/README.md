@@ -4,7 +4,7 @@ O Bjorn reúne bibliotecas de servidores independentes e mantém downloads nos c
 
 No macOS, fechar a janela do Bjorn Server encerra a interface; o daemon iniciado pelo LaunchAgent continua em segundo plano. Abrir o aplicativo inicia novamente a janela.
 
-Os clientes acessam o servidor diretamente pela rede local ou pelo Tailscale. A distribuição local dos aplicativos é servida pelo próprio Bjorn Server. O antigo backend Cloud Run e Firebase não fazem parte do runtime atual.
+Os clientes acessam o servidor diretamente pela rede local ou pelo Tailscale. O Bjorn Server serve a distribuição local; uma página pública no Cloud Storage aponta para instaladores publicados no GitHub. O antigo backend Cloud Run e Firebase não fazem parte do runtime atual.
 
 Os clientes Apple registram localmente a ordem recente de reprodução para a seção Continuar assistindo; o progresso continua sincronizado com o servidor. A atualização periódica da biblioteca ocorre com o app ativo. Veja [clientes Apple](apple-clients.md).
 

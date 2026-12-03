@@ -2,7 +2,9 @@
 
 [Visão geral](README.md)
 
-Os artefatos são compilados e assinados no Mac e gravados no diretório local de releases, fora da biblioteca. No macOS, os componentes internos do Sparkle são assinados antes do aplicativo, com Developer ID e carimbo de tempo. O Bjorn Server oferece os arquivos em `/bjorn-releases/` pela rede local ou Tailscale; não há bucket ou servidor GCP no caminho.
+Os artefatos são compilados e assinados no Mac e gravados no diretório local de releases, fora da biblioteca. No macOS, os componentes internos do Sparkle são assinados antes do aplicativo, com Developer ID e carimbo de tempo. O Bjorn Server oferece os arquivos em `/bjorn-releases/` pela rede local ou Tailscale.
+
+A [página pública de downloads](https://storage.googleapis.com/bjorn-downloads-media-library-1791402954/index.html) fica no Cloud Storage. Ela consulta as releases públicas do GitHub ao abrir e escolhe o arquivo mais recente de cada aplicativo pelo nome; o download vem diretamente do GitHub. Uma falha ou limite da API impede a consulta até uma nova tentativa. A publicação de uma release local não publica automaticamente seus arquivos no GitHub. Para atualizar a página, execute `python3 distribution/cloud/build.py DIRETORIO` e publique os arquivos gerados no bucket.
 
 [release.py](../../distribution/release.py) gera os DMGs Mac, AppImage, APK Fire TV, extensão Chrome, código-fonte e archive iOS. Os artefatos versionados são preservados por hash e o manifesto só é atualizado após a cópia. Quando acionado manualmente para uma release, [auto-release.py](../../distribution/auto-release.py) prepara os artefatos e instala os apps Mac quando as tarefas do servidor permitem. O iPhone registrado é atualizado diretamente quando acessível, com validação de assinatura e verificação do inventário offline. Pushes não iniciam releases; etapas pendentes exigem novo acionamento manual.
 
