@@ -440,11 +440,6 @@ public final class MainActivity extends Activity {
             .setNegativeButton("Fechar", null)
             .create();
     dialog.show();
-    Window window = dialog.getWindow();
-    if (window != null) {
-      window.setLayout(dp(420), -2);
-      window.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-    }
   }
 
   private void speed() {
