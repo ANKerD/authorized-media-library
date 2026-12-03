@@ -4,12 +4,15 @@ import android.app.*;
 import android.content.*;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.Bitmap;
 import android.graphics.drawable.GradientDrawable;
+import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.net.nsd.*;
 import android.os.*;
 import android.view.*;
 import android.widget.*;
+import android.util.LruCache;
 import androidx.core.content.FileProvider;
 import androidx.media3.common.*;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -22,6 +25,8 @@ import org.json.JSONObject;
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 public final class MainActivity extends Activity {
   private final ExecutorService worker = Executors.newSingleThreadExecutor();
+  private final ExecutorService previews = Executors.newSingleThreadExecutor();
+  private final LruCache<String, Bitmap> previewCache = new LruCache<>(5);
   private final Handler handler = new Handler(Looper.getMainLooper());
   private final Map<String, String> peers = new ConcurrentHashMap<>();
   private final List<JSONObject> path = new CopyOnWriteArrayList<>();
@@ -238,6 +243,24 @@ public final class MainActivity extends Activity {
   private void render() {
     List<JSONObject> folders = new ArrayList<>(), items = new ArrayList<>();
     String parent = folder();
+    List<JSONObject> watching = new ArrayList<>();
+    if (path.isEmpty()) {
+      for (JSONObject item : library.list("items")) {
+        double position = library.progress(item);
+        double duration = library.object("duration").optDouble(item.optString("id"), 0);
+        if (item.optString("content_type").startsWith("video/") && position > 0
+            && duration > 0 && position / duration < .9
+            && (library.local(item) || (library.online(item)
+                && (item.isNull("processing_state") || "ready".equals(item.optString("processing_state")))))) watching.add(item);
+      }
+      watching.sort((a, b) -> Long.compare(
+          library.object("lastPlayed").optLong(b.optString("id")),
+          library.object("lastPlayed").optLong(a.optString("id"))));
+      Set<String> seenFolders = new HashSet<>();
+      watching.removeIf(item -> !seenFolders.add(item.optString("server_id") + ":"
+          + (item.isNull("folder_id") ? item.optString("id") : item.optString("folder_id"))));
+      if (watching.size() > 5) watching.subList(5, watching.size()).clear();
+    }
     for (JSONObject value : library.list("folders"))
       if (parent.equals(value.isNull("parent_id") ? "" : value.optString("parent_id")))
         folders.add(value);
@@ -299,6 +322,49 @@ public final class MainActivity extends Activity {
               online && storageWarning.isEmpty()
                   ? Color.rgb(96, 223, 145)
                   : Color.rgb(255, 92, 115));
+          if (!watching.isEmpty()) {
+            TextView label = text("Continuar assistindo", 20);
+            label.setTypeface(null, Typeface.BOLD);
+            label.setPadding(0, dp(8), 0, dp(8));
+            rows.addView(label);
+            HorizontalScrollView scroll = new HorizontalScrollView(this);
+            scroll.setFillViewport(false);
+            LinearLayout cards = new LinearLayout(this);
+            scroll.addView(cards);
+            LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(-1, -2);
+            scrollParams.bottomMargin = dp(16);
+            rows.addView(scroll, scrollParams);
+            for (JSONObject item : watching) {
+              LinearLayout card = column();
+              card.setPadding(dp(6), dp(6), dp(6), dp(6));
+              card.setFocusable(true);
+              card.setContentDescription("Continuar assistindo " + item.optString("title"));
+              card.setOnClickListener(v -> open(item));
+              card.setOnFocusChangeListener((v, hasFocus) -> {
+                if (hasFocus) focused = item;
+                v.setBackgroundColor(hasFocus ? Color.rgb(87, 29, 47) : Color.rgb(28, 39, 50));
+              });
+              card.getOnFocusChangeListener().onFocusChange(card, false);
+              ImageView image = new ImageView(this);
+              image.setBackgroundColor(Color.rgb(45, 55, 65));
+              image.setImageResource(android.R.drawable.ic_media_play);
+              image.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+              card.addView(image, new LinearLayout.LayoutParams(-1, dp(100)));
+              TextView name = text(item.optString("title"), 16);
+              name.setSingleLine(true);
+              name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+              card.addView(name);
+              ProgressBar progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+              progress.setProgress((int) (100 * library.progress(item)
+                  / library.object("duration").optDouble(item.optString("id"))));
+              card.addView(progress, new LinearLayout.LayoutParams(-1, dp(6)));
+              LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(dp(192), -2);
+              cardParams.setMarginEnd(dp(8));
+              cards.addView(card, cardParams);
+              if (focus.equals(item.optString("id"))) card.requestFocus();
+              loadPreview(item, image);
+            }
+          }
           if (!path.isEmpty())
             rows.addView(
                 button(
@@ -328,10 +394,35 @@ public final class MainActivity extends Activity {
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
             params.bottomMargin = dp(8);
             rows.addView(row, params);
-            if (focus.equals(value.optString("id"))) row.requestFocus();
+            if (focus.equals(value.optString("id")) && watching.stream().noneMatch(item -> item.optString("id").equals(focus))) row.requestFocus();
           }
           if (values.isEmpty()) rows.addView(text("Nenhum arquivo nesta pasta", 18));
         });
+  }
+
+  private void loadPreview(JSONObject item, ImageView image) {
+    double position = library.progress(item);
+    String key = item.optString("id") + ":" + item.optString("revision") + ":" + (long) (position / 30);
+    Bitmap cached = previewCache.get(key);
+    if (cached != null) { image.setScaleType(ImageView.ScaleType.CENTER_CROP); image.setImageBitmap(cached); return; }
+    String source = library.local(item) ? library.file(item).getAbsolutePath() : library.remote(item);
+    previews.execute(() -> {
+      if (!image.isAttachedToWindow()) return;
+      MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+      try {
+        if (source.startsWith("http")) retriever.setDataSource(source, new HashMap<>());
+        else retriever.setDataSource(source);
+        Bitmap bitmap = android.os.Build.VERSION.SDK_INT >= 27
+            ? retriever.getScaledFrameAtTime((long) (position * 1_000_000), MediaMetadataRetriever.OPTION_CLOSEST_SYNC, dp(192), dp(100))
+            : retriever.getFrameAtTime((long) (position * 1_000_000), MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+        if (bitmap != null) runOnUiThread(() -> {
+          previewCache.put(key, bitmap);
+          image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+          image.setImageBitmap(bitmap);
+        });
+      } catch (Exception ignored) { }
+      finally { try { retriever.release(); } catch (java.io.IOException ignored) { } }
+    });
   }
 
   private void open(JSONObject item) {
@@ -631,6 +722,7 @@ public final class MainActivity extends Activity {
     session.release();
     player.release();
     worker.shutdown();
+    previews.shutdownNow();
     super.onDestroy();
   }
 }

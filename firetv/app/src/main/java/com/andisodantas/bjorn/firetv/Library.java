@@ -353,6 +353,7 @@ final class Library {
     if (!Double.isFinite(seconds) || seconds < 0) return;
     String id = item.optString("id");
     put(object("progress"), id, seconds);
+    if (seconds > 0) put(object("lastPlayed"), id, System.currentTimeMillis());
     if (Double.isFinite(duration) && duration > 0) put(object("duration"), id, duration);
     put(object("pending"), id, true);
     save();
