@@ -53,6 +53,17 @@ public final class MainActivity extends Activity {
   @Override
   public void onCreate(Bundle saved) {
     super.onCreate(saved);
+    if (saved != null) {
+      ArrayList<String> folders = saved.getStringArrayList("path");
+      if (folders != null)
+        for (String folder : folders)
+          try {
+            path.add(new JSONObject(folder));
+          } catch (org.json.JSONException ignored) {
+            path.clear();
+            break;
+          }
+    }
     library = new Library(this);
     getWindow()
         .getDecorView()
@@ -560,6 +571,7 @@ public final class MainActivity extends Activity {
 
   @Override
   public void onBackPressed() {
+    playToken++;
     if (stage.getVisibility() == View.VISIBLE) {
       leavePlayer();
       return;
@@ -570,6 +582,14 @@ public final class MainActivity extends Activity {
       return;
     }
     super.onBackPressed();
+  }
+
+  @Override
+  protected void onSaveInstanceState(Bundle state) {
+    ArrayList<String> folders = new ArrayList<>();
+    for (JSONObject folder : path) folders.add(folder.toString());
+    state.putStringArrayList("path", folders);
+    super.onSaveInstanceState(state);
   }
 
   @Override

@@ -41,7 +41,7 @@ flowchart TB
 | Bjorn Server | Biblioteca, API, trabalhos e controle da rede | [Servidor](server.md) |
 | Clientes Apple | Interface compartilhada, downloads e AVPlayer | [iPhone e Mac](apple-clients.md) |
 | Bjorn Deck | Cliente Electron para Linux e Steam Deck | [Deck](deck.md) |
-| Bjorn Fire TV | Cliente Android com navegação por pastas e reprodução sequencial | [Fire TV](fire-tv.md) |
+| Bjorn Fire TV | Cliente Android com navegação por pastas, restauração de caminho e reprodução sequencial | [Fire TV](fire-tv.md) |
 | Extensão Chrome | Envio de links para importação | [Chrome](chrome-extension.md) |
 | Legendas | Busca, transcrição, tradução e apresentação visual | [Legendas](subtitles.md) |
 | Distribuição | Releases assinadas sob demanda, instaladores e atualizações | [Distribuição](distribution.md) |
