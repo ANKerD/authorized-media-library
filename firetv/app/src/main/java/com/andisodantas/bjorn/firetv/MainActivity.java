@@ -33,7 +33,9 @@ public final class MainActivity extends Activity {
   private Library library;
   private LinearLayout screen, rows;
   private FrameLayout root, stage;
-  private TextView status, heading;
+  private TextView status, heading, playerTitle;
+  private LinearLayout queuePanel;
+  private View queueButton;
   private PlayerView view;
   private ExoPlayer player;
   private MediaSession session;
@@ -121,12 +123,35 @@ public final class MainActivity extends Activity {
     view.setKeepScreenOn(true);
     view.setShowSubtitleButton(true);
     stage.addView(view, new FrameLayout.LayoutParams(-1, -1));
+    playerTitle = text("", 20);
+    playerTitle.setTypeface(null, Typeface.BOLD);
+    playerTitle.setPadding(dp(24), dp(16), dp(24), dp(16));
+    playerTitle.setShadowLayer(dp(3), 0, dp(1), Color.BLACK);
+    playerTitle.setMaxLines(2);
+    playerTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+    FrameLayout.LayoutParams titleParams = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
+    titleParams.setMarginEnd(dp(32));
+    stage.addView(playerTitle, titleParams);
+    view.setControllerVisibilityListener((PlayerView.ControllerVisibilityListener) visibility ->
+        playerTitle.setVisibility(visibility));
     LinearLayout controls = view.findViewById(androidx.media3.ui.R.id.exo_basic_controls);
-    View queue = getLayoutInflater().inflate(R.layout.queue_button, controls, false);
-    queue.setOnClickListener(v -> showQueue());
-    controls.addView(queue, 0);
+    queueButton = getLayoutInflater().inflate(R.layout.queue_button, controls, false);
+    queueButton.setOnClickListener(v -> showQueue());
+    controls.addView(queueButton, 0);
+    queuePanel = column();
+    queuePanel.setPadding(dp(20), dp(20), dp(20), dp(20));
+    queuePanel.setBackgroundColor(Color.rgb(20, 28, 36));
+    queuePanel.setVisibility(View.GONE);
+    stage.addView(queuePanel, new FrameLayout.LayoutParams(dp(360), -1, Gravity.END));
     player.addListener(
         new Player.Listener() {
+          @Override
+          public void onMediaItemTransition(MediaItem item, int reason) {
+            CharSequence title = item == null ? null : item.mediaMetadata.title;
+            playerTitle.setText(title == null ? "" : title);
+            if (queuePanel.getVisibility() == View.VISIBLE) showQueue();
+          }
+
           @Override
           public void onPositionDiscontinuity(
               Player.PositionInfo oldPosition, Player.PositionInfo nextPosition, int reason) {
@@ -537,28 +562,46 @@ public final class MainActivity extends Activity {
 
   private void leavePlayer() {
     savePosition();
+    queuePanel.setVisibility(View.GONE);
     stage.setVisibility(View.GONE);
     screen.setVisibility(View.VISIBLE);
     work(this::render);
   }
 
   private void showQueue() {
-    String[] items = new String[player.getMediaItemCount()];
-    for (int i = 0; i < items.length; i++) {
+    queuePanel.removeAllViews();
+    TextView label = text("Fila de reprodução", 22);
+    label.setTypeface(null, Typeface.BOLD);
+    label.setPadding(0, 0, 0, dp(16));
+    queuePanel.addView(label);
+    ScrollView scroll = new ScrollView(this);
+    LinearLayout items = column();
+    scroll.addView(items);
+    queuePanel.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+    View current = null;
+    for (int i = 0; i < player.getMediaItemCount(); i++) {
+      final int index = i;
       CharSequence title = player.getMediaItemAt(i).mediaMetadata.title;
-      items[i] = title == null || title.length() == 0 ? "Mídia " + (i + 1) : title.toString();
+      String name = title == null || title.length() == 0 ? "Mídia " + (i + 1) : title.toString();
+      boolean playing = i == player.getCurrentMediaItemIndex();
+      Button row = button((playing ? "▶  " : "") + name, () -> {
+        if (index != player.getCurrentMediaItemIndex()) player.seekTo(index, 0);
+        closeQueue();
+      });
+      row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+      row.setAllCaps(false);
+      row.setFocusableInTouchMode(true);
+      items.addView(row, new LinearLayout.LayoutParams(-1, -2));
+      if (playing) current = row;
     }
-    AlertDialog dialog = new AlertDialog.Builder(this)
-        .setTitle("Fila de reprodução")
-        .setSingleChoiceItems(items, player.getCurrentMediaItemIndex(), (selection, index) -> {
-          if (index != player.getCurrentMediaItemIndex()) player.seekTo(index, 0);
-          selection.dismiss();
-        })
-        .setNegativeButton("Fechar", null)
-        .create();
-    dialog.show();
-    dialog.getListView().requestFocus();
-    dialog.getListView().setSelection(player.getCurrentMediaItemIndex());
+    queuePanel.setVisibility(View.VISIBLE);
+    if (current != null) current.requestFocus();
+  }
+
+  private void closeQueue() {
+    queuePanel.setVisibility(View.GONE);
+    view.showController();
+    queueButton.requestFocus();
   }
 
   private void settings() {
@@ -660,6 +703,7 @@ public final class MainActivity extends Activity {
   @Override
   public boolean dispatchKeyEvent(KeyEvent event) {
     if (stage.getVisibility() == View.VISIBLE) {
+      if (queuePanel.getVisibility() == View.VISIBLE) return super.dispatchKeyEvent(event);
       if (view.dispatchKeyEvent(event)) return true;
       if (event.getAction() == KeyEvent.ACTION_DOWN
           && event.getKeyCode() == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
@@ -673,6 +717,10 @@ public final class MainActivity extends Activity {
 
   @Override
   public void onBackPressed() {
+    if (queuePanel.getVisibility() == View.VISIBLE) {
+      closeQueue();
+      return;
+    }
     playToken++;
     if (stage.getVisibility() == View.VISIBLE) {
       leavePlayer();
