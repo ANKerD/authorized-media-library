@@ -247,18 +247,27 @@ public final class MainActivity extends Activity {
     if (path.isEmpty()) {
       for (JSONObject item : library.list("items")) {
         double position = library.progress(item);
-        double duration = library.object("duration").optDouble(item.optString("id"), 0);
-        if (item.optString("content_type").startsWith("video/") && position > 0
-            && duration > 0 && position / duration < .9
-            && (library.local(item) || (library.online(item)
-                && (item.isNull("processing_state") || "ready".equals(item.optString("processing_state")))))) watching.add(item);
+        if (item.optString("content_type").startsWith("video/") && position > 0) watching.add(item);
       }
       watching.sort((a, b) -> Long.compare(
           library.object("lastPlayed").optLong(b.optString("id")),
           library.object("lastPlayed").optLong(a.optString("id"))));
       Set<String> seenFolders = new HashSet<>();
-      watching.removeIf(item -> !seenFolders.add(item.optString("server_id") + ":"
-          + (item.isNull("folder_id") ? item.optString("id") : item.optString("folder_id"))));
+      Map<String, String> parents = new HashMap<>();
+      for (JSONObject directory : library.list("folders"))
+        parents.put(directory.optString("id"), directory.isNull("parent_id") ? "" : directory.optString("parent_id"));
+      watching.removeIf(item -> {
+        String root = item.isNull("folder_id") ? item.optString("id") : item.optString("folder_id");
+        Set<String> visited = new HashSet<>();
+        while (visited.add(root) && parents.containsKey(root) && !parents.get(root).isEmpty()) root = parents.get(root);
+        return !seenFolders.add(item.optString("server_id") + ":" + root);
+      });
+      watching.removeIf(item -> {
+        double duration = library.object("duration").optDouble(item.optString("id"), 0);
+        return duration <= 0 || library.progress(item) / duration >= .9
+            || !(library.local(item) || (library.online(item)
+                && (item.isNull("processing_state") || "ready".equals(item.optString("processing_state")))));
+      });
       if (watching.size() > 5) watching.subList(5, watching.size()).clear();
     }
     for (JSONObject value : library.list("folders"))

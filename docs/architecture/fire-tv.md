@@ -22,7 +22,7 @@ flowchart LR
 
 O histórico de pastas é mantido no estado da Activity para restauração quando o Android recria o processo; Voltar sobe um nível ou retorna do player à pasta. O cliente combina descoberta NSD com servidores lembrados e manuais. Atualiza o catálogo enquanto a interface está visível. SharedPreferences preserva estado e progresso; os arquivos ficam no armazenamento do app. DownloadManager executa as transferências, e o progresso pendente sincroniza após reconexão.
 
-Na biblioteca principal, Continuar assistindo mostra até cinco vídeos incompletos reproduzidos na TV, um por pasta, em ordem de reprodução recente. A miniatura é extraída do vídeo na posição salva; quando não pode ser extraída, o cartão mantém um ícone de reprodução. A lista usa o progresso armazenado neste dispositivo.
+Na biblioteca principal, Continuar assistindo mostra até cinco vídeos incompletos reproduzidos na TV, em ordem de reprodução recente. Cada pasta no nível raiz contribui apenas com o vídeo mais recente de toda a sua árvore de subpastas; se ele estiver concluído, um vídeo mais antigo da mesma pasta não aparece no lugar. A miniatura é extraída do vídeo na posição salva; quando não pode ser extraída, o cartão mantém um ícone de reprodução. A lista usa o progresso armazenado neste dispositivo.
 
 A interface não inicia downloads nem permite adicionar itens manualmente a uma fila. O app preserva cópias existentes e não restaura downloads automaticamente; transferências iniciadas antes da atualização continuam sob controle do DownloadManager.
 
