@@ -33,7 +33,7 @@ public final class MainActivity extends Activity {
   private Library library;
   private LinearLayout screen, rows;
   private FrameLayout root, stage;
-  private TextView status, heading, playerTitle;
+  private TextView status, heading, playerTitle, seekIndicator;
   private LinearLayout queuePanel;
   private View queueButton;
   private PlayerView view;
@@ -47,6 +47,13 @@ public final class MainActivity extends Activity {
   private JSONObject focused;
   private boolean refreshing, visible;
   private long playToken;
+  private long pendingSeekMs = C.TIME_UNSET, seekStartMs;
+  private final Runnable applySeek = () -> {
+    long target = pendingSeekMs;
+    pendingSeekMs = C.TIME_UNSET;
+    seekIndicator.setVisibility(View.GONE);
+    if (target != C.TIME_UNSET) player.seekTo(target);
+  };
   private final Runnable ticker =
       new Runnable() {
         public void run() {
@@ -132,12 +139,23 @@ public final class MainActivity extends Activity {
     FrameLayout.LayoutParams titleParams = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
     titleParams.setMarginEnd(dp(32));
     stage.addView(playerTitle, titleParams);
+    seekIndicator = text("", 20);
+    seekIndicator.setTypeface(null, Typeface.BOLD);
+    seekIndicator.setShadowLayer(dp(3), 0, dp(1), Color.BLACK);
+    seekIndicator.setVisibility(View.GONE);
+    FrameLayout.LayoutParams seekParams = new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER);
+    seekParams.bottomMargin = dp(96);
+    stage.addView(seekIndicator, seekParams);
     view.setControllerVisibilityListener((PlayerView.ControllerVisibilityListener) visibility ->
         playerTitle.setVisibility(visibility));
     LinearLayout controls = view.findViewById(androidx.media3.ui.R.id.exo_basic_controls);
     queueButton = getLayoutInflater().inflate(R.layout.queue_button, controls, false);
     queueButton.setOnClickListener(v -> showQueue());
     controls.addView(queueButton, 0);
+    view.findViewById(androidx.media3.ui.R.id.exo_rew_with_amount)
+        .setOnClickListener(v -> queueSeek(-15000));
+    view.findViewById(androidx.media3.ui.R.id.exo_ffwd_with_amount)
+        .setOnClickListener(v -> queueSeek(15000));
     queuePanel = column();
     queuePanel.setPadding(dp(20), dp(20), dp(20), dp(20));
     queuePanel.setBackgroundColor(Color.rgb(20, 28, 36));
@@ -147,6 +165,7 @@ public final class MainActivity extends Activity {
         new Player.Listener() {
           @Override
           public void onMediaItemTransition(MediaItem item, int reason) {
+            cancelSeek();
             CharSequence title = item == null ? null : item.mediaMetadata.title;
             playerTitle.setText(title == null ? "" : title);
             if (queuePanel.getVisibility() == View.VISIBLE) showQueue();
@@ -155,6 +174,7 @@ public final class MainActivity extends Activity {
           @Override
           public void onPositionDiscontinuity(
               Player.PositionInfo oldPosition, Player.PositionInfo nextPosition, int reason) {
+            if (pendingSeekMs != C.TIME_UNSET) cancelSeek();
             if (oldPosition.mediaItem == null) return;
             String id = oldPosition.mediaItem.mediaId;
             double seconds = oldPosition.positionMs / 1000.0;
@@ -561,11 +581,30 @@ public final class MainActivity extends Activity {
   }
 
   private void leavePlayer() {
+    cancelSeek();
     savePosition();
     queuePanel.setVisibility(View.GONE);
     stage.setVisibility(View.GONE);
     screen.setVisibility(View.VISIBLE);
     work(this::render);
+  }
+
+  private void queueSeek(long offset) {
+    if (pendingSeekMs == C.TIME_UNSET) seekStartMs = pendingSeekMs = player.getCurrentPosition();
+    long duration = player.getDuration();
+    pendingSeekMs = Math.max(0, pendingSeekMs + offset);
+    if (duration != C.TIME_UNSET) pendingSeekMs = Math.min(duration, pendingSeekMs);
+    long seconds = (pendingSeekMs - seekStartMs) / 1000;
+    seekIndicator.setText((seconds > 0 ? "+" : "") + seconds + " s");
+    seekIndicator.setVisibility(View.VISIBLE);
+    handler.removeCallbacks(applySeek);
+    handler.postDelayed(applySeek, 500);
+  }
+
+  private void cancelSeek() {
+    handler.removeCallbacks(applySeek);
+    pendingSeekMs = C.TIME_UNSET;
+    seekIndicator.setVisibility(View.GONE);
   }
 
   private void showQueue() {
@@ -772,6 +811,7 @@ public final class MainActivity extends Activity {
 
   @Override
   protected void onDestroy() {
+    cancelSeek();
     try {
       nsd.stopServiceDiscovery(discovery);
     } catch (Exception ignored) {
