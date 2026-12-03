@@ -324,12 +324,14 @@ public final class MainActivity extends Activity {
       if (parent.equals(item.isNull("folder_id") ? "" : item.optString("folder_id")))
         items.add(item);
     List<String> labels = new ArrayList<>();
+    List<Double> progressValues = new ArrayList<>();
     List<Boolean> directories = new ArrayList<>();
     List<JSONObject> values = new ArrayList<>();
     for (JSONObject value : folders) {
       values.add(value);
       directories.add(true);
       labels.add("▸  " + value.optString("name"));
+      progressValues.add(0.0);
     }
     for (JSONObject item : items) {
       boolean local = library.local(item);
@@ -349,12 +351,9 @@ public final class MainActivity extends Activity {
                     ? String.format(Locale.US, "Baixando %.0f%%", 100.0 * download[1] / download[2])
                     : "Aguardando download";
       double duration = library.object("duration").optDouble(item.optString("id"), 0);
-      if (!library.kind(item).equals("music") && duration > 0)
-        detail +=
-            library.progress(item) / duration >= .9
-                ? " · Visto"
-                : String.format(
-                    Locale.US, " · Assistido %.0f%%", 100 * library.progress(item) / duration);
+      double progress = library.progress(item);
+      progressValues.add(!library.kind(item).equals("music") && duration > 0 && progress > 0
+          ? Math.min(1, progress / duration) : 0.0);
       values.add(item);
       directories.add(false);
       labels.add(item.optString("title") + "\n" + detail);
@@ -445,9 +444,39 @@ public final class MainActivity extends Activity {
                   if (hasFocus) focused = value;
                   v.setBackgroundColor(hasFocus ? Color.rgb(87, 29, 47) : Color.rgb(28, 39, 50));
                 });
+            FrameLayout container = new FrameLayout(this);
+            container.addView(row, new FrameLayout.LayoutParams(-1, -2));
+            double progress = progressValues.get(i);
+            if (progress > 0) {
+              row.setPadding(dp(16), dp(8), dp(168), dp(8));
+              row.setContentDescription(labels.get(i).replace('\n', ' ') +
+                  (progress >= .9 ? ", Visto" : ", " + Math.round(progress * 100) + "% assistido"));
+              FrameLayout.LayoutParams indicator =
+                  new FrameLayout.LayoutParams(progress >= .9 ? -2 : dp(120), -2, Gravity.END | Gravity.CENTER_VERTICAL);
+              indicator.setMarginEnd(dp(16));
+              if (progress >= .9) {
+                TextView chip = text("Visto", 14);
+                chip.setTextColor(Color.rgb(178, 226, 193));
+                chip.setPadding(dp(12), dp(4), dp(12), dp(4));
+                GradientDrawable background = new GradientDrawable();
+                background.setColor(Color.rgb(38, 72, 56));
+                background.setCornerRadius(dp(16));
+                chip.setBackground(background);
+                chip.setElevation(dp(8));
+                container.addView(chip, indicator);
+              } else {
+                ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+                bar.setProgressTintList(android.content.res.ColorStateList.valueOf(Color.rgb(255, 88, 122)));
+                bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(85, 99, 110)));
+                bar.setProgress((int) Math.round(progress * 100));
+                bar.setElevation(dp(8));
+                indicator.height = dp(6);
+                container.addView(bar, indicator);
+              }
+            }
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
             params.bottomMargin = dp(8);
-            rows.addView(row, params);
+            rows.addView(container, params);
             if (focus.equals(value.optString("id")) && watching.stream().noneMatch(item -> item.optString("id").equals(focus))) row.requestFocus();
           }
           if (values.isEmpty()) rows.addView(text("Nenhum arquivo nesta pasta", 18));
