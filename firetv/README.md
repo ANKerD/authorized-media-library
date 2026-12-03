@@ -8,7 +8,7 @@ Cliente nativo Android para Fire TV com Fire OS (Android 6/API 23 ou superior). 
 - Receptor Bjorn: com o aplicativo aberto, escolha o Fire TV em **Transmitir** no Bjorn para iniciar, pausar, retomar e buscar a mídia do servidor. O servidor e o Fire TV precisam se alcançar na mesma rede; esse recurso não envia uma cópia disponível somente no telefone.
 - Navegação com D-pad e OK: selecione uma pasta para abri-la ou um arquivo de áudio ou vídeo para reproduzi-lo. Voltar retorna à biblioteca ou pasta.
 - Streaming de vídeo/música/podcast, controles nativos para TV, buffering, seek, velocidade, trilhas de áudio e legendas embutidas. Preferência de legenda: português, inglês. A TV usa a proporção original da mídia, sem espelhar a tela do celular.
-- Ao terminar um áudio ou vídeo, o player reproduz o próximo áudio ou vídeo disponível na mesma pasta, na ordem da biblioteca. A velocidade pode ser ajustada no player.
+- Ao terminar um áudio ou vídeo, o player reproduz o próximo áudio ou vídeo disponível na mesma pasta, na ordem da biblioteca. O ícone de fila mostra os itens carregados e permite escolher um deles. A velocidade pode ser ajustada nas configurações do player.
 - A interface da TV não oferece ações de download ou de adição manual à fila. Downloads antigos e transferências já entregues ao Android são preservados; não há novas restaurações automáticas.
 - Catálogo e cópias completas preservados offline. Remoções confirmadas em catálogo online removem as cópias locais; perda de conexão não apaga itens.
 - Progresso máximo e intenções de download existentes por dispositivo são sincronizados com SQLite no servidor. Alterações offline ficam pendentes até reconectar.

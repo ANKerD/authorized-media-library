@@ -115,15 +115,10 @@ public final class MainActivity extends Activity {
     view.setKeepScreenOn(true);
     view.setShowSubtitleButton(true);
     stage.addView(view, new FrameLayout.LayoutParams(-1, -1));
-    LinearLayout tools = new LinearLayout(this);
-    tools.setPadding(dp(16), dp(8), dp(16), 0);
-    tools.addView(button("Biblioteca", this::leavePlayer));
-    tools.addView(button("Velocidade", this::speed));
-    FrameLayout.LayoutParams toolParams =
-        new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
-    stage.addView(tools, toolParams);
-    view.setControllerVisibilityListener(
-        (PlayerView.ControllerVisibilityListener) visibility -> tools.setVisibility(visibility));
+    LinearLayout controls = view.findViewById(androidx.media3.ui.R.id.exo_basic_controls);
+    View queue = getLayoutInflater().inflate(R.layout.queue_button, controls, false);
+    queue.setOnClickListener(v -> showQueue());
+    controls.addView(queue, 0);
     player.addListener(
         new Player.Listener() {
           @Override
@@ -446,21 +441,23 @@ public final class MainActivity extends Activity {
     work(this::render);
   }
 
-  private void panel(
-      String title, String[] options, android.content.DialogInterface.OnClickListener action) {
-    AlertDialog dialog =
-        new AlertDialog.Builder(this)
-            .setTitle(title)
-            .setItems(options, action)
-            .setNegativeButton("Fechar", null)
-            .create();
+  private void showQueue() {
+    String[] items = new String[player.getMediaItemCount()];
+    for (int i = 0; i < items.length; i++) {
+      CharSequence title = player.getMediaItemAt(i).mediaMetadata.title;
+      items[i] = title == null || title.length() == 0 ? "Mídia " + (i + 1) : title.toString();
+    }
+    AlertDialog dialog = new AlertDialog.Builder(this)
+        .setTitle("Fila de reprodução")
+        .setSingleChoiceItems(items, player.getCurrentMediaItemIndex(), (selection, index) -> {
+          if (index != player.getCurrentMediaItemIndex()) player.seekTo(index, 0);
+          selection.dismiss();
+        })
+        .setNegativeButton("Fechar", null)
+        .create();
     dialog.show();
-  }
-
-  private void speed() {
-    String[] rates = {"0,5×", "0,75×", "1×", "1,25×", "1,5×", "2×", "3×", "4×"};
-    float[] values = {.5f, .75f, 1, 1.25f, 1.5f, 2, 3, 4};
-    panel("Velocidade", rates, (d, index) -> player.setPlaybackSpeed(values[index]));
+    dialog.getListView().requestFocus();
+    dialog.getListView().setSelection(player.getCurrentMediaItemIndex());
   }
 
   private void settings() {

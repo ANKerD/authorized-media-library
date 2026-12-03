@@ -1,0 +1,4 @@
+<ImageButton xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/ExoStyledControls.Button.Bottom"
+    android:src="@drawable/queue"
+    android:contentDescription="Fila de reprodução" />
