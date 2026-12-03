@@ -96,7 +96,11 @@ public final class MainActivity extends Activity {
     stage.setBackgroundColor(Color.BLACK);
     stage.setVisibility(View.GONE);
     root.addView(stage, new FrameLayout.LayoutParams(-1, -1));
-    player = new ExoPlayer.Builder(this).build();
+    player =
+        new ExoPlayer.Builder(this)
+            .setSeekBackIncrementMs(15000)
+            .setSeekForwardIncrementMs(15000)
+            .build();
     player.setTrackSelectionParameters(
         player
             .getTrackSelectionParameters()
