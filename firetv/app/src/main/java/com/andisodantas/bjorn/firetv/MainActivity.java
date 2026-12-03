@@ -111,6 +111,7 @@ public final class MainActivity extends Activity {
     view = new PlayerView(this);
     view.setPlayer(player);
     view.setControllerShowTimeoutMs(3000);
+    view.setControllerAutoShow(false);
     view.setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING);
     view.setKeepScreenOn(true);
     view.setShowSubtitleButton(true);
