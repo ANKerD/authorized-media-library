@@ -387,12 +387,6 @@ final class Library {
           if (server.equals(item.optString("server_id"))
               && object("wanted").optBoolean(item.optString("id"))) {
             wanted.put(item.optString("id"));
-            long[] status = downloadStatus(item);
-            if (preferences.getBoolean("autoSync", true)
-                && !local(item)
-                && (status == null || status[0] == DownloadManager.STATUS_SUCCESSFUL))
-              try { download(item); }
-              catch (IllegalStateException error) { storageWarning = error.getMessage(); }
           }
         JSONObject body = new JSONObject();
         put(body, "owner_id", server);

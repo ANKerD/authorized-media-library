@@ -37,7 +37,7 @@ public final class MainActivity extends Activity {
   private NsdManager.DiscoveryListener discovery;
   private final ArrayDeque<NsdServiceInfo> resolutions = new ArrayDeque<>();
   private boolean resolving;
-  private JSONObject playing, focused;
+  private JSONObject focused;
   private boolean refreshing, visible;
   private long playToken;
   private final Runnable ticker =
@@ -73,7 +73,6 @@ public final class MainActivity extends Activity {
     heading.setTypeface(null, Typeface.BOLD);
     top.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
     top.addView(button("Atualizar", this::refresh));
-    top.addView(button("Downloads", this::downloadQueue));
     top.addView(button("Servidores", this::settings));
     status = text("Carregando biblioteca…", 15);
     status.setPadding(0, dp(8), 0, dp(16));
@@ -87,7 +86,6 @@ public final class MainActivity extends Activity {
     stage.setVisibility(View.GONE);
     root.addView(stage, new FrameLayout.LayoutParams(-1, -1));
     player = new ExoPlayer.Builder(this).build();
-    player.setPauseAtEndOfMediaItems(!library.preferences.getBoolean("autoplay", true));
     player.setTrackSelectionParameters(
         player
             .getTrackSelectionParameters()
@@ -105,20 +103,7 @@ public final class MainActivity extends Activity {
     LinearLayout tools = new LinearLayout(this);
     tools.setPadding(dp(16), dp(8), dp(16), 0);
     tools.addView(button("Biblioteca", this::leavePlayer));
-    tools.addView(button("Fila", this::playbackQueue));
     tools.addView(button("Velocidade", this::speed));
-    tools.addView(
-        button(
-            "Aleatório",
-            () -> {
-              if (playing != null)
-                work(
-                    () -> {
-                      if (library.kind(playing).equals("music"))
-                        runOnUiThread(
-                            () -> player.setShuffleModeEnabled(!player.getShuffleModeEnabled()));
-                    });
-            }));
     FrameLayout.LayoutParams toolParams =
         new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
     stage.addView(tools, toolParams);
@@ -137,22 +122,6 @@ public final class MainActivity extends Activity {
                   JSONObject item = find(id);
                   if (item != null)
                     library.progress(item, seconds, library.object("duration").optDouble(id, 0));
-                });
-          }
-
-          @Override
-          public void onMediaItemTransition(MediaItem item, int reason) {
-            if (item == null) return;
-            work(
-                () -> {
-                  JSONObject next = find(item.mediaId);
-                  if (next != null)
-                    runOnUiThread(
-                        () -> {
-                          MediaItem current = player.getCurrentMediaItem();
-                          if (current != null && current.mediaId.equals(item.mediaId))
-                            playing = next;
-                        });
                 });
           }
 
@@ -237,22 +206,6 @@ public final class MainActivity extends Activity {
     return path.isEmpty() ? "" : path.get(path.size() - 1).optString("id");
   }
 
-  private List<JSONObject> contents(JSONObject value, boolean directory) {
-    if (!directory) return Collections.singletonList(value);
-    Set<String> ids = new HashSet<>();
-    ids.add(value.optString("id"));
-    boolean changed;
-    do {
-      changed = false;
-      for (JSONObject entry : library.list("folders"))
-        if (ids.contains(entry.optString("parent_id"))) changed |= ids.add(entry.optString("id"));
-    } while (changed);
-    List<JSONObject> result = new ArrayList<>();
-    for (JSONObject item : library.list("items"))
-      if (ids.contains(item.optString("folder_id"))) result.add(item);
-    return result;
-  }
-
   private void refresh() {
     if (refreshing) return;
     refreshing = true;
@@ -303,7 +256,7 @@ public final class MainActivity extends Activity {
       if (!local && download != null)
         detail =
             download[0] == DownloadManager.STATUS_FAILED
-                ? "Falha ao baixar — segure para tentar novamente"
+                ? "Download anterior não concluído"
                 : download[2] > 0
                     ? String.format(Locale.US, "Baixando %.0f%%", 100.0 * download[1] / download[2])
                     : "Aguardando download";
@@ -327,8 +280,14 @@ public final class MainActivity extends Activity {
           String focus = focused == null ? "" : focused.optString("id");
           rows.removeAllViews();
           heading.setText(title);
-          status.setText(!storageWarning.isEmpty() ? storageWarning : online ? "Conectado" : "Offline — biblioteca e downloads preservados");
-          status.setTextColor(online && storageWarning.isEmpty() ? Color.rgb(96, 223, 145) : Color.rgb(255, 92, 115));
+          status.setText(
+              !storageWarning.isEmpty()
+                  ? storageWarning
+                  : online ? "Conectado" : "Offline — biblioteca e downloads preservados");
+          status.setTextColor(
+              online && storageWarning.isEmpty()
+                  ? Color.rgb(96, 223, 145)
+                  : Color.rgb(255, 92, 115));
           if (!path.isEmpty())
             rows.addView(
                 button(
@@ -350,11 +309,6 @@ public final class MainActivity extends Activity {
                       } else open(value);
                     });
             row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-            row.setOnLongClickListener(
-                v -> {
-                  context(value, directory);
-                  return true;
-                });
             row.setOnFocusChangeListener(
                 (v, hasFocus) -> {
                   if (hasFocus) focused = value;
@@ -370,10 +324,6 @@ public final class MainActivity extends Activity {
   }
 
   private void open(JSONObject item) {
-    open(item, true);
-  }
-
-  private void open(JSONObject item, boolean followingMusic) {
     long token = ++playToken;
     work(
         () -> {
@@ -383,9 +333,7 @@ public final class MainActivity extends Activity {
           }
           if (library.kind(item).equals("document")) {
             if (!library.local(item)) {
-              library.download(item);
-              message("Baixando documento. Abra-o após a conclusão.");
-              render();
+              message("Este documento não está disponível na TV.");
               return;
             }
             Uri uri =
@@ -406,18 +354,17 @@ public final class MainActivity extends Activity {
           List<MediaItem> queue = new ArrayList<>();
           List<JSONObject> selected = new ArrayList<>();
           selected.add(item);
-          if (followingMusic && library.kind(item).equals("music")) {
-            boolean after = false;
-            for (JSONObject next : library.list("items")) {
-              if (next.optString("id").equals(item.optString("id"))) {
-                after = true;
-                continue;
-              }
-              if (after
-                  && next.optString("folder_id").equals(item.optString("folder_id"))
-                  && library.kind(next).equals("music")
-                  && (library.local(next) || library.online(next))) selected.add(next);
+          boolean after = false;
+          for (JSONObject next : library.list("items")) {
+            if (next.optString("id").equals(item.optString("id"))) {
+              after = true;
+              continue;
             }
+            if (after
+                && next.optString("folder_id").equals(item.optString("folder_id"))
+                && (next.optString("content_type").startsWith("video/")
+                    || next.optString("content_type").startsWith("audio/"))
+                && (library.local(next) || library.online(next))) selected.add(next);
           }
           for (JSONObject next : selected) queue.add(media(next));
           double position = library.kind(item).equals("music") ? 0 : library.resume(item);
@@ -428,7 +375,6 @@ public final class MainActivity extends Activity {
               () -> {
                 if (token != playToken) return;
                 savePosition();
-                playing = item;
                 player.setShuffleModeEnabled(false);
                 player.setMediaItems(queue, 0, resume);
                 player.prepare();
@@ -452,12 +398,13 @@ public final class MainActivity extends Activity {
         .build();
   }
 
-  void receiverError(String text) { message(text); }
+  void receiverError(String text) {
+    message(text);
+  }
 
   void receiveMedia() {
     playToken++;
     savePosition();
-    playing = null;
     player.setShuffleModeEnabled(false);
     screen.setVisibility(View.GONE);
     stage.setVisibility(View.VISIBLE);
@@ -500,151 +447,19 @@ public final class MainActivity extends Activity {
     }
   }
 
-  private void context(JSONObject value, boolean directory) {
-    work(
-        () -> {
-          List<JSONObject> files = contents(value, directory);
-          String[] actions = {
-            "Abrir",
-            "Baixar" + (directory ? " tudo" : " arquivo"),
-            "Adicionar à fila",
-            "Remover downloads"
-          };
-          runOnUiThread(
-              () ->
-                  panel(
-                      directory ? value.optString("name") : value.optString("title"),
-                      actions,
-                      (dialog, index) -> {
-                        if (index == 0) {
-                          if (directory) {
-                            path.add(value);
-                            work(this::render);
-                          } else open(value);
-                        } else if (index == 1) batch(files);
-                        else if (index == 2) enqueue(files);
-                        else
-                          new AlertDialog.Builder(this)
-                              .setMessage("Remover as cópias locais? O servidor não será alterado.")
-                              .setNegativeButton("Cancelar", null)
-                              .setPositiveButton(
-                                  "Remover",
-                                  (d, w) ->
-                                      work(
-                                          () -> {
-                                            for (JSONObject item : files) library.remove(item);
-                                            library.sync();
-                                            render();
-                                          }))
-                              .show();
-                      }));
-        });
-  }
-
-  private void batch(List<JSONObject> files) {
-    work(
-        () -> {
-          long bytes = 0;
-          for (JSONObject item : files) if (!library.local(item)) bytes += item.optLong("size");
-          Runnable download =
-              () ->
-                  work(
-                      () -> {
-                        for (JSONObject item : files)
-                          if (library.online(item)) library.download(item);
-                        library.sync();
-                        render();
-                      });
-          if (bytes > 1_000_000_000L) {
-            String message = String.format(Locale.US, "Baixar %.2f GB?", bytes / 1e9);
-            runOnUiThread(
-                () ->
-                    new AlertDialog.Builder(this)
-                        .setMessage(message)
-                        .setNegativeButton("Cancelar", null)
-                        .setPositiveButton("Baixar", (d, w) -> download.run())
-                        .show());
-          } else download.run();
-        });
-  }
-
-  private void enqueue(List<JSONObject> files) {
-    JSONObject current = playing;
-    work(
-        () -> {
-          if (current == null) {
-            if (!files.isEmpty()) runOnUiThread(() -> open(files.get(0), false));
-            return;
-          }
-          List<MediaItem> additions = new ArrayList<>();
-          for (JSONObject item : files) {
-            if (!library.kind(item).equals(library.kind(current))
-                || library.kind(item).equals("document")) {
-              message("A fila aceita apenas o tipo em reprodução");
-              return;
-            }
-            if (library.local(item) || library.online(item)) additions.add(media(item));
-          }
-          runOnUiThread(() -> player.addMediaItems(additions));
-        });
-  }
-
-  private void playbackQueue() {
-    String[] names = new String[player.getMediaItemCount()];
-    for (int i = 0; i < names.length; i++)
-      names[i] = String.valueOf(player.getMediaItemAt(i).mediaMetadata.title);
-    panel(
-        "Fila de reprodução",
-        names,
-        (d, index) -> {
-          savePosition();
-          player.seekTo(index, 0);
-          player.play();
-        });
-  }
-
   private void speed() {
     String[] rates = {"0,5×", "0,75×", "1×", "1,25×", "1,5×", "2×", "3×", "4×"};
     float[] values = {.5f, .75f, 1, 1.25f, 1.5f, 2, 3, 4};
     panel("Velocidade", rates, (d, index) -> player.setPlaybackSpeed(values[index]));
   }
 
-  private void downloadQueue() {
-    work(
-        () -> {
-          library.reconcileDownloads();
-          List<JSONObject> files = new ArrayList<>();
-          List<String> names = new ArrayList<>();
-          for (JSONObject item : library.list("items")) {
-            long[] value = library.downloadStatus(item);
-            if (value != null && !library.local(item)) {
-              files.add(item);
-              names.add(
-                  item.optString("title")
-                      + " · "
-                      + (value[2] > 0 ? (100 * value[1] / value[2]) + "%" : "aguardando"));
-            }
-          }
-          runOnUiThread(
-              () ->
-                  panel(
-                      "Downloads — selecione para cancelar",
-                      names.toArray(new String[0]),
-                      (d, index) ->
-                          work(
-                              () -> {
-                                library.remove(files.get(index));
-                                library.sync();
-                                render();
-                              })));
-        });
-  }
-
   private void settings() {
     LinearLayout form = column();
     form.setPadding(dp(24), dp(8), dp(24), 0);
     TextView discoveryHelp = new TextView(this);
-    discoveryHelp.setText("Servidores da rede são descobertos e salvos automaticamente. O app tenta reconectar ao abrir novamente.");
+    discoveryHelp.setText(
+        "Servidores da rede são descobertos e salvos automaticamente. O app tenta reconectar ao"
+            + " abrir novamente.");
     form.addView(discoveryHelp);
     EditText urls = new EditText(this);
     urls.setText(library.preferences.getString("servers", ""));
@@ -652,28 +467,6 @@ public final class MainActivity extends Activity {
     urls.setInputType(
         android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
     form.addView(urls);
-    Switch auto = new Switch(this);
-    auto.setText("Restaurar downloads automaticamente");
-    auto.setChecked(library.preferences.getBoolean("autoSync", true));
-    form.addView(auto);
-    Switch autoplay = new Switch(this);
-    autoplay.setText("Reproduzir próximo automaticamente");
-    autoplay.setChecked(library.preferences.getBoolean("autoplay", true));
-    form.addView(autoplay);
-    Switch metered = new Switch(this);
-    metered.setText("Permitir novos downloads em rede tarifada");
-    metered.setChecked(library.preferences.getBoolean("metered", false));
-    form.addView(metered);
-    metered.setOnCheckedChangeListener(
-        (button, checked) -> {
-          if (checked)
-            new AlertDialog.Builder(this)
-                .setMessage("Downloads podem consumir sua franquia de dados. Permitir?")
-                .setNegativeButton("Cancelar", (d, w) -> metered.setChecked(false))
-                .setOnCancelListener(d -> metered.setChecked(false))
-                .setPositiveButton("Permitir", null)
-                .show();
-        });
     new AlertDialog.Builder(this)
         .setTitle("Servidores — um endereço por linha")
         .setView(form)
@@ -687,15 +480,7 @@ public final class MainActivity extends Activity {
                   message("Use http://endereço:8081 sem caminhos adicionais");
                   return;
                 }
-              library
-                  .preferences
-                  .edit()
-                  .putString("servers", value)
-                  .putBoolean("autoSync", auto.isChecked())
-                  .putBoolean("autoplay", autoplay.isChecked())
-                  .putBoolean("metered", metered.isChecked())
-                  .apply();
-              player.setPauseAtEndOfMediaItems(!autoplay.isChecked());
+              library.preferences.edit().putString("servers", value).apply();
               refresh();
             })
         .show();
@@ -775,20 +560,6 @@ public final class MainActivity extends Activity {
         return true;
       }
     }
-    if (event.getAction() == KeyEvent.ACTION_DOWN
-        && event.getKeyCode() == KeyEvent.KEYCODE_MENU
-        && focused != null) {
-      JSONObject value = focused;
-      work(
-          () -> {
-            boolean folder = false;
-            for (JSONObject entry : library.list("folders"))
-              if (value.optString("id").equals(entry.optString("id"))) folder = true;
-            boolean directory = folder;
-            runOnUiThread(() -> context(value, directory));
-          });
-      return true;
-    }
     return super.dispatchKeyEvent(event);
   }
 
@@ -811,14 +582,23 @@ public final class MainActivity extends Activity {
     super.onStart();
     visible = true;
     receiver = new Receiver(this, player);
-    try { receiver.open(); } catch (Exception error) { receiver.close(); receiver = null; message("Não foi possível iniciar o receptor na rede."); }
+    try {
+      receiver.open();
+    } catch (Exception error) {
+      receiver.close();
+      receiver = null;
+      message("Não foi possível iniciar o receptor na rede.");
+    }
     handler.post(ticker);
   }
 
   @Override
   protected void onStop() {
     visible = false;
-    if (receiver != null) { receiver.close(); receiver = null; }
+    if (receiver != null) {
+      receiver.close();
+      receiver = null;
+    }
     handler.removeCallbacks(ticker);
     savePosition();
     player.pause();

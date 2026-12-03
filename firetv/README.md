@@ -6,15 +6,14 @@ Cliente nativo Android para Fire TV com Fire OS (Android 6/API 23 ou superior). 
 
 - Biblioteca unificada de vários servidores, descoberta Bonjour/mDNS e endereços LAN/Tailscale persistentes como alternativa.
 - Receptor Bjorn: com o aplicativo aberto, escolha o Fire TV em **Transmitir** no Bjorn para iniciar, pausar, retomar e buscar a mídia do servidor. O servidor e o Fire TV precisam se alcançar na mesma rede; esse recurso não envia uma cópia disponível somente no telefone.
-- Navegação com D-pad e OK; Voltar retorna à biblioteca/pasta; segurar OK ou pressionar Menu abre as ações da linha. A linha inteira é clicável.
+- Navegação com D-pad e OK: selecione uma pasta para abri-la ou um arquivo de áudio ou vídeo para reproduzi-lo. Voltar retorna à biblioteca ou pasta.
 - Streaming de vídeo/música/podcast, controles nativos para TV, buffering, seek, velocidade, trilhas de áudio e legendas embutidas. Preferência de legenda: português, inglês. A TV usa a proporção original da mídia, sem espelhar a tela do celular.
-- Fila de reprodução e velocidade em painéis laterais. Clicar numa música inclui as músicas seguintes da pasta; outros tipos começam sozinhos. Adição contextual exige o mesmo tipo da fila; aleatório só para música. Reprodução automática configurável.
-- Downloads pelo DownloadManager do Android: progresso individual, persistência após fechar o app, retomada pelo sistema, tentativa manual após falha e cancelamento. Lotes maiores que 1 GB pedem confirmação. Downloads em redes tarifadas vêm desativados; habilitar exige confirmação.
+- Ao terminar um áudio ou vídeo, o player reproduz o próximo áudio ou vídeo disponível na mesma pasta, na ordem da biblioteca. A velocidade pode ser ajustada no player.
+- A interface da TV não oferece ações de download ou de adição manual à fila. Downloads antigos e transferências já entregues ao Android são preservados; não há novas restaurações automáticas.
 - Catálogo e cópias completas preservados offline. Remoções confirmadas em catálogo online removem as cópias locais; perda de conexão não apaga itens.
-- Progresso máximo e intenção de downloads por dispositivo sincronizados com SQLite no servidor. Alterações offline ficam pendentes até reconectar. Cópias removidas externamente são restauradas quando a sincronização automática está habilitada.
-- PDF, EPUB e quadrinhos são baixados e abertos no leitor padrão, caso haja um compatível instalado.
+- Progresso máximo e intenções de download existentes por dispositivo são sincronizados com SQLite no servidor. Alterações offline ficam pendentes até reconectar.
+- PDF, EPUB e quadrinhos já baixados podem ser abertos no leitor padrão, caso haja um compatível instalado.
 - Downloads privados do app, sem backup em nuvem. Remover o aplicativo apaga seus dados; atualizar com `adb install -r` preserva-os.
-- Antes de enfileirar downloads, o app reserva 500 MB livres e considera o espaço restante das transferências ativas. Arquivos com tamanho desconhecido não são enfileirados. O Android gerencia as transferências após o início; outros apps ou mudanças no arquivo remoto podem reduzir a margem durante o download.
 
 ## Instalar no Fire Stick
 
@@ -48,6 +47,6 @@ Saídas: `dist/firetv/app/outputs/apk/debug/app-debug.apk` e `dist/firetv/app/re
 
 ## Limites desta versão
 
-O escalonamento dos downloads pertence ao Android: ainda não há a preempção nem o limite de seis transferências do Deck/Mobile. Não há quota configurável, reordenação por arrastar, remoção individual da fila de reprodução ou gesto de swipe (o controle usa Menu/OK). Não é receptor AirPlay e não aparece no seletor AirPlay do sistema ou em outros aplicativos; aparece na tela Transmitir do Bjorn. O anúncio de rede contém um token acessível à rede local, sem pareamento seguro. O servidor precisa estar disponível para transmitir. Leitores externos dependem de aplicativos instalados. O app pausa ao sair para a tela inicial; não há serviço de áudio em segundo plano.
+A interface da TV não oferece gerenciamento de downloads ou fila manual. Transferências iniciadas antes da atualização continuam sob controle do Android. Não é receptor AirPlay e não aparece no seletor AirPlay do sistema ou em outros aplicativos; aparece na tela Transmitir do Bjorn. O anúncio de rede contém um token acessível à rede local, sem pareamento seguro. O servidor precisa estar disponível para transmitir. Leitores externos dependem de aplicativos instalados. O app pausa ao sair para a tela inicial; não há serviço de áudio em segundo plano.
 
-Compilação e Android Lint foram executados. Em Android TV API 31/ARM64, foram verificados navegação D-pad/Menu, streaming HTTP com vídeo avançando, download real e reabertura offline com catálogo/cópia local preservados e reprodução local. Codecs, áudio audível, desempenho, descoberta multicast e controle físico ainda precisam de validação no Fire Stick real.
+Compilação e Android Lint foram executados. Em Android TV API 31/ARM64, foram verificados abertura de pasta e reprodução de dois vídeos consecutivos por HTTP. Em uma versão anterior também foram verificados download e reabertura offline com cópia local preservada. Codecs, áudio audível, desempenho, descoberta multicast e controle físico ainda precisam de validação no Fire Stick real.
