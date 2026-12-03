@@ -14,4 +14,5 @@ dependencies {
     implementation 'androidx.media3:media3-ui:1.8.0'
     implementation 'androidx.media3:media3-session:1.8.0'
     implementation 'androidx.core:core:1.15.0'
+    implementation 'org.nanohttpd:nanohttpd:2.3.1'
 }

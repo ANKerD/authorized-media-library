@@ -16,7 +16,7 @@ O daemon usa o servidor local do LM Studio para as funções de IA de legendas e
 flowchart TB
     Apple["iPhone e Mac Desktop"] <-->|"Catálogo, mídia e sincronização"| API["API de cada Bjorn Server"]
     Deck["Steam Deck"] <--> API
-    TV["Fire TV"] <--> API
+    TV["Fire TV"] <-->|"Mídia e controles de receptor"| API
     Chrome["Extensão Chrome"] -->|"Importação de URLs"| API
     API --> Disk["Biblioteca e SQLite"]
     API --> Jobs["Downloads, conversão e legendas"]
@@ -70,4 +70,4 @@ O filtro de servidores em Configurações controla a apresentação da bibliotec
 
 As páginas descrevem o código atual. Os guias operacionais existentes continuam responsáveis pelos passos de instalação e configuração. A regra de manutenção está em [AGENTS.md](../../AGENTS.md).
 
-Para TVs DLNA, os clientes Apple solicitam ao servidor a descoberta na rede e os comandos de reprodução; detalhes em [Servidor](server.md) e [clientes Apple](apple-clients.md).
+Para TVs DLNA e receptores Bjorn Fire TV, os clientes Apple solicitam ao servidor a descoberta na rede e os comandos de reprodução; detalhes em [Servidor](server.md) e [clientes Apple](apple-clients.md).

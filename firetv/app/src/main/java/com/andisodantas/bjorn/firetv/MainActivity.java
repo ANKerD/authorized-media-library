@@ -32,6 +32,7 @@ public final class MainActivity extends Activity {
   private PlayerView view;
   private ExoPlayer player;
   private MediaSession session;
+  private Receiver receiver;
   private NsdManager nsd;
   private NsdManager.DiscoveryListener discovery;
   private final ArrayDeque<NsdServiceInfo> resolutions = new ArrayDeque<>();
@@ -451,6 +452,19 @@ public final class MainActivity extends Activity {
         .build();
   }
 
+  void receiverError(String text) { message(text); }
+
+  void receiveMedia() {
+    playToken++;
+    savePosition();
+    playing = null;
+    player.setShuffleModeEnabled(false);
+    screen.setVisibility(View.GONE);
+    stage.setVisibility(View.VISIBLE);
+    view.requestFocus();
+    view.showController();
+  }
+
   private void savePosition() {
     MediaItem current = player.getCurrentMediaItem();
     if (current == null) return;
@@ -796,12 +810,15 @@ public final class MainActivity extends Activity {
   protected void onStart() {
     super.onStart();
     visible = true;
+    receiver = new Receiver(this, player);
+    try { receiver.open(); } catch (Exception error) { receiver.close(); receiver = null; message("Não foi possível iniciar o receptor na rede."); }
     handler.post(ticker);
   }
 
   @Override
   protected void onStop() {
     visible = false;
+    if (receiver != null) { receiver.close(); receiver = null; }
     handler.removeCallbacks(ticker);
     savePosition();
     player.pause();

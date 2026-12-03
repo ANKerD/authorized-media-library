@@ -5,6 +5,7 @@ Cliente nativo Android para Fire TV com Fire OS (Android 6/API 23 ou superior). 
 ## Recursos
 
 - Biblioteca unificada de vários servidores, descoberta Bonjour/mDNS e endereços LAN/Tailscale persistentes como alternativa.
+- Receptor Bjorn: com o aplicativo aberto, escolha o Fire TV em **Transmitir** no Bjorn para iniciar, pausar, retomar e buscar a mídia do servidor. O servidor e o Fire TV precisam se alcançar na mesma rede; esse recurso não envia uma cópia disponível somente no telefone.
 - Navegação com D-pad e OK; Voltar retorna à biblioteca/pasta; segurar OK ou pressionar Menu abre as ações da linha. A linha inteira é clicável.
 - Streaming de vídeo/música/podcast, controles nativos para TV, buffering, seek, velocidade, trilhas de áudio e legendas embutidas. Preferência de legenda: português, inglês. A TV usa a proporção original da mídia, sem espelhar a tela do celular.
 - Fila de reprodução e velocidade em painéis laterais. Clicar numa música inclui as músicas seguintes da pasta; outros tipos começam sozinhos. Adição contextual exige o mesmo tipo da fila; aleatório só para música. Reprodução automática configurável.
@@ -47,6 +48,6 @@ Saídas: `dist/firetv/app/outputs/apk/debug/app-debug.apk` e `dist/firetv/app/re
 
 ## Limites desta versão
 
-O escalonamento dos downloads pertence ao Android: ainda não há a preempção nem o limite de seis transferências do Deck/Mobile. Não há quota configurável, reordenação por arrastar, remoção individual da fila de reprodução ou gesto de swipe (o controle usa Menu/OK). Não transmite por AirPlay: este app é o próprio reprodutor da TV. Leitores externos dependem de aplicativos instalados. O app pausa ao sair para a tela inicial; não há serviço de áudio em segundo plano.
+O escalonamento dos downloads pertence ao Android: ainda não há a preempção nem o limite de seis transferências do Deck/Mobile. Não há quota configurável, reordenação por arrastar, remoção individual da fila de reprodução ou gesto de swipe (o controle usa Menu/OK). Não é receptor AirPlay e não aparece no seletor AirPlay do sistema ou em outros aplicativos; aparece na tela Transmitir do Bjorn. O anúncio de rede contém um token acessível à rede local, sem pareamento seguro. O servidor precisa estar disponível para transmitir. Leitores externos dependem de aplicativos instalados. O app pausa ao sair para a tela inicial; não há serviço de áudio em segundo plano.
 
 Compilação e Android Lint foram executados. Em Android TV API 31/ARM64, foram verificados navegação D-pad/Menu, streaming HTTP com vídeo avançando, download real e reabertura offline com catálogo/cópia local preservados e reprodução local. Codecs, áudio audível, desempenho, descoberta multicast e controle físico ainda precisam de validação no Fire Stick real.

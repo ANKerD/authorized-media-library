@@ -30,8 +30,9 @@ from async_upnp_client.client_factory import UpnpFactory
 from async_upnp_client.exceptions import UpnpActionResponseError
 from async_upnp_client.profiles.dlna import DmrDevice
 from async_upnp_client.search import async_search
-from zeroconf import ServiceInfo
-from zeroconf.asyncio import AsyncZeroconf
+from zeroconf import ServiceInfo, ServiceStateChange
+from zeroconf.asyncio import AsyncServiceBrowser, AsyncServiceInfo, AsyncZeroconf
+from aiohttp import ClientSession, ClientTimeout
 
 
 NETWORK_PAUSED = "Transferências pausadas: rede tarifada, economia de dados ou conexão indisponível."
@@ -308,6 +309,7 @@ def create_app(settings: Settings) -> FastAPI:
     node_id = settings.server_id or sha256(str(settings.root).encode()).hexdigest()
     airplay_tasks = {}
     tv_devices = {}
+    bjorn_receivers = {}
     tv_clips = {}
     tv_active_clips = {}
     tv_paused = {}
@@ -747,12 +749,60 @@ def create_app(settings: Settings) -> FastAPI:
                     if previous != target and not previous.is_symlink(): previous.unlink(missing_ok=True)
         return FileResponse(target, media_type='image/jpeg', headers={'Cache-Control': 'public, max-age=86400'})
 
+    async def discover_bjorn_receivers():
+        names = set()
+        service_type = "_bjorncast._tcp.local."
+        def changed(zeroconf, service_type, name, state_change):
+            if state_change is not ServiceStateChange.Removed: names.add(name)
+        browser = AsyncServiceBrowser(app.state.zeroconf.zeroconf, service_type, handlers=[changed])
+        try:
+            await asyncio.sleep(3)
+            async def resolve(name):
+                info = AsyncServiceInfo(service_type, name)
+                if not await info.async_request(app.state.zeroconf.zeroconf, 1500): return None
+                try:
+                    identity = info.properties[b"id"].decode("ascii")
+                    token = info.properties[b"token"].decode("ascii")
+                    UUID(identity); UUID(token)
+                except (KeyError, UnicodeDecodeError, ValueError): return None
+                if not 1 <= info.port <= 65535: return None
+                for host in info.parsed_addresses():
+                    try:
+                        address = ipaddress.ip_address(host)
+                        if address.version != 4 or not address.is_private or address.is_loopback: continue
+                        if sys.platform == "darwin" and not await asyncio.to_thread(direct_peer, host): continue
+                        return ("bjorn:" + identity, {"name": name.removesuffix("." + service_type), "host": host, "port": info.port, "token": token})
+                    except ValueError: continue
+                return None
+            return dict(item for item in await asyncio.gather(*(resolve(name) for name in names)) if item)
+        finally:
+            await browser.async_cancel()
+
+    async def receiver_request(device, command=None):
+        url = f"http://{device['host']}:{device['port']}/receiver"
+        async with ClientSession(timeout=ClientTimeout(total=5)) as session:
+            async with session.request("POST" if command is not None else "GET", url, json=command,
+                                       headers={"X-Bjorn-Token": device["token"]}, allow_redirects=False) as response:
+                if response.status != 200: raise ValueError("receiver rejected request")
+                data = await response.content.read(8193)
+                if len(data) > 8192: raise ValueError("receiver response too large")
+                result = json.loads(data)
+                if not isinstance(result, dict) or result.get("error"): raise ValueError("receiver reported an error")
+                return result
+
+    def receiver_media_base(device):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as connection:
+            connection.connect((device["host"], device["port"]))
+            return f"http://{connection.getsockname()[0]}:{settings.port}"
+
     @app.get("/api/tv")
     async def discover_tvs():
         locations = set()
         async def found(headers):
             if location := headers.get("location"): locations.add(location)
-        await async_search(found, timeout=3, search_target="urn:schemas-upnp-org:device:MediaRenderer:1")
+        _, receivers = await asyncio.gather(
+            async_search(found, timeout=3, search_target="urn:schemas-upnp-org:device:MediaRenderer:1"),
+            discover_bjorn_receivers())
         factory = UpnpFactory(AiohttpRequester(), non_strict=True)
         async def load(location):
             try:
@@ -778,10 +828,13 @@ def create_app(settings: Settings) -> FastAPI:
             hosts = await asyncio.to_thread(neighbors)
             locations.update(location for location in await asyncio.gather(*(samsung(host) for host in hosts)) if location)
         devices = await asyncio.gather(*(load(location) for location in locations))
+        bjorn_receivers.clear()
+        bjorn_receivers.update(receivers)
         tv_devices.clear()
         for device in devices:
             if device: tv_devices[device.udn] = DmrDevice(device, None)
-        return [{"id": key, "name": device.profile_device.name} for key, device in tv_devices.items()]
+        return ([{"id": key, "name": device.profile_device.name} for key, device in tv_devices.items()]
+                + [{"id": key, "name": device["name"]} for key, device in bjorn_receivers.items()])
 
     class TVCommand(BaseModel):
         device_id: str
@@ -791,6 +844,9 @@ def create_app(settings: Settings) -> FastAPI:
 
     @app.get("/api/tv/status")
     async def tv_status(device_id: str):
+        if device := bjorn_receivers.get(device_id):
+            try: return await receiver_request(device)
+            except Exception as error: raise HTTPException(502, "Não foi possível consultar a reprodução no receptor Bjorn.") from error
         device = tv_devices.get(device_id)
         if not device: raise HTTPException(404, "TV não encontrada. Busque novamente.")
         try:
@@ -817,6 +873,28 @@ def create_app(settings: Settings) -> FastAPI:
 
     @app.post("/api/tv")
     async def control_tv(command: TVCommand):
+        if receiver := bjorn_receivers.get(command.device_id):
+            if command.action not in {"start", "play", "pause", "stop", "seek"}: raise HTTPException(400, "Comando desconhecido.")
+            payload = {"action": command.action, "position": command.position}
+            if command.action == "start":
+                items, _ = await asyncio.to_thread(catalog)
+                item = next((item for item in items if item["id"] == command.media_id and not item["hidden"]), None)
+                if not item: raise HTTPException(404, "Mídia não encontrada.")
+                if item["processing_state"] != "ready": raise HTTPException(409, "A mídia ainda está em processamento.")
+                if not item["content_type"].startswith(("audio/", "video/")): raise HTTPException(422, "Esta mídia não pode ser transmitida.")
+                payload["url"] = f"{receiver_media_base(receiver)}/api/media/{item['id']}"
+                payload["title"] = item["title"][:512]
+            try:
+                await receiver_request(receiver, payload)
+                if command.action == "start":
+                    for _ in range(20):
+                        state = await receiver_request(receiver)
+                        if state.get("state") == "PLAYING": break
+                        await asyncio.sleep(1)
+                    else: raise HTTPException(504, "O receptor recebeu o pedido, mas ainda não confirmou a reprodução.")
+            except HTTPException: raise
+            except Exception as error: raise HTTPException(502, "O receptor Bjorn não confirmou o comando.") from error
+            return {"ok": True}
         device = tv_devices.get(command.device_id)
         if not device: raise HTTPException(404, "TV não encontrada. Busque novamente.")
         try:
