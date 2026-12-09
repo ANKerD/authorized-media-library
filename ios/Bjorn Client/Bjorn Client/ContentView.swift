@@ -1080,6 +1080,7 @@ struct ContentView: View {
                     Toggle("Reproduzir próxima automaticamente", isOn: $autoPlayNext)
                 }
                 Section("Armazenamento") {
+                    NavigationLink("Uso de armazenamento") { MediaStorageView(cache: cache) }
                     Button {
                         selectedQuotaGB = quotaGB.wrappedValue
                         showsQuotaPicker = true
@@ -2306,6 +2307,12 @@ struct ContentView: View {
                 } else if !isDownloaded {
                     Text("Streaming").font(.caption).foregroundStyle(.secondary)
                 }
+                if isDownloaded, let bytes = cache.downloadBytes(for: item) {
+                    Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Espaço ocupado: \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))")
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -2898,6 +2905,82 @@ private struct NetworkTVView: View {
                 if action == "stop" { selected = nil }
             } catch { self.error = error.localizedDescription }
             loading = false; preparingPlayback = false
+        }
+    }
+}
+
+private struct MediaStorageView: View {
+    @ObservedObject var cache: MediaCache
+    @State private var usage: LocalMediaStorage?
+    @State private var error: String?
+    @State private var removal: [MediaItem] = []
+
+    var body: some View {
+        List {
+            if let usage {
+                Section("Neste dispositivo") {
+                    amount(usage.complete ? "Total medido" : "Total parcial", usage.total)
+                    amount("Downloads", usage.downloads)
+                    amount("Cache", usage.cache)
+                    amount("Arquivos temporários", usage.temporary)
+                    amount("Arquivos sem registro", usage.untracked)
+                    #if os(iOS)
+                    amount("Outros dados do app", usage.other)
+                    #endif
+                }
+                Section("Downloads por item") {
+                    let titles = Dictionary(cache.items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                    let entries = usage.items.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+                    if entries.isEmpty { Text("Nenhum download encontrado").foregroundStyle(.secondary) }
+                    ForEach(entries, id: \.key) { entry in
+                        amount(titles[entry.key]?.title ?? "Item sem título no catálogo", entry.value)
+                            .swipeActions {
+                                if let item = titles[entry.key] {
+                                    Button("Remover", role: .destructive) { removal = [item] }
+                                }
+                            }
+                            .contextMenu {
+                                if let item = titles[entry.key] {
+                                    Button("Remover download", role: .destructive) { removal = [item] }
+                                }
+                            }
+                    }
+                    let removable = entries.compactMap { titles[$0.key] }
+                    if !removable.isEmpty {
+                        Button("Remover todos os downloads listados", role: .destructive) { removal = removable }
+                    }
+                }
+            } else if let error {
+                Text(error)
+            } else {
+                ProgressView("Medindo arquivos…")
+            }
+        }
+        .navigationTitle("Armazenamento")
+        .toolbar { Button("Atualizar", systemImage: "arrow.clockwise") { Task { await update() } } }
+        .task { await update() }
+        .refreshable { await update() }
+        .confirmationDialog("Remover cópias deste dispositivo?", isPresented: Binding(
+            get: { !removal.isEmpty }, set: { if !$0 { removal = [] } }
+        )) {
+            Button("Remover", role: .destructive) {
+                removal.forEach(cache.removeDownload)
+                removal = []
+                Task { await update() }
+            }
+        } message: {
+            Text("Os arquivos no servidor serão preservados.")
+        }
+    }
+
+    private func update() async {
+        do { usage = try await cache.storageUsage(); error = nil }
+        catch { usage = nil; self.error = "Não foi possível medir o armazenamento." }
+    }
+
+    private func amount(_ label: String, _ bytes: Int64) -> some View {
+        LabeledContent(label) {
+            Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)).monospacedDigit()
         }
     }
 }

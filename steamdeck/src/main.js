@@ -3,8 +3,9 @@ const { once } = require("events");
 const { Bonjour } = require("bonjour-service");
 const { randomUUID } = require("crypto");
 const { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } = require("fs");
+const { readdir, lstat } = require("fs/promises");
 const { createServer } = require("http");
-const { extname, join } = require("path");
+const { extname, join, resolve } = require("path");
 const subtitleDelta = require('./subtitle-delta');
 let syncingSubtitles = false;
 const subtitleAttempts = new Map();
@@ -25,7 +26,7 @@ const dataFile = (name) => join(app.getPath("userData"), name);
 const baseSettings = () => ({ privateServers: "", manualServer: "", quotaGB: 0, autoSync: true, libraryPath: join(app.getPath("downloads"), "Bjorn") });
 const baseState = () => ({ deviceID: randomUUID(), items: [], folders: [], files: {}, wanted: [], removed: [], downloads: {}, progress: {}, pendingProgress: [], dirtyWanted: [] });
 const save = () => { writeJSON(dataFile("settings.json"), settings); writeJSON(dataFile("state.json"), state); };
-const tell = () => window?.webContents.send("download:progress", { downloads: state.downloads, localURLs: Object.fromEntries(Object.entries(state.files).filter(([, file]) => existsSync(file.path)).map(([id]) => [id, localURL(id)])), queue: [...queue].reverse(), active: [...active] });
+const tell = () => window?.webContents.send("download:progress", { downloads: state.downloads, localURLs: Object.fromEntries(Object.entries(state.files).filter(([, file]) => existsSync(file.path)).map(([id]) => [id, localURL(id)])), localSizes: Object.fromEntries(Object.entries(state.files).map(([id, file]) => [id, diskBytes(file.path)])), queue: [...queue].reverse(), active: [...active] });
 const trim = (value) => String(value || "").replace(/\/$/, "");
 const request = async (url, options = {}) => {
   const controller = new AbortController();
@@ -45,8 +46,66 @@ const mediaPath = (item) => join(settings.libraryPath, `${item.id}${extname(item
 const localURL = (id) => `http://127.0.0.1:${cachePort}/media/${id}`;
 const contentType = (path) => ({ ".m4a": "audio/mp4", ".mp3": "audio/mpeg", ".mp4": "video/mp4", ".webm": "video/webm" }[extname(path).toLowerCase()] || "application/octet-stream");
 const downloaded = (item) => state.files[item.id] && existsSync(state.files[item.id].path);
+const allocated = (stat) => typeof stat.blocks === "number" ? stat.blocks * 512 : stat.size;
+const diskBytes = (path) => {
+  try {
+    const stat = statSync(path);
+    return stat.isFile() ? allocated(stat) : null;
+  } catch { return null; }
+};
+
+async function storageUsage() {
+  const library = resolve(settings.libraryPath);
+  const profile = resolve(app.getPath("userData"));
+  const entries = new Map(Object.entries(state.files).map(([id, file]) => [resolve(file.path), id]));
+  const usage = { items: [], downloads: 0, cache: 0, temporary: 0, untracked: 0, other: 0, complete: true };
+  const titles = new Map(state.items.map((item) => [item.id, item.title]));
+  const visited = new Set();
+  async function count(path, category) {
+    if (visited.has(path)) return;
+    visited.add(path);
+    try {
+      const stat = await lstat(path);
+      if (!stat.isFile()) return;
+      const size = allocated(stat), id = entries.get(path);
+      if (id) {
+        usage.items.push({ id, title: titles.get(id), size });
+        usage.downloads += size;
+      } else {
+        usage[category] += size;
+      }
+    } catch (error) {
+      if (error.code !== "ENOENT") usage.complete = false;
+    }
+  }
+  async function scan(path, inLibrary, folders = []) {
+    try {
+      for (const entry of await readdir(path, { withFileTypes: true })) {
+        const child = join(path, entry.name);
+        if (child === (inLibrary ? profile : library)) continue;
+        const next = [...folders, entry.name];
+        if (!inLibrary && entry.isDirectory()) await scan(child, false, next);
+        if (!entry.isFile()) continue;
+        if (inLibrary && !/^[a-z0-9_-]{16,}(?:\.|$)/i.test(entry.name) && !entries.has(child)) continue;
+        const category = /\.(part|tmp)$/.test(entry.name) ? "temporary"
+          : inLibrary ? "untracked"
+          : next.some((name) => /^(cache|code cache|gpucache|dawncache|dawn.*cache)$/i.test(name)) ? "cache" : "other";
+        await count(child, category);
+      }
+    } catch (error) {
+      if (error.code !== "ENOENT") usage.complete = false;
+    }
+  }
+  await scan(library, true);
+  await scan(profile, false);
+  for (const path of entries.keys()) await count(path, "downloads");
+  usage.items.sort((a, b) => b.size - a.size);
+  usage.total = usage.downloads + usage.cache + usage.temporary + usage.untracked + usage.other;
+  return usage;
+}
+
 const status = (item) => downloaded(item) ? { state: "downloaded", downloaded: state.files[item.id].size, expected: state.files[item.id].size } : state.downloads[item.id] || { state: "notDownloaded", downloaded: 0, expected: 0 };
-const serialiseItem = (item) => ({ ...item, subtitle_error: state.files[item.id]?.subtitleError, isAvailable: routes.has(item.server_id), status: status(item), localURL: downloaded(item) ? localURL(item.id) : null, streamURL: routes.has(item.server_id) ? itemURL(item) : null });
+const serialiseItem = (item) => ({ ...item, localSize: state.files[item.id] ? diskBytes(state.files[item.id].path) : null, subtitle_error: state.files[item.id]?.subtitleError, isAvailable: routes.has(item.server_id), status: status(item), localURL: downloaded(item) ? localURL(item.id) : null, streamURL: routes.has(item.server_id) ? itemURL(item) : null });
 const cacheBytes = () => Object.values(state.files).reduce((sum, file) => sum + (existsSync(file.path) ? file.size : 0), 0);
 const quotaBytes = () => settings.quotaGB > 0 ? settings.quotaGB * 1024 ** 3 : Infinity;
 const deleteExpired = () => {
@@ -297,6 +356,7 @@ app.whenReady().then(async () => {
   settings = { ...baseSettings(), ...readJSON(dataFile("settings.json"), {}) }; state = { ...baseState(), ...readJSON(dataFile("state.json"), {}) }; save();
   await startCache();
   makeWindow();
+  ipcMain.handle("storage:usage", storageUsage);
   ipcMain.handle("settings:get", () => settings);
   ipcMain.handle("settings:save", (_, value) => {
     if (value.quotaGB !== undefined && (!Number.isInteger(Number(value.quotaGB)) || Number(value.quotaGB) < 0 || Number(value.quotaGB) > 900)) throw new Error("Limite inválido: use 1 a 900 GB, ou 0 para sem limite");

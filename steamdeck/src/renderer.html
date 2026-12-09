@@ -13,6 +13,7 @@
     <p class="notice">Servidores da rede são descobertos e salvos automaticamente. O app tenta reconectar ao abrir novamente.</p>
     <div class="setting"><label for="manualServer">Servidor manual</label><input id="manualServer" placeholder="http://bjorn.local:8081" /></div>
     <div class="setting"><label for="privateServers">Servidores Tailscale (separados por espaço)</label><input id="privateServers" /></div>
+    <div class="setting"><button id="storageButton" class="wide">Uso de armazenamento</button></div>
     <div class="setting"><label>Limite de armazenamento</label><button id="quotaButton" class="wide">Sem limite</button></div>
     <div class="setting"><label><input id="autoSync" type="checkbox" /> Sincronizar downloads automaticamente</label></div>
     <div class="setting"><label><input id="autoplay" type="checkbox" /> Reproduzir próximo automaticamente</label></div>
@@ -23,6 +24,11 @@
   <dialog id="playbackDialog" class="side"><div class="topline"><h2>Fila de reprodução</h2><button data-close aria-label="Fechar">×</button></div><div id="playbackItems"></div></dialog>
   <dialog id="contextDialog"><div class="topline"><h2 id="contextTitle"></h2><button data-close aria-label="Fechar">×</button></div><div id="contextItems" class="context-actions"></div></dialog>
   <dialog id="speedDialog" class="side"><div class="topline"><h2>Velocidade</h2><button data-close aria-label="Fechar">×</button></div><label for="speedRange">0,5× — 4×</label><input id="speedRange" type="range" min=".5" max="4" step=".05" value="1" /><div id="speedPresets" class="speed-presets"></div></dialog>
+  <dialog id="storageDialog" aria-labelledby="storageTitle">
+    <div class="topline"><h2 id="storageTitle">Armazenamento</h2><button data-close aria-label="Fechar">×</button></div>
+    <button id="storageRefresh">Atualizar</button>
+    <div id="storageItems" aria-live="polite"></div>
+  </dialog>
   <dialog id="quotaDialog"><div class="topline"><h2>Limite em GB</h2><button data-close aria-label="Fechar">×</button></div><label for="quotaGB">De 1 a 900 GB</label><input id="quotaGB" type="number" min="1" max="900" step="1" value="100" /><input id="quotaRange" type="range" min="1" max="900" step="1" value="100" aria-label="Limite em GB" /><button id="unlimited" class="wide">Sem limite</button></dialog>
   <script src="../node_modules/lucide/dist/umd/lucide.min.js"></script><script src="../node_modules/hls.js/dist/hls.min.js"></script>
   <script src="renderer.js"></script>

@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("bjorn", {
   load: () => ipcRenderer.invoke("library:load"),
+  storageUsage: () => ipcRenderer.invoke("storage:usage"),
   settings: () => ipcRenderer.invoke("settings:get"),
   saveSettings: (value) => ipcRenderer.invoke("settings:save", value),
   download: (id, priority = false) => ipcRenderer.invoke("download:start", id, priority),

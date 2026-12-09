@@ -33,6 +33,17 @@ struct DownloadStatus: Equatable {
     var fractionCompleted: Double { expected > 0 ? min(1, max(0, Double(downloaded) / Double(expected))) : 0 }
 }
 
+struct LocalMediaStorage {
+    var items: [String: Int64] = [:]
+    var cache: Int64 = 0
+    var temporary: Int64 = 0
+    var untracked: Int64 = 0
+    var other: Int64 = 0
+    var complete = true
+    var downloads: Int64 { items.values.reduce(0, +) }
+    var total: Int64 { downloads + cache + temporary + untracked + other }
+}
+
 private struct LibraryResponse: Codable { let server_id: String; let media: [MediaItem]; var folders: [Folder]; var airplay_base: String? = nil; var library_name: String? = nil }
 private struct ServerRoute { let base: String; let isRemote: Bool; let controlBase: String?; var airPlayBase: String? = nil }
 private struct OrderRequest: Encodable { let folder_id: String?; let media_ids: [String] }
@@ -468,6 +479,73 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         enqueue(desired.filter { !wifiOnlyDownloads.contains($0.id) }, allowsCellular: allowsCellular)
     }
 
+    func storageUsage() async throws -> LocalMediaStorage {
+        let media = try cacheDirectory()
+        let tracked = files.map { (URL(fileURLWithPath: $0.path).lastPathComponent, $0.id) }
+        return await Task.detached(priority: .utility) {
+            Self.measureStorage(media: media, tracked: tracked)
+        }.value
+    }
+
+    private nonisolated static func measureStorage(media: URL, tracked: [(String, String)]) -> LocalMediaStorage {
+        let fm = FileManager.default
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey, .fileSizeKey]
+        let names = Dictionary(tracked, uniquingKeysWith: { first, _ in first })
+        var usage = LocalMediaStorage()
+        func scan(_ root: URL, skipping: Set<URL> = [], count: (URL, Int64) -> Void) {
+            guard fm.fileExists(atPath: root.path) else { return }
+            guard let entries = fm.enumerator(at: root, includingPropertiesForKeys: Array(keys), errorHandler: { _, _ in
+                usage.complete = false
+                return true
+            }) else { usage.complete = false; return }
+            for case let file as URL in entries {
+                if skipping.contains(file.standardizedFileURL) {
+                    entries.skipDescendants()
+                    continue
+                }
+                guard let values = try? file.resourceValues(forKeys: keys) else { usage.complete = false; continue }
+                guard values.isRegularFile == true else { continue }
+                count(file, Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? values.fileSize ?? 0))
+            }
+        }
+
+        scan(media) { file, bytes in
+            let name = file.lastPathComponent
+            if file.deletingLastPathComponent().path == media.path, let id = names[name] {
+                usage.items[id, default: 0] += bytes
+            } else if name.contains(".visual."), file.pathExtension == "json" {
+                usage.cache += bytes
+            } else if name.hasPrefix(".subtitle-") || name.hasSuffix(".part") {
+                usage.temporary += bytes
+            } else {
+                usage.untracked += bytes
+            }
+        }
+        #if os(iOS)
+        let cache = fm.urls(for: .cachesDirectory, in: .userDomainMask).first
+        if let cache { scan(cache) { _, bytes in usage.cache += bytes } }
+        scan(fm.temporaryDirectory) { _, bytes in usage.temporary += bytes }
+        let skipped = Set([media, cache].compactMap { $0?.standardizedFileURL })
+        for location in [FileManager.SearchPathDirectory.libraryDirectory, .documentDirectory] {
+            if let directory = fm.urls(for: location, in: .userDomainMask).first {
+                scan(directory, skipping: skipped) { _, bytes in usage.other += bytes }
+            }
+        }
+        #else
+        usage.cache += Int64(URLCache.shared.currentDiskUsage)
+        scan(fm.temporaryDirectory) { file, bytes in
+            if file.lastPathComponent.hasPrefix("bjorn-airplay-") || file.lastPathComponent.hasPrefix("bjorn-download-") { usage.temporary += bytes }
+        }
+        #endif
+        return usage
+    }
+
+    func downloadBytes(for item: MediaItem) -> Int64? {
+        guard let file = localURL(for: item),
+              let values = try? file.resourceValues(forKeys: [.totalFileAllocatedSizeKey, .fileSizeKey]) else { return nil }
+        return (values.totalFileAllocatedSize ?? values.fileSize).map(Int64.init)
+    }
+
     func localURL(for item: MediaItem) -> URL? {
         guard let file = files.first(where: { $0.id == item.id }), file.size > 0,
               let actualSize = try? fm.attributesOfItem(atPath: file.path)[.size] as? Int64,
@@ -717,7 +795,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
     func urlSession(_: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo temporaryURL: URL) {
         guard let id = downloadTask.taskDescription else { return }
-        let stagedURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let stagedURL = FileManager.default.temporaryDirectory.appendingPathComponent("bjorn-download-\(UUID().uuidString)")
         do { try FileManager.default.moveItem(at: temporaryURL, to: stagedURL) }
         catch { Task { @MainActor in downloads[id] = DownloadStatus(state: .failed); status = "Não foi possível salvar o download" }; return }
         Task { @MainActor in

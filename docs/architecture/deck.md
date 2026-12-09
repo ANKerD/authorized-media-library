@@ -24,3 +24,5 @@ Um servidor HTTP local entrega arquivos baixados ao player. O progresso pendente
 O cliente aplica patches de legenda e usa hls.js para streaming HLS. Ainda não possui o mesmo formulário de geração por IA e overlay de texto visual do cliente Apple.
 
 O aplicativo não consulta mais o feed público de atualizações. O AppImage pode ser baixado pela página local do servidor e substituído manualmente; a atualização automática local ainda não está implementada. Veja [distribuição](distribution.md).
+
+Em Configurações → Uso de armazenamento, o Deck mede o espaço em disco do perfil do Electron e dos arquivos Bjorn na pasta de downloads. A lista de downloads ordena as cópias locais por tamanho e permite removê-las sem apagar os arquivos no servidor.

@@ -65,7 +65,7 @@ function libraryRow(value, folder) {
   const thumb = folder ? glyph("folder") : imageURL ? `<img alt="" loading="lazy" src="${escape(imageURL)}" />` : glyph(reader(item) ? "file-text" : kind(item) === "music" ? "music-2" : item.content_type.startsWith("audio/") ? "headphones" : "film");
   const watched = item && kind(item) !== "music" && state.durations[item.id] ? (state.progress[item.id] || 0) / state.durations[item.id] : 0;
   const action = busy ? icon("circle-x", "Cancelar download", "cancel") : !scheduled && !unavailable ? icon(item?.status.state === "failed" ? "download-cloud" : "download", item?.status.state === "failed" ? "Tentar novamente" : "Baixar", "download") : "";
-  row.innerHTML = `<div class="swipe-reveal" aria-hidden="true"><span>${glyph("list-plus")} Enfileirar</span><span>Remover ${glyph("trash-2")}</span></div><div class="row-content"><div class="thumb">${thumb}</div><div class="details"><div class="title">${escape(folder ? value.name : item.title)}</div><div class="sub">${item?.subtitle_error ? escape(item.subtitle_error) : unavailable ? "Indisponível offline" : folder ? `${contents.filter((entry) => entry.localURL).length}/${contents.length} disponíveis offline` : item.status.state === "failed" ? escape(item.status.error || "Falha no download") : reader(item) ? "Abrir no leitor do sistema" : item.localURL ? "Disponível offline" : bytes(item.size)}</div>${item && pending(item) ? bar(percent(item)) : ""}${watched >= .9 ? '<span class="chip">Visto</span>' : watched > 0 ? bar(watched * 100, true) : ""}</div><div class="actions">${action}</div></div>`;
+  row.innerHTML = `<div class="swipe-reveal" aria-hidden="true"><span>${glyph("list-plus")} Enfileirar</span><span>Remover ${glyph("trash-2")}</span></div><div class="row-content"><div class="thumb">${thumb}</div><div class="details"><div class="title">${escape(folder ? value.name : item.title)}</div><div class="sub">${item?.subtitle_error ? escape(item.subtitle_error) : unavailable ? "Indisponível offline" : folder ? `${contents.filter((entry) => entry.localURL).length}/${contents.length} disponíveis offline` : item.status.state === "failed" ? escape(item.status.error || "Falha no download") : item.localURL ? item.localSize == null ? "Disponível offline" : `Disponível offline · ${storageBytes(item.localSize)}` : reader(item) ? "Abrir no leitor do sistema" : bytes(item.size)}</div>${item && pending(item) ? bar(percent(item)) : ""}${watched >= .9 ? '<span class="chip">Visto</span>' : watched > 0 ? bar(watched * 100, true) : ""}</div><div class="actions">${action}</div></div>`;
   const open = () => { if (folder) { state.path.push(value); render(); } else startQueue(item); };
   let consumed = false;
   row.onclick = (event) => { if (consumed) { consumed = false; return; } if (!event.target.closest("button")) open(); };
@@ -158,11 +158,43 @@ const gamepad={buttons:[],vertical:0,lastMove:0};
 function pollGamepad(now){const pad=[...(navigator.getGamepads?.()||[])].find(Boolean);if(pad){const once=(i,action)=>{const pressed=!!pad.buttons[i]?.pressed;if(pressed&&!gamepad.buttons[i]){showControls();action();}gamepad.buttons[i]=pressed;};once(0,()=>{const target=document.activeElement;if(target?.matches('input[type=checkbox]'))target.click();else target?.click();});once(1,closeDialog);once(2,()=>{const row=document.activeElement.closest?.('.row');if(row){const folder=state.folders.find((value)=>value.id===row.dataset.id);contextMenu(folder||state.items.find((value)=>value.id===row.dataset.id),!!folder);}});once(3,()=>playerBox.hidden?null:playerBox.requestFullscreen().catch(report));once(9,openPlaybackQueue);once(8,openQueue);once(12,()=>focusStep(-1));once(13,()=>focusStep(1));once(14,()=>nudge(-1)||closeDialog());once(15,()=>nudge(1)||focusStep(1));const vertical=Math.abs(pad.axes[1]||0)>.65?Math.sign(pad.axes[1]):0;if(vertical&&(!gamepad.vertical||now-gamepad.lastMove>220)){focusStep(vertical);gamepad.lastMove=now;}gamepad.vertical=vertical;}requestAnimationFrame(pollGamepad);}
 document.querySelectorAll('[data-close]').forEach((button)=>button.onclick=()=>button.closest('dialog').close());document.querySelectorAll('dialog').forEach((dialog)=>dialog.addEventListener('close',showControls));document.addEventListener('keydown',(event)=>{if(event.key==='Escape'){event.preventDefault();closeDialog();}});document.addEventListener('fullscreenchange',showControls);
 $("#connection").onclick=refresh;$("#queue").onclick=openQueue;$("#quotaButton").onclick=()=>showDialog('#quotaDialog');
+const storageBytes = (value) => {
+  const [size, unit] = value >= 1e9 ? [value / 1e9, "GB"] : value >= 1e6 ? [value / 1e6, "MB"]
+    : value >= 1e3 ? [value / 1e3, "kB"] : [value, "B"];
+  return `${size.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} ${unit}`;
+};
+async function openStorage() {
+  showDialog("#storageDialog");
+  const content = $("#storageItems");
+  content.textContent = "Medindo arquivos…";
+  try {
+    const usage = await window.bjorn.storageUsage();
+    const totals = [[usage.complete ? "Total medido" : "Total parcial", usage.total], ["Downloads", usage.downloads],
+      ["Cache", usage.cache], ["Arquivos temporários", usage.temporary], ["Arquivos sem registro", usage.untracked], ["Outros dados do app", usage.other]];
+    content.innerHTML = `<dl>${totals.map(([label, value]) => `<div class="setting"><dt>${label}</dt><dd>${storageBytes(value)}</dd></div>`).join("")}</dl>
+      <h3>Downloads por item</h3>`;
+    if (!usage.items.length) content.insertAdjacentHTML("beforeend", "<p>Nenhum download encontrado.</p>");
+    for (const item of usage.items) {
+      const row = document.createElement("div");
+      row.className = "setting";
+      row.innerHTML = `<span>${escape(item.title || "Item sem título no catálogo")} · ${storageBytes(item.size)}</span><button>Remover</button>`;
+      row.querySelector("button").onclick = async () => {
+        if (!window.confirm("Remover a cópia deste dispositivo?")) return;
+        try { await window.bjorn.remove(item.id); await openStorage(); } catch (error) { report(error); }
+      };
+      content.append(row);
+    }
+  } catch {
+    content.textContent = "Não foi possível medir o armazenamento.";
+  }
+}
+$("#storageButton").onclick = openStorage;
+$("#storageRefresh").onclick = openStorage;
 function setQuota(value){state.settings.quotaGB=value;$("#quotaButton").textContent=value?`${value} GB`:'Sem limite';if(value){$("#quotaGB").value=value;$("#quotaRange").value=value;}window.bjorn.saveSettings({quotaGB:value}).catch(report);}
 for(const id of ['#quotaGB','#quotaRange'])$(id).oninput=(event)=>{const value=Number(event.target.value);if(Number.isInteger(value)&&value>=1&&value<=900)setQuota(value);};$("#unlimited").onclick=()=>{setQuota(0);$("#quotaDialog").close();};
 $("#speedRange").oninput=(event)=>setSpeed(Number(event.target.value));$("#speedPresets").innerHTML=[1,1.5,2,3,4].map((rate)=>`<button data-rate="${rate}">${rate}×</button>`).join('');$("#speedPresets").querySelectorAll('button').forEach((button)=>button.onclick=()=>setSpeed(Number(button.dataset.rate)));
 $("#save").onclick=async()=>{state.settings={...state.settings,...Object.fromEntries(['manualServer','privateServers'].map((key)=>[key,$(`#${key}`).value])),autoSync:$('#autoSync').checked,autoplay:$('#autoplay').checked};await window.bjorn.saveSettings(state.settings);refresh();};$('#autoplay').onchange=()=>{state.settings.autoplay=$('#autoplay').checked;window.bjorn.saveSettings({autoplay:state.settings.autoplay});};
 let downloadRender;
-window.bjorn.onDownload((update)=>{state.queue=update.queue||[];state.items=state.items.map((item)=>({...item,localURL:update.localURLs[item.id]||null,status:update.localURLs[item.id]?{state:'downloaded'}:update.downloads[item.id]||{state:'notDownloaded'}}));const next=state.items.find((item)=>item.id===state.pendingPlay&&item.localURL);if(next){state.pendingPlay=null;if(reader(next))window.bjorn.openDocument(next.id);else{state.playing=null;play(next);}}if(!downloadRender)downloadRender=setTimeout(()=>{downloadRender=null;const focus=document.activeElement;const row=focus.closest?.('.row')?.dataset.id;const action=focus.dataset?.action;const priority=focus.dataset?.priority;const cancel=focus.dataset?.cancel;render();if($('#queueDialog').open)openQueue();if(row&&action)[...list.querySelectorAll('.row')].find(element=>element.dataset.id===row)?.querySelector(`[data-action="${action}"]`)?.focus({preventScroll:true});else if(priority||cancel)document.querySelector(`[data-${priority?'priority':'cancel'}="${priority||cancel}"]`)?.focus({preventScroll:true});},250);});
+window.bjorn.onDownload((update)=>{state.queue=update.queue||[];state.items=state.items.map((item)=>({...item,localURL:update.localURLs[item.id]||null,localSize:update.localSizes[item.id]??null,status:update.localURLs[item.id]?{state:'downloaded'}:update.downloads[item.id]||{state:'notDownloaded'}}));const next=state.items.find((item)=>item.id===state.pendingPlay&&item.localURL);if(next){state.pendingPlay=null;if(reader(next))window.bjorn.openDocument(next.id);else{state.playing=null;play(next);}}if(!downloadRender)downloadRender=setTimeout(()=>{downloadRender=null;const focus=document.activeElement;const row=focus.closest?.('.row')?.dataset.id;const action=focus.dataset?.action;const priority=focus.dataset?.priority;const cancel=focus.dataset?.cancel;render();if($('#queueDialog').open)openQueue();if(row&&action)[...list.querySelectorAll('.row')].find(element=>element.dataset.id===row)?.querySelector(`[data-action="${action}"]`)?.focus({preventScroll:true});else if(priority||cancel)document.querySelector(`[data-${priority?'priority':'cancel'}="${priority||cancel}"]`)?.focus({preventScroll:true});},250);});
 window.addEventListener('beforeunload',()=>{if(state.player&&state.playing)window.bjorn.saveProgress(state.playing.id,state.player.currentTime,state.player.duration);});
 requestAnimationFrame(pollGamepad);(async()=>{state.settings=await window.bjorn.settings();for(const key of ['manualServer','privateServers'])$(`#${key}`).value=state.settings[key]||'';$('#autoSync').checked=state.settings.autoSync;$('#autoplay').checked=state.settings.autoplay!==false;$('#quotaButton').textContent=state.settings.quotaGB?`${state.settings.quotaGB} GB`:'Sem limite';if(state.settings.quotaGB){$('#quotaGB').value=state.settings.quotaGB;$('#quotaRange').value=state.settings.quotaGB;}icons();list.innerHTML='<p class="notice">Carregando biblioteca…</p>';refresh();})();setInterval(refresh,15000);
