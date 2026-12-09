@@ -490,16 +490,24 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
     private nonisolated static func measureStorage(media: URL, tracked: [(String, String)]) -> LocalMediaStorage {
         let fm = FileManager.default
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey, .fileSizeKey]
+        func canonical(_ url: URL) -> URL {
+            url.withUnsafeFileSystemRepresentation { path in
+                guard let path, let resolved = realpath(path, nil) else { return url.standardizedFileURL }
+                defer { free(resolved) }
+                return URL(fileURLWithPath: String(cString: resolved), isDirectory: true)
+            }
+        }
+        let media = canonical(media)
         let names = Dictionary(tracked, uniquingKeysWith: { first, _ in first })
         var usage = LocalMediaStorage()
-        func scan(_ root: URL, skipping: Set<URL> = [], count: (URL, Int64) -> Void) {
+        func scan(_ root: URL, skipping: Set<String> = [], count: (URL, Int64) -> Void) {
             guard fm.fileExists(atPath: root.path) else { return }
-            guard let entries = fm.enumerator(at: root, includingPropertiesForKeys: Array(keys), errorHandler: { _, _ in
+            guard let entries = fm.enumerator(at: canonical(root), includingPropertiesForKeys: Array(keys), errorHandler: { _, _ in
                 usage.complete = false
                 return true
             }) else { usage.complete = false; return }
             for case let file as URL in entries {
-                if skipping.contains(file.standardizedFileURL) {
+                if skipping.contains(file.path) {
                     entries.skipDescendants()
                     continue
                 }
@@ -525,7 +533,7 @@ final class MediaCache: NSObject, ObservableObject, URLSessionDownloadDelegate {
         let cache = fm.urls(for: .cachesDirectory, in: .userDomainMask).first
         if let cache { scan(cache) { _, bytes in usage.cache += bytes } }
         scan(fm.temporaryDirectory) { _, bytes in usage.temporary += bytes }
-        let skipped = Set([media, cache].compactMap { $0?.standardizedFileURL })
+        let skipped = Set([media, cache].compactMap { $0.map { canonical($0).path } })
         for location in [FileManager.SearchPathDirectory.libraryDirectory, .documentDirectory] {
             if let directory = fm.urls(for: location, in: .userDomainMask).first {
                 scan(directory, skipping: skipped) { _, bytes in usage.other += bytes }
